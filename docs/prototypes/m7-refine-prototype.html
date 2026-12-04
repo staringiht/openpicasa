@@ -116,18 +116,26 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .iconbtn{width:26px;height:26px;border-radius:7px;display:flex;align-items:center;justify-content:center;color:var(--muted)}
 .iconbtn:hover{background:var(--hover);color:var(--ink)}
 .tb2{height:48px;display:flex;align-items:center;gap:6px;padding:0 12px}
-.tb1{height:48px;padding:0 12px;gap:6px}
-.tb1 .title{display:none}
+.tb1{height:36px;padding:0 14px;gap:10px}
+.tb1 .title{display:inline;font-size:14px;font-weight:600;letter-spacing:.1px}
+.tb2{height:48px;padding:0 12px;gap:6px}
+.tbtn{display:flex;align-items:center;gap:5px;height:30px;padding:0 9px;border-radius:8px;color:var(--ink);font-size:12px}
+.tbtn:hover{background:var(--hover)}
+.tbtn .i{color:var(--muted)}
+.tbtn:hover .i{color:var(--ink)}
 .tb1 .objsep{width:1px;height:18px;background:repeating-linear-gradient(to bottom,var(--hair) 0 3px,transparent 3px 6px);margin:0 6px}
 .crumbs{font-size:12px;gap:6px}
 .crumbs .crumbico{color:var(--muted);display:flex}
-.searchbox{display:flex;align-items:center;gap:6px;height:30px;min-width:120px;flex:1;max-width:220px;padding:0 10px;border-radius:8px;background:var(--chip);color:var(--muted)}
+.searchbox{display:flex;align-items:center;gap:6px;height:28px;min-width:140px;flex:none;width:200px;padding:0 10px;border-radius:8px;background:var(--chip);color:var(--muted)}
 .searchbox .sph{font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pill{display:flex;background:var(--chip);border-radius:9px;padding:2px;align-items:center;height:30px}
 .pill button{width:30px;height:26px;border-radius:7px;display:flex;align-items:center;justify-content:center;color:var(--muted)}
 .pill button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.10)}
 html[data-theme="dark"] .pill button.on{background:var(--chip2)}
 .tb1 .right{display:flex;align-items:center;gap:6px;margin-left:auto;flex:none}
+.tb2 .grp{display:flex;align-items:center;gap:2px}
+.tb2 .sp{flex:1}
+.tb2 .vsep{width:1px;height:16px;background:var(--hair);margin:0 6px}
 .tb2 .grp{display:flex;align-items:center;gap:2px}
 .tb2 .vsep{width:1px;height:16px;background:var(--hair);margin:0 6px}
 .tb2 .sp{flex:1}
@@ -474,27 +482,38 @@ html[data-theme="dark"] .sseg button.on{background:var(--chip2)}
             <div class="win">
               <div class="topbar">
                 <div class="tb1">
-                  <button class="iconbtn" title="显示/隐藏边栏"><svg class="i"><use href="#i-sidebar"/></svg></button>
-                  <button class="iconbtn" title="导入：添加照片文件夹…"><svg class="i"><use href="#i-import"/></svg></button>
-                  <button class="iconbtn" title="幻灯片：从当前照片开始播放"><svg class="i"><use href="#i-play"/></svg></button>
-                  <button class="iconbtn" title="编辑：打开照片编辑台"><svg class="i"><use href="#i-edit"/></svg></button>
-                  <button class="iconbtn" title="收藏"><svg class="i"><use href="#i-heart"/></svg></button>
-                  <button class="iconbtn" title="说明"><svg class="i"><use href="#i-caption"/></svg></button>
-                  <button class="iconbtn" title="标签"><svg class="i"><use href="#i-tag"/></svg></button>
-                  <button class="iconbtn" title="照片托盘 · ⌘H"><svg class="i"><use href="#i-tray"/></svg></button>
-                  <span class="objsep"></span>
-                  <div class="crumbs" style="margin-left:12px;flex:1;min-width:0">
+                  <div class="title">图库</div>
+                  <div class="crumbs" style="flex:1;min-width:0">
                     <span class="crumbico"><svg class="i" style="width:13px;height:13px"><use href="#i-folder"/></svg></span>
                     <span>图库</span><span class="sep">/</span><span class="cur">所有照片</span>
                     <span class="sep">·</span><b>125</b><span>张</span>
                     <span class="sep">·</span><span>拍摄时间：</span><span>2017—2026</span>
                   </div>
                   <div class="right">
-                    <div class="pill"><button class="on" title="方格"><svg class="i"><use href="#i-grid"/></svg></button><button title="纵向瀑布"><svg class="i"><use href="#i-masonry-v"/></svg></button><button title="横向瀑布"><svg class="i"><use href="#i-masonry-h"/></svg></button></div>
                     <div class="searchbox"><svg class="i" style="width:13px;height:13px"><use href="#i-search"/></svg><span class="sph">搜索</span></div>
-                    <button class="iconbtn" title="排序：拍摄日期（新在前）"><svg class="i"><use href="#i-sort"/></svg></button>
-                    <button class="iconbtn" title="筛选（日期 / 类型 / 尺寸 / 标签）"><svg class="i"><use href="#i-listlines"/></svg></button>
-                    <button class="iconbtn" title="更多"><svg class="i"><use href="#i-more"/></svg></button>
+                  </div>
+                </div>
+                <div class="tb2">
+                  <div class="grp">
+                    <button class="tbtn"><svg class="i"><use href="#i-sidebar"/></svg>侧栏</button>
+                    <button class="tbtn"><svg class="i"><use href="#i-import"/></svg>导入</button>
+                    <button class="tbtn"><svg class="i"><use href="#i-play"/></svg>幻灯片</button>
+                    <button class="tbtn"><svg class="i"><use href="#i-edit"/></svg>编辑</button>
+                  </div>
+                  <span class="vsep"></span>
+                  <div class="grp">
+                    <button class="tbtn"><svg class="i"><use href="#i-heart"/></svg>收藏</button>
+                    <button class="tbtn"><svg class="i"><use href="#i-caption"/></svg>说明</button>
+                    <button class="tbtn"><svg class="i"><use href="#i-tag"/></svg>标签</button>
+                    <button class="tbtn"><svg class="i"><use href="#i-tray"/></svg>照片托盘</button>
+                  </div>
+                  <div class="sp"></div>
+                  <div class="pill"><button class="on" title="方格"><svg class="i"><use href="#i-grid"/></svg></button><button title="纵向瀑布"><svg class="i"><use href="#i-masonry-v"/></svg></button><button title="横向瀑布"><svg class="i"><use href="#i-masonry-h"/></svg></button></div>
+                  <span class="vsep"></span>
+                  <div class="grp">
+                    <button class="tbtn"><svg class="i"><use href="#i-sort"/></svg>排序</button>
+                    <button class="tbtn"><svg class="i"><use href="#i-listlines"/></svg>筛选</button>
+                    <button class="tbtn"><svg class="i"><use href="#i-more"/></svg>更多</button>
                   </div>
                 </div>
               </div>
@@ -718,26 +737,37 @@ html[data-theme="dark"] .sseg button.on{background:var(--chip2)}
             <div class="win">
               <div class="topbar">
                 <div class="tb1">
-                  <button class="iconbtn" title="显示/隐藏边栏"><svg class="i"><use href="#i-sidebar"/></svg></button>
-                  <button class="iconbtn" title="导入：添加照片文件夹…"><svg class="i"><use href="#i-import"/></svg></button>
-                  <button class="iconbtn" title="幻灯片：从当前照片开始播放"><svg class="i"><use href="#i-play"/></svg></button>
-                  <button class="iconbtn" title="编辑：打开照片编辑台"><svg class="i"><use href="#i-edit"/></svg></button>
-                  <button class="iconbtn" title="收藏"><svg class="i"><use href="#i-heart"/></svg></button>
-                  <button class="iconbtn" title="说明"><svg class="i"><use href="#i-caption"/></svg></button>
-                  <button class="iconbtn" title="标签"><svg class="i"><use href="#i-tag"/></svg></button>
-                  <button class="iconbtn" title="照片托盘 · ⌘H"><svg class="i"><use href="#i-tray"/></svg></button>
-                  <span class="objsep"></span>
-                  <div class="crumbs" style="margin-left:12px;flex:1;min-width:0">
+                  <div class="title">图库</div>
+                  <div class="crumbs" style="flex:1;min-width:0">
                     <span class="crumbico"><svg class="i" style="width:13px;height:13px"><use href="#i-folder"/></svg></span>
                     <span>图库</span><span class="sep">/</span><span class="cur">所有照片</span>
                     <span class="sep">·</span><b>0</b><span>张</span>
                   </div>
                   <div class="right">
-                    <div class="pill"><button class="on" title="方格"><svg class="i"><use href="#i-grid"/></svg></button><button title="纵向瀑布"><svg class="i"><use href="#i-masonry-v"/></svg></button><button title="横向瀑布"><svg class="i"><use href="#i-masonry-h"/></svg></button></div>
                     <div class="searchbox"><svg class="i" style="width:13px;height:13px"><use href="#i-search"/></svg><span class="sph">搜索</span></div>
-                    <button class="iconbtn" title="排序：拍摄日期（新在前）"><svg class="i"><use href="#i-sort"/></svg></button>
-                    <button class="iconbtn" title="筛选（日期 / 类型 / 尺寸 / 标签）"><svg class="i"><use href="#i-listlines"/></svg></button>
-                    <button class="iconbtn" title="更多"><svg class="i"><use href="#i-more"/></svg></button>
+                  </div>
+                </div>
+                <div class="tb2">
+                  <div class="grp">
+                    <button class="tbtn"><svg class="i"><use href="#i-sidebar"/></svg>侧栏</button>
+                    <button class="tbtn"><svg class="i"><use href="#i-import"/></svg>导入</button>
+                    <button class="tbtn"><svg class="i"><use href="#i-play"/></svg>幻灯片</button>
+                    <button class="tbtn"><svg class="i"><use href="#i-edit"/></svg>编辑</button>
+                  </div>
+                  <span class="vsep"></span>
+                  <div class="grp">
+                    <button class="tbtn"><svg class="i"><use href="#i-heart"/></svg>收藏</button>
+                    <button class="tbtn"><svg class="i"><use href="#i-caption"/></svg>说明</button>
+                    <button class="tbtn"><svg class="i"><use href="#i-tag"/></svg>标签</button>
+                    <button class="tbtn"><svg class="i"><use href="#i-tray"/></svg>照片托盘</button>
+                  </div>
+                  <div class="sp"></div>
+                  <div class="pill"><button class="on" title="方格"><svg class="i"><use href="#i-grid"/></svg></button><button title="纵向瀑布"><svg class="i"><use href="#i-masonry-v"/></svg></button><button title="横向瀑布"><svg class="i"><use href="#i-masonry-h"/></svg></button></div>
+                  <span class="vsep"></span>
+                  <div class="grp">
+                    <button class="tbtn"><svg class="i"><use href="#i-sort"/></svg>排序</button>
+                    <button class="tbtn"><svg class="i"><use href="#i-listlines"/></svg>筛选</button>
+                    <button class="tbtn"><svg class="i"><use href="#i-more"/></svg>更多</button>
                   </div>
                 </div>
               </div>
