@@ -748,6 +748,13 @@ pub struct GridCache {
     /// 布局已纳入的照片数（可能小于 `photos.len()`，因为 extend 是分步的）
     built: usize,
     ready: bool,
+    /// M7-PERF-07：正在索引的文件夹集合（灰格据此拒绝向 ThumbService 要图）。
+    ///
+    /// 旧实现每帧两次 DB 查询（`folder_id` + `subtree_folder_ids`），扫描大目录
+    /// 时子树可能有上千行；而这个集合只用于「占位格别抢解码」，1 秒粒度足够。
+    indexing: std::collections::HashSet<i64>,
+    indexing_at: Option<std::time::Instant>,
+    indexing_sig: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -810,6 +817,9 @@ impl GridCache {
             },
             built: 0,
             ready: false,
+            indexing: std::collections::HashSet::new(),
+            indexing_at: None,
+            indexing_sig: 0,
         }
     }
 
@@ -1221,6 +1231,40 @@ pub fn show(
     let avail_h = (ui.available_height() - Metrics::SCROLLBAR).max(120.0);
     // 每帧「算布局」在 M2 是 5 万张 110 ms 的开销，而输入几乎每帧都一样——
     // 交给 GridCache，滚动时这一行是 0 代价。
+    // M7-PERF-07：每帧两次 `folder_id` + `subtree_folder_ids` 查询 → 每秒至多一次。
+    // 集合只影响「占位格要不要请求缩略图」，1 秒的陈旧度看不出来，查询量却从
+    // 每帧 2 条降到每秒 2 条。签名变化（任务集合变了）立刻重算。
+    let running_tasks: Vec<&str> = snapshot
+        .tasks
+        .iter()
+        .filter(|t| t.state.is_running())
+        .map(|t| t.path.as_str())
+        .collect();
+    let mut sig = 0xcbf2_9ce4_8422_2325u64;
+    for p in &running_tasks {
+        for b in p.as_bytes() {
+            sig = (sig ^ *b as u64).wrapping_mul(0x0100_0000_01b3);
+        }
+        sig = (sig ^ 0xff).wrapping_mul(0x0100_0000_01b3);
+    }
+    let stale = grid.indexing_at.is_none_or(|t| {
+        t.elapsed() >= std::time::Duration::from_secs(1) || grid.indexing_sig != sig
+    });
+    if stale {
+        let mut set = std::collections::HashSet::new();
+        for t in snapshot.tasks.iter().filter(|t| t.state.is_running()) {
+            if let Ok(Some(id)) = db.folder_id(&t.path)
+                && let Ok(ids) = db.subtree_folder_ids(id)
+            {
+                set.extend(ids);
+            }
+        }
+        grid.indexing = set;
+        grid.indexing_at = Some(std::time::Instant::now());
+        grid.indexing_sig = sig;
+    }
+    let indexing_folders = grid.indexing.clone();
+
     let layout = grid.get_with_filename(
         photos,
         avail_w,
@@ -1233,17 +1277,7 @@ pub fn show(
     let content_w = avail_w;
     // 正在索引的文件夹（含子目录）：这些目录里 `thumb_state == 0` 的格子只画占位，
     // **不要**再向 ThumbService 要一次缩略图（会和索引线程抢同一张图的解码）。
-    let indexing_folders: std::collections::HashSet<i64> = {
-        let mut set = std::collections::HashSet::new();
-        for t in snapshot.tasks.iter().filter(|t| t.state.is_running()) {
-            if let Ok(Some(id)) = db.folder_id(&t.path)
-                && let Ok(ids) = db.subtree_folder_ids(id)
-            {
-                set.extend(ids);
-            }
-        }
-        set
-    };
+
     // S18：入库中的灰格接在最后一组之后（同一套列宽/行高），内容高度跟着加，
     // 否则它们落在滚动内容之外、滚不到也看不见。
     let ph_n = if mode == ViewMode::Grid {
