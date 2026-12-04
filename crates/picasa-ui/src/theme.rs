@@ -673,7 +673,9 @@ impl Metrics {
 
     pub const SCROLLBAR: f32 = 8.0;
 
-    pub const TEX_UPLOAD_PER_FRAME: usize = 3;
+    /// 每帧贴图上传的**初始**槽位（M7-PERF-04 起自适应 2..8，见
+    /// `picasa_core::perf::FrameBudget`；这里的值只用于显示与自检同源）。
+    pub const TEX_UPLOAD_PER_FRAME: usize = 4;
     pub const TEX_CACHE_CAP: usize = 120;
 }
 

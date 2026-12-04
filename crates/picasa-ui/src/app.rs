@@ -4689,10 +4689,8 @@ impl OpenPicasaApp {
                 if v.tex.is_none() && v.preview.is_none() {
                     let db_arc = self.lib.db.clone();
                     let db = db_arc.lock().expect("db 锁");
-                    let mut budget = 1;
                     if let TexState::Ready(t, s) =
-                        self.cache
-                            .get(ui.ctx(), &db, &self.service, row, &mut budget)
+                        self.cache.get(ui.ctx(), &db, &self.service, row)
                     {
                         v.preview = Some((t, s));
                     }
@@ -4729,12 +4727,11 @@ impl OpenPicasaApp {
             if !slots.is_empty() {
                 let db_arc = self.lib.db.clone();
                 let db = db_arc.lock().expect("db 锁");
-                let mut budget = 6usize;
                 for slot in &slots {
                     let Some(p) = self.lib.photos.get(slot.index) else {
                         continue;
                     };
-                    let tex = match self.cache.get(ui.ctx(), &db, &self.service, p, &mut budget) {
+                    let tex = match self.cache.get(ui.ctx(), &db, &self.service, p) {
                         TexState::Ready(t, s) => Some((t, s)),
                         _ => None,
                     };
@@ -7267,6 +7264,12 @@ impl eframe::App for OpenPicasaApp {
             }
         }
         let ctx = ui.ctx().clone();
+        // M7-PERF-04：贴图上传配额每帧重置一次，栅格 / 侧栏 / 查看器共用同一个
+        // 自适应预算（上一帧时长越界就退让，宽裕就加）。
+        self.cache
+            .begin_frame(std::time::Duration::from_secs_f32(
+                ctx.input(|i| i.stable_dt).max(0.0),
+            ));
         self.sync_theme(&ctx);
         // 首帧之后用真实排版校准 CJK 系数（换主题会重置）。
         crate::theme::calibrate_fonts_if_needed(&ctx, self.lib.prefs.appearance);

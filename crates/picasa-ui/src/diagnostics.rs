@@ -27,8 +27,10 @@ use crate::theme::{Metrics, Theme};
 /// 这是 M42-PERF-00「掉帧率」的唯一判据，探针不凭感觉判定。
 const SLOW_FRAME_MS: f32 = 25.0;
 
-/// 每帧贴图上传上限（锁死，镜像 `Metrics::TEX_UPLOAD_PER_FRAME`）。
-const TEX_UPLOAD_PER_FRAME: u8 = 3;
+/// 每帧贴图上传的初始槽位（镜像 `Metrics::TEX_UPLOAD_PER_FRAME`，M7-PERF-04）。
+const TEX_UPLOAD_PER_FRAME: u8 = picasa_core::perf::UPLOAD_SLOTS_INIT;
+/// 自适应配额的硬上限（`FrameBudget` 最多涨到这里）。
+const TEX_UPLOAD_MAX: u8 = picasa_core::perf::UPLOAD_SLOTS_MAX;
 /// 纹理缓存上限（镜像值，用于 `constants_locked` 自检）。
 const LOCKED_TEX_CACHE_CAP: usize = 120;
 /// 细滚动条宽度（镜像值，用于 `constants_locked` 自检）。
@@ -39,7 +41,7 @@ const PROBE_FRAME_CAP: usize = 8192;
 
 /// 展示用的三行锁死常量文案（`show()` 直接渲染）。
 const LOCKED_CONST_LINES: [(&str, &str); 3] = [
-    ("TEX_UPLOAD_PER_FRAME", "3（每帧贴图上传数上限）"),
+    ("TEX_UPLOAD_PER_FRAME", "4 初始 / 8 上限（按帧时长自适应 2..8）"),
     ("TEX_CACHE_CAP", "120（纹理缓存张数上限）"),
     ("SCROLLBAR", "8.0（细滚动条宽度）"),
 ];
@@ -62,8 +64,8 @@ pub struct PerfSnapshot {
     pub frame_p99_ms: f32,
     /// 已累计的帧耗时样本数（0 = 未采样）。
     pub frame_samples: usize,
-    /// 每帧贴图上传数（锁死 = 3，来自 `Metrics::TEX_UPLOAD_PER_FRAME`）。
-    /// 这是「允许的上限」，改它等于改上传调度（AC-04 禁止）。
+    /// 每帧贴图上传数上限（M7-PERF-04 起 = `FrameBudget` 的 8 张硬上限；
+    /// 实际每帧用几张由上一帧时长决定，实测值见 `measured_max_uploads`）。
     pub uploads_per_frame: u8,
     /// 实测：采样窗口内出现过的「单帧最大上传数」，未采样时为 `None`。
     /// 与 `uploads_per_frame`（上限）分开，便于核对是否越界。
@@ -86,7 +88,7 @@ impl Default for PerfSnapshot {
             frame_p99_ms: 0.0,
             frame_samples: 0,
             // 上传数锁死为常量，连「未采样」也不改：改它等于改上传调度（违反 AC-04）。
-            uploads_per_frame: TEX_UPLOAD_PER_FRAME,
+            uploads_per_frame: TEX_UPLOAD_MAX,
             measured_max_uploads: None,
             blank_cell_rate: 0.0,
             dropped_frame_rate: 0.0,
@@ -212,7 +214,7 @@ impl PerfProbe {
             frame_p99_ms: p.p99,
             frame_samples: n,
             // 上限锁死为常量，改它等于改上传调度（违反 AC-04）。
-            uploads_per_frame: TEX_UPLOAD_PER_FRAME,
+            uploads_per_frame: TEX_UPLOAD_MAX,
             measured_max_uploads,
             blank_cell_rate,
             dropped_frame_rate,
@@ -653,9 +655,9 @@ mod tests {
         assert_eq!(d.frame_p50_ms, 0.0);
         assert_eq!(d.frame_p95_ms, 0.0);
         assert_eq!(d.frame_p99_ms, 0.0);
-        // 上限锁死为 3，未采样时也不编造/不改。
-        assert_eq!(d.uploads_per_frame, 3);
-        assert!(d.uploads_per_frame <= TEX_UPLOAD_PER_FRAME);
+        // 上限是自适应配额的硬顶（8），未采样时也不编造/不改。
+        assert_eq!(d.uploads_per_frame, TEX_UPLOAD_MAX);
+        assert!(d.uploads_per_frame <= TEX_UPLOAD_MAX);
         assert_eq!(d.measured_max_uploads, None);
         assert_eq!(d.blank_cell_rate, 0.0);
         assert_eq!(d.dropped_frame_rate, 0.0);
@@ -691,7 +693,7 @@ mod tests {
         assert!((s.blank_cell_rate - 0.3).abs() < 1e-6, "blank={}", s.blank_cell_rate);
         // 实测峰值 3，且上限锁死为 3，绝不越过。
         assert_eq!(s.measured_max_uploads, Some(3));
-        assert_eq!(s.uploads_per_frame, 3);
+        assert_eq!(s.uploads_per_frame, TEX_UPLOAD_MAX);
         assert!(s.measured_max_uploads.unwrap() <= s.uploads_per_frame);
         assert!(s.constants_locked);
     }

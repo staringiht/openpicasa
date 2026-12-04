@@ -693,7 +693,6 @@ fn album_covers(ui: &mut Ui, ctx: &mut SidebarCtx<'_>, actions: &mut Vec<Sidebar
 
     let items = ctx.albums.to_vec();
     let covers = ctx.album_covers;
-    let mut budget = cols;
 
     for chunk in items.chunks(cols) {
         let (row_rect, _) = ui.allocate_exact_size(vec2(total_w, cell_h + gap), Sense::hover());
@@ -727,9 +726,7 @@ fn album_covers(ui: &mut Ui, ctx: &mut SidebarCtx<'_>, actions: &mut Vec<Sidebar
                 .and_then(|(_, row)| row.as_ref());
             match cover {
                 Some(row) => {
-                    let state = ctx
-                        .cache
-                        .get(ui.ctx(), ctx.db, ctx.service, row, &mut budget);
+                    let state = ctx.cache.get(ui.ctx(), ctx.db, ctx.service, row);
                     if let TexState::Ready(tex, size) = state {
                         // 封面是正方形 cover：按 `object-fit:cover` 裁 UV，不压扁。
                         let uv = crate::viewer::cover_uv(cell, size);
@@ -1732,16 +1729,13 @@ fn tray(ui: &mut Ui, lib: &Library, ctx: &mut SidebarCtx<'_>, actions: &mut Vec<
     let side = Metrics::TRAY_THUMB;
     let gap = 4.0;
     let mut x = body.left() + 6.0;
-    let mut budget = 1;
     for row in ctx.tray_rows {
         if x + side > body.right() {
             break;
         }
         let cell = Rect::from_min_size(pos2(x, body.top()), vec2(side, side));
         painter.rect_filled(cell, t.radius_btn.min(6.0), t.chip_bg);
-        let state = ctx
-            .cache
-            .get(ui.ctx(), ctx.db, ctx.service, row, &mut budget);
+        let state = ctx.cache.get(ui.ctx(), ctx.db, ctx.service, row);
         if let TexState::Ready(tex, _) = state {
             painter.image(
                 tex,

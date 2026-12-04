@@ -11,7 +11,9 @@
 //!
 //! **关键约束**：解码与上传都在 UI 线程，所以必须限量。一帧 120 个可见单元格
 //! 里可能有 30 个是新的，全解一遍就是 40ms——直接掉到 25fps。
-//! 这就是 `TEX_UPLOAD_PER_FRAME` 存在的理由。
+//!
+//! 限量由 [`picasa_core::perf::FrameBudget`] 做（M7-PERF-04）：初值 4 张、下限 2、
+//! 上限 8，按上一帧时长自适应——连续掉帧就退到 2，连续宽裕就逐步加到 8。
 
 use eframe::egui::{self, Context, TextureHandle, TextureId, TextureOptions};
 use picasa_core::{ThumbJob, ThumbService, thumbs::JobKind};
@@ -19,6 +21,7 @@ use picasa_db::{Db, PhotoRow};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::theme::Metrics;
+use picasa_core::perf::{FrameBudget, UPLOAD_SLOTS_INIT};
 use picasa_core::texbudget::TextureBudget;
 
 /// [`TextureCache::missing_state`] 的判定结果（见那里的文档）。
@@ -62,6 +65,10 @@ pub struct TextureCache {
     lru: VecDeque<i64>,
     requested: HashSet<i64>,
     failed: HashSet<i64>,
+    /// 本帧的贴图上传配额（M7-PERF-04）。`begin_frame` 每帧重置一次。
+    frame: FrameBudget,
+    /// `begin_frame` 时记下的起始槽位，用于算「本帧上传了几张」。
+    frame_start_slots: u8,
 }
 
 impl Default for TextureCache {
@@ -86,7 +93,25 @@ impl TextureCache {
             lru: VecDeque::new(),
             requested: HashSet::new(),
             failed: HashSet::new(),
+            frame: FrameBudget::new(UPLOAD_SLOTS_INIT),
+            frame_start_slots: UPLOAD_SLOTS_INIT,
         }
+    }
+
+    /// 新的一帧：按上一帧时长调节上传配额（M7-PERF-04）。
+    ///
+    /// 阈值按「60 Hz 一帧 16.7 ms」折算：只有明显超出才退让，明显宽裕才加；
+    /// 空闲帧（> 50 ms，egui 没在连续重绘）不参与调节，否则一暂停就掉到下限。
+    pub fn begin_frame(&mut self, last_frame: std::time::Duration) {
+        let ms = last_frame.as_secs_f32() * 1000.0;
+        let over = if ms <= 50.0 { (ms - 16.7).max(0.0) } else { 0.0 };
+        self.frame.begin_frame(over);
+        self.frame_start_slots = self.frame.slots_left();
+    }
+
+    /// 本帧已经上传了几张贴图（诊断用）。
+    pub fn uploads_this_frame(&self) -> u8 {
+        self.frame_start_slots.saturating_sub(self.frame.slots_left())
     }
 
     pub fn clear(&mut self) {
@@ -164,7 +189,6 @@ impl TextureCache {
         db: &Db,
         service: &ThumbService,
         row: &PhotoRow,
-        budget: &mut usize,
     ) -> TexState {
         if self.textures.contains_key(&row.id) {
             let tex_id = self.textures[&row.id].id();
@@ -175,8 +199,8 @@ impl TextureCache {
         if self.failed.contains(&row.id) || row.thumb_state == 2 || row.thumb_state == 3 {
             return TexState::Failed;
         }
-        if *budget == 0 {
-            // 预算用完：本帧只画占位，下一帧继续。**不做无预算的解码**。
+        if !self.frame.try_upload() {
+            // 配额用完：本帧只画占位，下一帧继续。**不做无预算的解码**。
             return TexState::Pending;
         }
 
@@ -184,7 +208,6 @@ impl TextureCache {
         if let Some(bytes) = self.bytes.remove(&row.id) {
             match decode_jpeg(&bytes) {
                 Some(img) => {
-                    *budget -= 1;
                     self.upload(ctx, row.id, img);
                     let tex = self.textures[&row.id].id();
                     let size = self.sizes[&row.id];
@@ -201,7 +224,6 @@ impl TextureCache {
         match db.get_thumb(row.id, 0) {
             Ok(Some(buf)) => match decode_jpeg(&buf.data) {
                 Some(img) => {
-                    *budget -= 1;
                     self.upload(ctx, row.id, img);
                     let tex = self.textures[&row.id].id();
                     let size = self.sizes[&row.id];

@@ -195,14 +195,16 @@ fn main() {
             let mut served = 0usize;
             while served < n {
                 let t = Instant::now();
-                let mut budget = 3usize;
+                // 每帧 3 次 get；自适应预算在 60 Hz 下会从 4 起涨到 8，
+                // 这里固定按「初值 3 次」的旧节奏复现，保持与 M6 基线可比。
+                cache.begin_frame(std::time::Duration::from_millis(16));
                 for _ in 0..3 {
                     if served >= n {
                         break;
                     }
                     let row = &rowsv[served];
                     let t1 = Instant::now();
-                    let _ = cache.get(&ctx, &db, &service, row, &mut budget);
+                    let _ = cache.get(&ctx, &db, &service, row);
                     one_ms.push(t1.elapsed().as_secs_f64() * 1000.0);
                     served += 1;
                 }
@@ -211,9 +213,9 @@ fn main() {
 
             // 命中路径：同一帧里再看 36 张全命中的代价。
             let t = Instant::now();
+            cache.begin_frame(std::time::Duration::from_millis(16));
             for row in rowsv.iter().take(n) {
-                let mut budget = 999usize;
-                let _ = cache.get(&ctx, &db, &service, row, &mut budget);
+                let _ = cache.get(&ctx, &db, &service, row);
             }
             let warm_ms = t.elapsed().as_secs_f64() * 1000.0;
 

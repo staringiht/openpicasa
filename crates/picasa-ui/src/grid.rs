@@ -1312,8 +1312,6 @@ pub fn show(
         };
     }
 
-    let mut budget = Metrics::TEX_UPLOAD_PER_FRAME;
-
     let area_out = area.show_viewport(ui, |ui, viewport| {
         if horizontal {
             // 横向瀑布流：内容尺寸 = 布局算出的 (content_w × total_h)
@@ -1328,6 +1326,15 @@ pub fn show(
         let (first, last) = layout.visible_index_range(viewport);
         out.visible = last.saturating_sub(first);
         out.top_index = first.min(photos.len());
+
+        // M7-PERF-04：可见区下沿再预取一屏。只让后台生成 JPEG（进 `bytes`），
+        // 不上传、不占本帧配额——滑到那里时 `get` 走内存命中，不再现场读库解码。
+        if last < photos.len() {
+            let ahead = last.saturating_sub(first).max(1);
+            let end = last.saturating_add(ahead).min(photos.len());
+            let upcoming: Vec<&PhotoRow> = (last..end).filter_map(|i| photos.get(i)).collect();
+            cache.prefetch(service, &upcoming);
+        }
 
         // ---- M4.2 `M42-UI-03`：跨页逐帧累积命中 + 拖到边缘自动滚动 ----
         // 只在「正在拖拽」时按输入事件驱动：空闲帧零额外重绘、不读滚轮输入
@@ -1516,7 +1523,7 @@ pub fn show(
                     }
                 }
             } else {
-                match cache.get(&ctx, db, service, row, &mut budget) {
+                match cache.get(&ctx, db, service, row) {
                     TexState::Ready(tex_id, tex_size) => {
                         // masonry 的格子比例就是图片比例：直接填满，消除 contain
                         // 舍入造成的 1px 白边；方格仍用 contain（图片格收紧后在格里居中，
@@ -1902,7 +1909,7 @@ pub fn show(
     // M4.2 `M42-PERF-00`：本帧贴图上传数 = 预算初值 − 剩余预算。图集档走
     // `tick_atlas` 单独上传（不消耗这里的每帧 3 张预算），故图集档记为 0，
     // 诊断页的「≤3」语义针对的是正常纹理档。纯统计，不改绘制/上传调度。
-    out.uploads_this_frame = (Metrics::TEX_UPLOAD_PER_FRAME - budget).min(u8::MAX as usize) as u8;
+    out.uploads_this_frame = cache.uploads_this_frame();
 
     // M42-UI-03：帧尾统一维护拖拽 temp（`MarqueeDrag` 不再是 `Copy`，帧首不再写回）。
     // 松开帧移除状态；拖拽进行中把「逐帧累积命中集」写回，供下一帧接着累积
