@@ -3146,6 +3146,16 @@ impl Db {
         tx.execute("UPDATE folders SET parent_id = NULL", [])?;
         tx.execute("DELETE FROM folders", [])?;
         tx.commit()?;
+        // M7-IDX-P0-1：全库清空后每个根都进入「索引已移除」态（持久、跨重启），
+        // 否则管理页照旧报「正常」、而照片一张都没有——用户不知道需要重建。
+        let root_ids: Vec<i64> = {
+            let mut st = self.conn.prepare("SELECT id FROM roots")?;
+            let rows = st.query_map([], |r| r.get(0))?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()?
+        };
+        for id in root_ids {
+            let _ = self.mark_root_index_removed(id);
+        }
 
         Ok((photos.max(0) as u64, thumbs.max(0) as u64))
     }

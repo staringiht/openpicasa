@@ -584,6 +584,11 @@ impl IndexService {
         {
             for (i, key) in keys.iter().enumerate() {
                 let root_id = db.root_id_for_path(key).ok().flatten();
+                // 重新扫描某个根 = 用户要重建它，之前的「索引已移除」标记作废
+                // （M7-IDX-P0-1：否则重建完状态还停在「索引已移除」）。
+                if let Some(id) = root_id {
+                    let _ = db.clear_root_index_removed(id);
+                }
                 match db.begin_index_task(root_id, key, TaskKind::FirstScan, TaskScopeKind::Root) {
                     Ok(id) => {
                         task_ids[i] = Some(id);
