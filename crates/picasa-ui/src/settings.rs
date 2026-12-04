@@ -77,14 +77,47 @@ pub fn show(
         return None;
     }
     let mut action = None;
+    let mut window_open = *open;
+    // M7-UI-03：无标题条卡片，与索引管理、主界面同一套圆角/内边距/字号。
+    let frame = egui::Frame::window(&ctx.style_of(if theme.dark {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    }))
+    .fill(theme.menu_bg)
+    .stroke(egui::Stroke::new(1.0, theme.hairline))
+    .corner_radius(theme.radius_card)
+    .inner_margin(egui::Margin::same(18));
     egui::Window::new(SETTINGS_TITLE)
         .id(egui::Id::unique("m5-settings"))
-        .open(open)
+        .title_bar(false)
+        .frame(frame)
         .collapsible(false)
         .resizable(false)
         .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(SETTINGS_TITLE)
+                        .size(15.0)
+                        .strong()
+                        .color(theme.text_primary),
+                );
+                ui.with_layout(
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        if ui
+                            .add(egui::Button::new("×").frame(false))
+                            .on_hover_text("关闭")
+                            .clicked()
+                        {
+                            window_open = false;
+                        }
+                    },
+                );
+            });
+            ui.add_space(8.0);
             ui.set_width(560.0);
             ui.add_space(4.0);
 

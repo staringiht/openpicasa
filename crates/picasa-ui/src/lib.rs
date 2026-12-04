@@ -71,13 +71,18 @@ pub fn run() -> eframe::Result {
         tracing::info!(support = %paths.support.display(), "启动数据目录（默认 ~/Library）");
     }
 
+    // UI-09：给了 `OPENPICASA_WINDOW_SIZE` 就别让上次窗口尺寸从持久化里盖回来。
+    let fixed_window = std::env::var_os("OPENPICASA_WINDOW_SIZE").is_some();
     let native_options = eframe::NativeOptions {
         viewport: viewport_builder(),
+        persist_window: !fixed_window,
         // M7-PERF-02：换 glow 渲染后端，窗口初始化从 ~400 ms 降到 ~170 ms 量级。
         renderer: eframe::Renderer::Glow,
         // 02 §5.2.2 方案 ①：把 eframe 的 UI 状态指到 Preferences 侧，
         // 不和索引库混在同一个目录语义里。
-        persistence_path: Some(paths.ui_state_file()),
+        // UI-09：固定窗口尺寸跑截图时不要恢复上次窗口几何（eframe 的
+        // `persist_window` 只挡住「保存」、挡不住「恢复」），直接关掉持久化。
+        persistence_path: (!fixed_window).then(|| paths.ui_state_file()),
         ..Default::default()
     };
 
@@ -97,9 +102,19 @@ pub fn run() -> eframe::Result {
 /// 独立控制不受影响），应用名由 egui 在首页标题带自绘；查看器按原型
 /// `.win.viewer .titlebar .appname{display:none}` 不画。其余平台保留原生标题栏。
 fn viewport_builder() -> egui::ViewportBuilder {
+    // UI-09 验收用：`OPENPICASA_WINDOW_SIZE=1920x1080` 覆盖初始尺寸，
+    // 让同一张截图脚本能跑「窄屏 1280 / 大屏 1920」两档而不改代码。
+    let inner = std::env::var("OPENPICASA_WINDOW_SIZE")
+        .ok()
+        .and_then(|raw| {
+            let (w, h) = raw.split_once('x')?;
+            Some([w.trim().parse().ok()?, h.trim().parse().ok()?])
+        })
+        .filter(|[w, h]: &[f32; 2]| *w >= 900.0 && *h >= 600.0)
+        .unwrap_or([1280.0, 820.0]);
     egui::ViewportBuilder::default()
-        // U-01：首次打开是横向偏宽、非最大化的窗口（⚠️待核对具体尺寸）
-        .with_inner_size([1280.0, 820.0])
+        // U-01：首次打开是横向偏宽、非最大化的窗口
+        .with_inner_size(inner)
         .with_min_inner_size([900.0, 600.0])
         .with_title("OpenPicasa")
         .with_app_id("app.openpicasa")

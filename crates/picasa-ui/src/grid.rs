@@ -3063,13 +3063,14 @@ mod tests {
             let mut clicked = false;
             let out = ctx.run_ui(input, |ui| {
                 let full = ui.available_rect_before_wrap();
-                clicked = draw_empty_state(
+                let (clear_filters, _) = draw_empty_state(
                     ui,
                     full,
                     &theme,
                     &mut cache,
                     EmptyReason::NoMatches,
                 );
+                clicked = clear_filters;
                 // 按钮矩形必须在主区之内（用同一算式复核）
                 let size = vec2(112.0, 26.0);
                 let y = (full.center().y + 34.0).min(full.bottom() - size.y / 2.0 - 6.0);

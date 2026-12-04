@@ -617,7 +617,7 @@ pub struct OpenPicasaApp {
 
 impl OpenPicasaApp {
     pub fn new(cc: &eframe::CreationContext<'_>, paths: AppPaths) -> Self {
-        let lib = match Library::open(paths.clone()) {
+        let mut lib = match Library::open(paths.clone()) {
             Ok(l) => l,
             Err(e) => {
                 tracing::error!(error = %e, "打开索引库失败，退化到内存库（本次会话不持久化）");
@@ -640,6 +640,15 @@ impl OpenPicasaApp {
         // 回填和索引共用一把 DB 锁与同一块进度板：它自己会看板子决定要不要让路
         let dims = DimsService::new(lib.db.clone(), board.clone());
 
+        // UI-09 验收钩子：`OPENPICASA_THEME=dark|light` 覆盖本次会话外观，
+        // 让同一套截图脚本能出深浅两版对照。只改内存里的偏好，不写回设置。
+        if let Ok(raw) = std::env::var("OPENPICASA_THEME") {
+            lib.prefs.appearance = match raw.to_ascii_lowercase().as_str() {
+                "dark" => picasa_core::Appearance::Dark,
+                "light" => picasa_core::Appearance::Light,
+                _ => lib.prefs.appearance,
+            };
+        }
         // M5-R3：启动时按偏好应用外观（默认亮色）。样式在 `lib` 被移进结构体前装好，
         // 第一帧就已经是正确主题。
         crate::theme::apply(&cc.egui_ctx, lib.prefs.appearance);
@@ -763,6 +772,16 @@ impl OpenPicasaApp {
                 let mut mgr = crate::index_mgr::IndexMgrUi::new();
                 // 同上：`OPENPICASA_OPEN_INDEX_MGR=1` 启动即打开索引管理页。
                 mgr.open = std::env::var_os("OPENPICASA_OPEN_INDEX_MGR").is_some();
+                // 截图/验收用：`OPENPICASA_INDEX_TAB=folders` 直接落到某一标签。
+                if let Ok(tab) = std::env::var("OPENPICASA_INDEX_TAB") {
+                    mgr.tab = match tab.as_str() {
+                        "folders" => picasa_core::MgmtTab::Folders,
+                        "exclusions" => picasa_core::MgmtTab::Exclusions,
+                        "storage" => picasa_core::MgmtTab::Storage,
+                        "io" => picasa_core::MgmtTab::ImportExport,
+                        _ => picasa_core::MgmtTab::Tasks,
+                    };
+                }
                 mgr
             },
             import_task: None,

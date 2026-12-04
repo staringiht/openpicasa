@@ -1,7 +1,10 @@
-# 界面还原基线（M1 / M2）
+# 界面还原基线（M7）
 
-这三张是**当前实现的真实渲染**，不是设计稿、不是参考图。用途只有一个：
-把「界面还原」从主观判断变成可比对的证据（03 §5A）。
+当前生效的是 2026-12-04 的 **M7 基线**（`m7-*.png`）；下面「M1 / M2」小节保留为历史对照。
+
+M7 三张是**当前实现（0.7.0-beta.1）的真实渲染**，用同一台机器、同一个 136 张样本库
+（`OPENPICASA_DATA_DIR=.appdata`）、同一个 `capture.rs` 帧缓冲导出，1280×820（Retina 2×）。
+用途只有一个：把「界面还原」从主观判断变成可比对的证据（03 §5A）。
 
 > **M2 的基线待补（见文末「M2 索引进度界面：为什么没有截图」）**——
 > 本轮用来跑截图的环境（沙箱）**拿不到 `/dev/dri` 节点**（机器本身有 i915 GPU），
@@ -20,7 +23,19 @@
 | `m1-viewer-1280x820.png` | 查看器（暗底、EXIF 面板、上下信息条） | 同上，另加 `OPENPICASA_OPEN_INDEX=4` |
 | `m1-empty-1280x820.png` | 空库首屏（空态文案 + 置灰按钮） | 同上，不预置 roots |
 
-## 预览
+## M7 基线（当前）
+
+| 文件 | 内容 | 生成方式 |
+| --- | --- | --- |
+| `m7-library-1280x820.png` | 图库：36px 标题带 + 84px 顶栏、228 左栏、6 列 144 网格、悬停显示文件名 | `OPENPICASA_DATA_DIR=.appdata OPENPICASA_SCREENSHOT=… OPENPICASA_SCREENSHOT_WARMUP=2200 ./target/release/OpenPicasa` |
+| `m7-viewer-1280x820.png` | 查看器：统一暗房、单缩放读数、信息栏、胶片条、快捷键提示 | 同上 + `OPENPICASA_SCREENSHOT_VIEWER=4`、`WARMUP=2600` |
+| `m7-empty-1280x820.png` | 空库：96px 图标 + 格式承诺 + 主按钮「添加照片文件夹…」 | 同上，`OPENPICASA_DATA_DIR=/tmp/m7-empty-data`（空库） |
+
+两档分辨率与深浅对照（UI-09）用 `OPENPICASA_WINDOW_SIZE=1280x820|1920x1080|1024x700|900x600`
++ `OPENPICASA_THEME=light|dark` 复现；做法与结论见 `docs/30-M7-规划与目标.md` §8。
+
+### M1 / M2 历史
+## 预览（M1 历史）
 
 <img src="m1-library-1280x820.png" width="680" alt="图库视图：日期分组 + 6 列栅格 + 左栏树 + 状态栏">
 

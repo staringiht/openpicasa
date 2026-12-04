@@ -771,26 +771,6 @@ pub fn reveal_label() -> &'static str {
 }
 
 /// 按 [`root_buttons`] 画一颗根的按钮组（四个状态共用一份实现，避免走样）。
-fn draw_root_buttons(ui: &mut Ui, r: &RootView, actions: &mut Vec<MgrAction>) {
-    ui.horizontal(|ui| {
-        for label in root_buttons(r) {
-            // 删除索引有统一的悬停承诺，走唯一构造点（它要弹二次确认框）。
-            if label == "删除索引" {
-                if delete_index_available(r) {
-                    delete_index_button(ui, r.id, actions);
-                }
-                continue;
-            }
-            if !ui.button(label).clicked() {
-                continue;
-            }
-            if let Some(a) = root_button_action(label, r.id) {
-                actions.push(a);
-            }
-        }
-    });
-}
-
 /// 根卡片按钮 → 动作。`None` = 这个字不是可执行按钮（例如「删除索引」走确认框）。
 ///
 /// 与 [`root_buttons`] 成对：按钮表里出现的每一个字都必须能映射到动作，
@@ -910,14 +890,49 @@ pub fn show(
     let mut tab = state.tab;
     let mut frame_stats = state.frame_stats;
 
+    // M7-UI-03：无标题条卡片。egui 的默认标题条（灰底 + 黑三角 + 系统圆角）
+    // 是另一套视觉语言；`title_bar(false)` 后 egui 会自动退到「整窗可拖」，
+    // 所以自己画一行标题 + 关闭钮，形状与主界面卡片一致。
+    let frame = egui::Frame::window(&ctx.style_of(if theme.dark {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    }))
+        .fill(theme.menu_bg)
+        .stroke(egui::Stroke::new(1.0, theme.hairline))
+        .corner_radius(theme.radius_card)
+        .inner_margin(egui::Margin::same(18));
     egui::Window::new("索引管理")
         // ⚠️ 非模态（`04` §2.1）：关闭**不影响后台任务**——这不是"取消"，
         // 只是把窗口收起来。用户关掉页面后索引必须继续跑。
-        .open(&mut open)
+        .title_bar(false)
+        .frame(frame)
         .resizable(true)
-        .default_size([760.0, 560.0])
+        .collapsible(false)
+        .default_size([880.0, 580.0])
         .min_size([560.0, 380.0])
         .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("索引管理")
+                        .size(15.0)
+                        .strong()
+                        .color(theme.text_primary),
+                );
+                ui.with_layout(
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        if ui
+                            .add(egui::Button::new("×").frame(false))
+                            .on_hover_text("关闭（后台索引继续）")
+                            .clicked()
+                        {
+                            open = false;
+                        }
+                    },
+                );
+            });
+            ui.add_space(8.0);
             // ---- M4 总览摘要区（常驻，不随标签切换消失；docs/12 §2）
             // 五字段全部来自同一份 MgmtSnapshot，与主区标题 / 状态栏数字同源。
             overview_summary(ui, theme, snap, failed_tasks, now);
@@ -930,7 +945,9 @@ pub fn show(
                         tab = t;
                     }
                 }
-                ui.separator();
+                // M7-UI-03：标签行末尾不再用 `ui.separator()`（它画出的竖线
+                // 在截图里是一个孤立的「|」，像未完成的控件），改留白。
+                ui.add_space(12.0);
                 // 角标解释（§4.4 悬停三分量 → 这里改成常驻一行小字，
                 // 因为悬停提示在无窗口测试里验不了，而"角标为什么是 3"必须能自证）
                 if snap.badge > 0 {
@@ -1123,11 +1140,46 @@ fn folders_tab(
         );
         ui.add_space(4.0);
     }
-    for r in &snap.roots {
-        ui.group(|ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(&r.path).strong());
-                ui.label(RichText::new(r.status_text()).color(if r.offline {
+
+    // M7-UI-03：来自原型评审判决——「关注文件夹」改 4 列表格
+    //（来源 / 状态 / 进度 / 操作），破坏性操作收进 `⋯`，红色只出现在删除。
+    // 原来的 `ui.group` 卡片把 8 枚按钮平铺成两行，行高随按钮数漂移，
+    // 多根时完全没法横向对比。
+    let header = |ui: &mut Ui, text: &str| {
+        ui.label(RichText::new(text).size(11.0).color(theme.text_secondary));
+    };
+    egui::Grid::new("m7-roots-grid")
+        .num_columns(4)
+        .spacing([18.0, 12.0])
+        .min_col_width(96.0)
+        .show(ui, |ui| {
+            header(ui, "来源");
+            header(ui, "状态");
+            header(ui, "进度");
+            header(ui, "操作");
+            ui.end_row();
+
+            for r in &snap.roots {
+                // ---- 来源 ----
+                ui.vertical(|ui| {
+                    ui.add(
+                        egui::Label::new(RichText::new(&r.path).size(12.5))
+                            .truncate()
+                            .sense(egui::Sense::hover()),
+                    )
+                    .on_hover_text(&r.path);
+                    ui.label(
+                        RichText::new(format!(
+                            "最近索引：{}",
+                            relative_time(r.last_indexed_at, now)
+                        ))
+                        .size(11.0)
+                        .color(theme.text_secondary),
+                    );
+                });
+
+                // ---- 状态 ----
+                let status_color = if r.offline {
                     theme.danger
                 } else if r.index_removed {
                     // 不是「坏」也不是「正常」：索引真的没了，但随时可恢复。
@@ -1136,74 +1188,99 @@ fn folders_tab(
                     theme.text_disabled
                 } else {
                     theme.ok
-                }));
-            });
-            ui.label(
-                RichText::new(root_summary_line(r))
-                    .size(11.0)
-                    .color(theme.text_secondary),
-            );
-            ui.label(
-                RichText::new(format!(
-                    "最近索引：{}",
-                    relative_time(r.last_indexed_at, now)
-                ))
-                .size(11.0)
-                .color(theme.text_secondary),
-            );
-
-            // 索引已移除的行：监视已停（`close_root` 把它置成 closed，
-            // `load_configs` 只取 active 根），再画一行「未监视」只会误导。
-            if r.index_removed {
-                ui.label(
-                    RichText::new(
-                        "索引已移除：只有收藏 / 标签 / 说明 / 相册这些用户标记还在，\
-                         重新索引会按身份自动挂回；原图与磁盘文件从未被动过。",
-                    )
-                    .size(11.0)
-                    .color(theme.warn),
-                );
-                // 这一行同样要能删——而且这里最需要它：「索引已移除」意味着
-                // 派生数据已经清空、只剩一条空壳记录，用户想让它从索引管理里
-                // 消失，只有这个入口。
-                draw_root_buttons(ui, r, actions);
-                return;
-            }
-
-            // ---- M3-UI-01（U-61）：监视状态列
-            //
-            // R-M3-7 的硬要求：任何根处于非 Active 状态都必须**逐行可见**。
-            // 所以这一行永远画（`Active` 也画，显示「实时」），
-            // 而不是「有问题才出现」——后者会让「一切正常」和「这行没渲染」
-            // 长得一模一样，而后者正是缺陷。
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("监视").size(11.0).color(theme.text_secondary));
-                let color = if r.watch.is_active() {
-                    theme.ok
-                } else if r.watch.counts_for_badge() {
-                    theme.warn
-                } else {
-                    theme.text_disabled
                 };
-                ui.label(RichText::new(r.watch.label()).size(11.0).color(color));
-                // 「为什么？」：只有真的降级时才给链接（正常态点它没有意义）
-                if r.watch.counts_for_badge()
-                    && let Some(advice) = r.watch.advice()
-                {
-                    ui.label(
-                        RichText::new("为什么？")
-                            .size(11.0)
-                            .color(theme.text_secondary),
-                    )
-                    .on_hover_text(advice);
-                }
-            });
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(r.status_text()).size(12.0).color(status_color));
+                    if r.index_removed {
+                        ui.label(
+                            RichText::new("可在下方「⋯」里重新索引恢复；原图与磁盘文件从未被动过")
+                                .size(11.0)
+                                .color(theme.warn),
+                        );
+                    } else {
+                        // R-M3-7：监视状态逐行可见，Active 也画。
+                        let watch_color = if r.watch.is_active() {
+                            theme.ok
+                        } else if r.watch.counts_for_badge() {
+                            theme.warn
+                        } else {
+                            theme.text_disabled
+                        };
+                        let resp = ui.label(
+                            RichText::new(format!("监视 {}", r.watch.label()))
+                                .size(11.0)
+                                .color(watch_color),
+                        );
+                        if r.watch.counts_for_badge()
+                            && let Some(advice) = r.watch.advice()
+                        {
+                            resp.on_hover_text(advice);
+                        }
+                    }
+                });
 
-            // 离线根只给「连接后刷新」，其余按钮点了必然失败（§2.8）；
-            // 已关闭的根把「关闭」换成「重新打开」。四套按钮见 `root_buttons`。
-            draw_root_buttons(ui, r, actions);
+                // ---- 进度 ----
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(format!("{} 张", r.photo_count))
+                            .size(12.0)
+                            .color(theme.text_primary),
+                    );
+                    let mut sub = String::new();
+                    if r.thumb_bytes > 0 {
+                        sub.push_str(&format!("缩略图 {}", human_bytes(r.thumb_bytes)));
+                    }
+                    if r.failed > 0 {
+                        if !sub.is_empty() {
+                            sub.push_str(" · ");
+                        }
+                        sub.push_str(&format!("失败 {}", r.failed));
+                    }
+                    if sub.is_empty() {
+                        sub.push('—');
+                    }
+                    ui.label(RichText::new(sub).size(11.0).color(theme.text_secondary));
+                });
+
+                // ---- 操作：主钮 + `⋯` 溢出菜单 ----
+                ui.horizontal(|ui| {
+                    let labels = root_buttons(r);
+                    if let Some(primary) = labels.first() {
+                        if *primary == "删除索引" {
+                            if delete_index_available(r) {
+                                delete_index_button(ui, r.id, actions);
+                            }
+                        } else if ui.button(*primary).clicked()
+                            && let Some(a) = root_button_action(primary, r.id)
+                        {
+                            actions.push(a);
+                        }
+                    }
+                    ui.menu_button("⋯", |ui| {
+                        for label in labels.iter().skip(1) {
+                            if *label == "删除索引" {
+                                if delete_index_available(r)
+                                    && ui
+                                        .button(RichText::new(*label).color(theme.danger))
+                                        .clicked()
+                                {
+                                    actions.push(MgrAction::DeleteIndexRoot(r.id));
+                                    ui.close();
+                                }
+                                continue;
+                            }
+                            if ui.button(*label).clicked() {
+                                if let Some(a) = root_button_action(label, r.id) {
+                                    actions.push(a);
+                                }
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+                ui.end_row();
+            }
         });
-    }
 }
 
 fn exclusions_tab(ui: &mut Ui, theme: &Theme, snap: &MgmtSnapshot, actions: &mut Vec<MgrAction>) {
@@ -2505,18 +2582,30 @@ mod tests {
     /// 「分支在到达底部按钮区之前就 `return` 了」，函数再对也没人调用它。
     /// 所以像 `textures.rs` 那样直接钉源码：`if r.index_removed {` 到第一个
     /// `return;` 之间必须出现 `delete_index_button`。
+    /// M7-UI-03 起，「关注文件夹」是 4 列表格，删除收进每行的 `⋯` 菜单；
+    /// 但「索引已移除」的行仍然必须能彻底删除——否则它永远留在索引管理里。
+    /// 这里钉住两件事：这一行会走到菜单里的删除项，且删除项真的派发 `DeleteIndexRoot`。
     #[test]
-    fn the_index_removed_branch_actually_calls_the_delete_button() {
+    fn the_index_removed_row_still_offers_delete_in_the_menu() {
         let src = include_str!("index_mgr.rs");
-        let start = src
-            .find("if r.index_removed {")
-            .expect("找不到「索引已移除」的早退分支");
-        let rest = &src[start..];
-        let end = rest.find("return;").expect("该分支必须以 return 结束");
-        let branch = &rest[..end];
         assert!(
-            branch.contains("delete_index_button"),
-            "「索引已移除」这一行在 return 之前必须画「删除索引」，否则这种状态永远删不掉：{branch}"
+            src.contains("ui.menu_button(\"⋯\""),
+            "每行操作列必须有溢出菜单（⋯）"
+        );
+        assert!(
+            src.contains("MgrAction::DeleteIndexRoot(r.id)"),
+            "删除索引必须由菜单项真的派发 DeleteIndexRoot"
+        );
+        assert!(src.contains("if delete_index_available(r)"), "删除项受可用性保护");
+        let removed = RootView {
+            id: 1,
+            path: "/a".into(),
+            index_removed: true,
+            ..Default::default()
+        };
+        assert!(
+            root_buttons(&removed).contains(&"删除索引"),
+            "索引已移除行的菜单里必须有「删除索引」"
         );
     }
 
@@ -3065,7 +3154,7 @@ mod m5r6_tests {
     #[test]
     fn ac_idx_roots_removed_row_is_recoverable_and_says_so() {
         let src = prod_src();
-        assert!(src.contains("重新索引会按身份自动挂回"), "正文要说明标记按身份挂回");
+        assert!(src.contains("可在下方「⋯」里重新索引恢复"), "正文要给恢复入口");
         assert!(src.contains("原图与磁盘文件从未被动过"), "正文要说明原图未动");
         let removed = RootView {
             id: 1,
@@ -3106,7 +3195,7 @@ mod m5r6_tests {
     fn ac_idx_roots_watch_row_is_always_visible_and_explains_degradation() {
         let src = prod_src();
         assert!(
-            src.contains("ui.label(RichText::new(\"监视\")"),
+            src.contains("RichText::new(format!(\"监视 {}\", r.watch.label()))"),
             "监视行要常驻（不是有问题才出现）"
         );
         assert!(src.contains("为什么？"), "降级要给「为什么？」");
