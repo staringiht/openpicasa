@@ -58,7 +58,8 @@ fn fixture(tmp: &Path) -> (Library, i64) {
         let fid_b = db.upsert_folder(&scope_b, &scope_b, None).unwrap();
         db.apply_scan(fid_a, &scope_a, &[input("a1.jpg"), input("a2.jpg")], 0)
             .unwrap();
-        db.apply_scan(fid_b, &scope_b, &[input("b1.jpg")], 0).unwrap();
+        db.apply_scan(fid_b, &scope_b, &[input("b1.jpg")], 0)
+            .unwrap();
 
         let photos: Vec<i64> = db
             .photos(None, SortSpec::default(), 100)
@@ -167,11 +168,13 @@ fn removing_a_root_hides_it_from_tree_scan_and_watch() {
     }
 
     assert!(
-        !lib.root_paths().contains(&std::path::PathBuf::from(&scope_a)),
+        !lib.root_paths()
+            .contains(&std::path::PathBuf::from(&scope_a)),
         "Library 的根列表里不许再有 A"
     );
     assert!(
-        !lib.scan_roots().contains(&std::path::PathBuf::from(&scope_a)),
+        !lib.scan_roots()
+            .contains(&std::path::PathBuf::from(&scope_a)),
         "启动扫描的根集合必须为空——否则下次开应用又把它扫回来（用户看到的就是「没更新」）"
     );
 
@@ -208,7 +211,10 @@ fn readding_the_same_path_restores_the_root_and_its_markers() {
         );
         let row = db.root(root_a_id).unwrap().unwrap();
         assert!(row.is_active(), "根必须回到 active，否则树里还是不显示");
-        assert_eq!(row.id, root_a_id, "同路径必须复用 root id（排除项也一并复用）");
+        assert_eq!(
+            row.id, root_a_id,
+            "同路径必须复用 root id（排除项也一并复用）"
+        );
 
         // 重扫后标记挂回
         let fid = db.upsert_folder(&scope_a, &scope_a, None).unwrap();

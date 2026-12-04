@@ -105,8 +105,10 @@ fn failed_v9_migration_rolls_back_and_keeps_the_old_library_usable() {
     // `ALTER TABLE ... ADD COLUMN user_paused` 撞 duplicate column name。
     {
         let conn = rusqlite::Connection::open(&db_path).unwrap();
-        conn.execute_batch("ALTER TABLE index_tasks ADD COLUMN user_paused INTEGER NOT NULL DEFAULT 0;")
-            .unwrap();
+        conn.execute_batch(
+            "ALTER TABLE index_tasks ADD COLUMN user_paused INTEGER NOT NULL DEFAULT 0;",
+        )
+        .unwrap();
         assert_eq!(column_count(&db_path, "index_tasks", "user_paused"), 1);
     }
 
@@ -128,11 +130,7 @@ fn failed_v9_migration_rolls_back_and_keeps_the_old_library_usable() {
     );
 
     // 2) 版本停在 8，且**v9 的对象一个都不许留**。
-    assert_eq!(
-        db.schema_version().unwrap(),
-        8,
-        "失败后 schema 必须停在 8"
-    );
+    assert_eq!(db.schema_version().unwrap(), 8, "失败后 schema 必须停在 8");
     for t in [
         "photo_identities",
         "photo_identity_tags",
@@ -180,13 +178,13 @@ fn failed_v9_migration_rolls_back_and_keeps_the_old_library_usable() {
     // 4) 旧库仍然可用：能读、能继续写标记（用户不该因为一次失败迁移就被锁死）。
     assert_eq!(db.photos(None, Default::default(), 10).unwrap().len(), 3);
     db.add_tag(&[2], "迁移失败后照常打标").unwrap();
-    assert_eq!(db.tags_of(2).unwrap(), vec!["迁移失败后照常打标".to_string()]);
+    assert_eq!(
+        db.tags_of(2).unwrap(),
+        vec!["迁移失败后照常打标".to_string()]
+    );
 
     // 5) 备份真的落在 backup_dir，且备份是升级前（= v8）的库。
-    let backup = report
-        .backup
-        .as_ref()
-        .expect("失败前必定先做了备份");
+    let backup = report.backup.as_ref().expect("失败前必定先做了备份");
     assert!(backup.is_file(), "备份文件必须存在：{}", backup.display());
     assert_eq!(
         backup.parent().unwrap(),

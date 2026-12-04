@@ -73,16 +73,9 @@ fn importing_into_a_closed_and_removed_root_makes_its_photos_visible() {
     let rep = execute_import(&mut db, &pkg, tmp.path(), ImportStrategy::Merge, &cancel).unwrap();
     assert_eq!(rep.imported, 1, "照片确实导进来了");
 
-    assert_eq!(
-        db.total_photos().unwrap(),
-        1,
-        "照片挂在库里，总数不能是 0"
-    );
+    assert_eq!(db.total_photos().unwrap(), 1, "照片挂在库里，总数不能是 0");
     let visible = db.count_photos_visible(None).unwrap();
-    assert_eq!(
-        visible, 1,
-        "导入的照片必须可见——挂进已关闭的根等于没导入"
-    );
+    assert_eq!(visible, 1, "导入的照片必须可见——挂进已关闭的根等于没导入");
 
     let root = db.root(existing_id).unwrap().expect("根行仍在");
     assert!(root.is_active(), "导入写进了照片，根必须恢复为 active");
@@ -186,7 +179,14 @@ fn importing_an_nfd_package_does_not_duplicate_nfc_folders() {
 
     let mut db = Db::open(&dst_path).unwrap();
     let cancel = std::sync::atomic::AtomicBool::new(false);
-    execute_import(&mut db, &pkg, dst_tmp.path(), ImportStrategy::Merge, &cancel).unwrap();
+    execute_import(
+        &mut db,
+        &pkg,
+        dst_tmp.path(),
+        ImportStrategy::Merge,
+        &cancel,
+    )
+    .unwrap();
 
     let folders = db.all_folders().unwrap();
     let same_dir: Vec<_> = folders
@@ -199,9 +199,5 @@ fn importing_an_nfd_package_does_not_duplicate_nfc_folders() {
         "同一个目录只能有一行，实际：{:?}",
         same_dir.iter().map(|f| &f.path).collect::<Vec<_>>()
     );
-    assert_eq!(
-        db.total_photos().unwrap(),
-        2,
-        "重复导入同一批照片不能翻倍"
-    );
+    assert_eq!(db.total_photos().unwrap(), 2, "重复导入同一批照片不能翻倍");
 }

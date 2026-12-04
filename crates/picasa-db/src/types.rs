@@ -123,7 +123,9 @@ impl SizeClass {
     pub fn sql_cond(self) -> &'static str {
         match self {
             SizeClass::Small => "MAX(COALESCE(p.width,0), COALESCE(p.height,0)) BETWEEN 1 AND 640",
-            SizeClass::Medium => "MAX(COALESCE(p.width,0), COALESCE(p.height,0)) > 640 AND MAX(COALESCE(p.width,0), COALESCE(p.height,0)) <= 1920",
+            SizeClass::Medium => {
+                "MAX(COALESCE(p.width,0), COALESCE(p.height,0)) > 640 AND MAX(COALESCE(p.width,0), COALESCE(p.height,0)) <= 1920"
+            }
             SizeClass::Large => "MAX(COALESCE(p.width,0), COALESCE(p.height,0)) > 1920",
         }
     }
@@ -756,7 +758,6 @@ impl PhotoFormat {
         })
     }
 
-
     /// 从库里的整数还原。**不猜**：未知编码返回 `Unknown` 而不是随便归一，
     /// 这样「库比程序新」时会显示成未知格式，而不是错误地当成 JPEG。
     pub fn from_code(code: i64) -> Self {
@@ -870,12 +871,7 @@ impl PhotoFormat {
     pub fn decodable(self) -> bool {
         matches!(
             self,
-            Self::Jpeg
-                | Self::Png
-                | Self::Gif
-                | Self::Bmp
-                | Self::Tiff
-                | Self::Webp
+            Self::Jpeg | Self::Png | Self::Gif | Self::Bmp | Self::Tiff | Self::Webp
         )
     }
 }

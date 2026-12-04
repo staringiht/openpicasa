@@ -30,7 +30,11 @@ fn touch_jpeg(dir: &Path, name: &str) {
     use image::{Rgba, RgbaImage};
     std::fs::create_dir_all(dir).unwrap();
     let img = RgbaImage::from_pixel(6, 6, Rgba([10, 20, 30, 255]));
-    std::fs::write(dir.join(name), picasa_imaging::encode_jpeg(&img, 82).unwrap()).unwrap();
+    std::fs::write(
+        dir.join(name),
+        picasa_imaging::encode_jpeg(&img, 82).unwrap(),
+    )
+    .unwrap();
 }
 
 fn wait_until<F: Fn() -> bool>(cond: F, secs: u64) -> bool {
@@ -122,10 +126,7 @@ fn enqueue_rebuild_bypasses_l1_preserves_blob_and_marks_reindex() {
         rebuilt.len()
     );
     for id in &ids {
-        assert!(
-            rebuilt.contains(id),
-            "photo {id} 未被 force 重新生成缩略图"
-        );
+        assert!(rebuilt.contains(id), "photo {id} 未被 force 重新生成缩略图");
     }
 
     // 旧 BLOB 从不被删（force 不 DELETE FROM thumbs，只 put_thumb 原子替换）。

@@ -29,7 +29,7 @@
 //! 松手（`drag_stopped`）与键盘动作后写入 `settings.grid_cell_px`。
 //! 与键盘共用同一状态：⌘−/⌘1 小 16 px、⌘+/⌘=/⌘2 大 16 px、⌘0 回 96 px。
 
-use eframe::egui::{self, Align2, FontId, Rect, Ui, pos2, vec2};
+use eframe::egui::{self, Align2, FontId, Rect, Ui, pos2, text::LayoutJob, text::TextFormat, vec2};
 use picasa_core::{IndexSnapshot, Library};
 
 use crate::index_mgr::IoUi;
@@ -51,15 +51,15 @@ pub struct StatusbarOut {
 }
 
 /// 像素文案宽度（「512 px」）。原型 `span.tnum` 实测 46（x1210..1256），定值让滑块不随数字长度抖动。
-const PX_LABEL_W: f32 = 46.0;
+const PX_LABEL_W: f32 = 22.0;
 /// 像素文案与滑块之间的间距：原型 `input` 右缘 1202、`span.tnum` 左缘 1210。
 const PX_LABEL_GAP: f32 = 8.0;
 /// 状态栏右内边距：原型 `.status{padding:0 12px 0 14px}`，`span.tnum` 右缘 = 卡片右 − 12。
-const STATUS_RIGHT_PAD: f32 = 12.0;
+const STATUS_RIGHT_PAD: f32 = 14.0;
 /// 「缩略图」标题宽度。
-const SLIDER_TITLE_W: f32 = 42.0;
+const SLIDER_TITLE_W: f32 = 14.0;
 /// 滑块本体宽度（成组贴右；原型 `input.thumb-range{width:96px}`）。
-const SLIDER_W: f32 = 96.0;
+const SLIDER_W: f32 = 150.0;
 /// 滑块把手直径：原型 `::-webkit-slider-thumb{width:12px;height:12px}`。
 const HANDLE_D: f32 = 12.0;
 
@@ -110,7 +110,7 @@ pub fn show(
     // 比 `theme.separator`（190 灰）淡得多。按实测画，两种情形都画。
     painter.line_segment(
         [rect.left_top(), rect.right_top()],
-        egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(0, 0, 0, 15)),
+        egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(0, 0, 0, 20)),
     );
 
     let font = FontId::new(11.0, egui::FontFamily::Proportional);
@@ -130,7 +130,7 @@ pub fn show(
         texts.push(t);
     }
     // 启动校验（L1/L2）也是后台状态，只读展示；不带百分比、不带 ETA。
-    if !verify_text.is_empty() {
+    if !verify_text.is_empty() && !verify_text.starts_with("已检查 0 ") {
         texts.push(format!("启动校验：{verify_text}"));
     }
     if texts.is_empty() {
@@ -144,12 +144,7 @@ pub fn show(
             ));
         }
     }
-    if texts.is_empty() {
-        let sel = lib.selected_count();
-        if sel > 0 {
-            texts.push(format!("已选 {sel} 张"));
-        }
-    }
+    let idle = texts.is_empty();
     // 运行中的「已用 mm:ss」要跟着走：egui 是事件驱动的，没有新帧就不会重算，
     // 底栏会停在「已用 00:00」直到用户碰鼠标。这里按 4 fps 约一帧即可
     // （不打满 60 fps：软件光栅下那是白烧 CPU）。
@@ -157,11 +152,11 @@ pub fn show(
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(250));
     }
+    let x = rect.left() + 14.0;
+    let room = (slider.left() - 12.0 - x).max(0.0);
     if let Some(text) = texts.first() {
-        let x = rect.left() + 16.0;
         let mut galley = painter.layout_no_wrap(text.clone(), font.clone(), theme.status_text);
         // 窄窗口：放不下就截断成「…」，而不是压到滑块上。
-        let room = (slider.left() - 12.0 - x).max(0.0);
         if galley.size().x > room {
             let keep = ((text.chars().count() as f32) * room / galley.size().x).floor() as usize;
             let short: String = text.chars().take(keep.max(1)).collect();
@@ -175,6 +170,39 @@ pub fn show(
             galley,
             theme.status_text,
         );
+    } else if idle {
+        // 原型 `.status`：`125 张照片 · 已选 1 张`，数字加粗（`.status b`）。
+        let bold = crate::theme::semibold(11.0);
+        let muted = TextFormat {
+            font_id: font.clone(),
+            color: theme.status_text,
+            ..Default::default()
+        };
+        let strong = TextFormat {
+            font_id: bold.clone(),
+            color: theme.text_primary,
+            ..Default::default()
+        };
+        let mut job = LayoutJob::default();
+        job.append(&lib.photos.len().to_string(), 0.0, strong.clone());
+        job.append(" 张照片", 0.0, muted.clone());
+        let sel = lib.selected_count();
+        if sel > 0 {
+            job.append(" · 已选 ", 0.0, muted.clone());
+            job.append(&sel.to_string(), 0.0, strong);
+            job.append(" 张", 0.0, muted);
+        }
+        let galley = painter.layout_job(job);
+        if galley.size().x <= room {
+            painter.galley(
+                pos2(
+                    x,
+                    rect.center().y - galley.size().y / 2.0 - crate::theme::optical_shift(11.0),
+                ),
+                galley,
+                theme.status_text,
+            );
+        }
     }
 
     out
@@ -263,14 +291,8 @@ fn draw_zoom_slider(
         vec2(SLIDER_TITLE_W, Metrics::STATUS_H),
     );
 
-    // 「缩略图」小标题（不可点）
-    painter.text(
-        title_rect.center(),
-        Align2::CENTER_CENTER,
-        "缩略图",
-        FontId::new(11.0, egui::FontFamily::Proportional),
-        theme.text_secondary,
-    );
+    // 原型 `.status .zoomline .zi`：14×14 的网格图标（不是「缩略图」文字）。
+    draw_zoom_icon(painter, title_rect.center(), theme.text_secondary);
 
     // 实时像素文案：跟着滑块值走，不四舍五入到档位。
     let px = zoom_px
@@ -279,7 +301,7 @@ fn draw_zoom_slider(
     painter.text(
         px_label.center(),
         Align2::CENTER_CENTER,
-        format!("{px} px"),
+        format!("{px}"),
         FontId::new(11.0, egui::FontFamily::Proportional),
         theme.status_text,
     );
@@ -317,6 +339,18 @@ fn draw_zoom_slider(
     painter.circle_filled(hc, HANDLE_D / 2.0, theme.selected);
 
     title_rect.union(px_label)
+}
+
+/// 原型 `.zoomline .zi`：2×2 的小方格图标（14×14 内 5.5 的方块 + 1.5 间隙）。
+fn draw_zoom_icon(painter: &egui::Painter, center: egui::Pos2, color: egui::Color32) {
+    let s = 5.0;
+    let g = 1.5;
+    let top = center.y - (s * 2.0 + g) / 2.0;
+    let left = center.x - (s * 2.0 + g) / 2.0;
+    for (i, j) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+        let r = Rect::from_min_size(pos2(left + i * (s + g), top + j * (s + g)), vec2(s, s));
+        painter.rect_filled(r, 1.2, color);
+    }
 }
 
 /// 滑块组左缘（供左区排布 / 单测断言「状态不在滑块右侧」）。
@@ -559,7 +593,10 @@ mod tests {
         assert!(text.contains("已处理 42 张"), "{text}");
         assert!(text.contains("已用 01:15"), "{text}");
         for banned in ["/", "%", "％", "400", "预计", "剩余", "ETA"] {
-            assert!(!text.contains(banned), "底栏只读文案不许出现 {banned}：{text}");
+            assert!(
+                !text.contains(banned),
+                "底栏只读文案不许出现 {banned}：{text}"
+            );
         }
         // `StatusbarOut` 只有滑块事件——没有任何「索引被点开」的字段。
         let out = StatusbarOut::default();

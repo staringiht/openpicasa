@@ -166,7 +166,10 @@ fn clear_index_drops_index_but_keeps_user_config() {
     db.apply_scan(fid_a2, &key_a, &[input("a.jpg"), input("b.jpg")], 0)
         .unwrap();
     let rows2 = db.photos(None, SortSpec::default(), 10).unwrap();
-    let a2 = rows2.iter().find(|r| r.name == "a.jpg").expect("a.jpg 已重加");
+    let a2 = rows2
+        .iter()
+        .find(|r| r.name == "a.jpg")
+        .expect("a.jpg 已重加");
     assert!(
         db.starred_ids().unwrap().contains(&a2.id),
         "星标必须守恒（新 photo_id 上）"
@@ -177,13 +180,20 @@ fn clear_index_drops_index_but_keeps_user_config() {
     );
     assert_eq!(db.caption_of(a2.id).unwrap(), "2020 年夏天", "说明必须守恒");
     assert!(
-        db.albums_of(a2.id).unwrap().iter().any(|a| a.name == "精选"),
+        db.albums_of(a2.id)
+            .unwrap()
+            .iter()
+            .any(|a| a.name == "精选"),
         "相册归属必须守恒（按名字重建）"
     );
     assert!(
         db.starred_ids().unwrap().len() == 1
             && db.tags_of(a2.id).unwrap().iter().all(|t| t == "旅行")
-            && db.albums_of(a2.id).unwrap().iter().all(|a| a.name == "精选"),
+            && db
+                .albums_of(a2.id)
+                .unwrap()
+                .iter()
+                .all(|a| a.name == "精选"),
         "标记只挂回原照片，不能串到 b.jpg"
     );
 }

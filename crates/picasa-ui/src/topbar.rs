@@ -51,6 +51,7 @@ pub fn toolbar_center_y(rect: Rect, dark: bool) -> f32 {
 /// 应用名改由这里自绘——对齐原型 `css/app.css` 的 `.appname`（标题带居中、12px）。
 /// 红绿灯在标题带左端（x≈0..78），故文字水平居中于整窗时不会与它重叠。
 /// 查看器走 `viewer::layout`，不调用本函数，按原型不画应用名。
+#[allow(dead_code)]
 pub fn app_name_center(rect: Rect, dark: bool) -> Pos2 {
     pos2(
         rect.left() + rect.width() / 2.0,
@@ -60,10 +61,12 @@ pub fn app_name_center(rect: Rect, dark: bool) -> Pos2 {
 
 /// 在标题带自绘应用名（仅 macOS——其余平台 AppKit 原生标题仍在）。
 /// 顶栏应用名的字号：原型 `.titlebar .appname` 亮色 12px / 暗色 11px。
+#[allow(dead_code)]
 pub fn app_name_font_size(theme: &Theme) -> f32 {
     if theme.dark { 11.0 } else { 12.0 }
 }
 
+#[allow(dead_code)]
 fn draw_app_name(painter: &egui::Painter, rect: Rect, theme: &Theme) {
     painter.text(
         app_name_center(rect, theme.dark),
@@ -149,6 +152,8 @@ pub struct TopbarOutput {
     pub filter_button: Option<Rect>,
     /// 「…」按钮的矩形（App 用它定位弹出菜单）
     pub more_button: Option<Rect>,
+    /// 搜索框的矩形（标题带右侧，常驻）
+    pub search_button: Option<Rect>,
 }
 
 /// M4.1：四个对象操作按钮的**双态判定**（`docs/13` §1 M41-UI-01）。
@@ -169,6 +174,7 @@ pub struct ObjectActionState {
 /// 放在「编辑」右侧，组间留白 12px、组内 6px，按钮尺寸恒为 `d`（不缩小）。
 /// 窗口最窄 900 时由 `show` 把**中段右移**让位（左段优先），而不是压缩按钮。
 /// 纯函数，便于单测。
+#[allow(dead_code)]
 fn object_button_rects(edit_right: f32, center_y: f32, size: Vec2) -> [Rect; 4] {
     const GROUP_GAP: f32 = 12.0;
     const INNER_GAP: f32 = 6.0;
@@ -185,6 +191,7 @@ fn object_button_rects(edit_right: f32, center_y: f32, size: Vec2) -> [Rect; 4] 
 ///
 /// 胶囊紧贴搜索框左侧、整簇靠右（v1.4 定稿）；搜索框常驻可见（H2），
 /// 宽度随窗口收窄，但不会低于 170 px。
+#[allow(dead_code)]
 fn topbar_right_rects(rect: Rect, size: Vec2, dark: bool) -> (Rect, Rect, Rect, Rect, Rect) {
     let cy = toolbar_center_y(rect, dark);
     let margin = 14.0;
@@ -229,7 +236,7 @@ pub fn show(
     _search_open: bool,
     search_in_current: bool,
     // 左栏当前宽度（M32-UI-01/02 v1.3：左段右缘与文件夹树右缘对齐）
-    sidebar_w: f32,
+    _sidebar_w: f32,
     // M4.1：四个对象操作按钮的双态判定（App 从内存选中集算好传入）
     obj: ObjectActionState,
 ) -> TopbarOutput {
@@ -238,6 +245,7 @@ pub fn show(
         sort_button: None,
         filter_button: None,
         more_button: None,
+        search_button: None,
     };
     let rect = Rect::from_min_size(
         ui.max_rect().left_top(),
@@ -248,123 +256,162 @@ pub fn show(
     // M4.1 v1.7：用户裁决「按钮样式回退到 M4」——玻璃整套（模糊底图/折射/
     // 色散/水波纹）移除，顶栏恢复 M4 的纯色底。
     painter.rect_filled(rect, 0.0, theme.toolbar_bg);
-    // H8：macOS 隐藏了 AppKit 原生标题，应用名在标题带自绘（居中，避开红绿灯）。
-    // 查看器不经过这里，按原型 .appname{display:none} 不画；其余平台保留原生标题。
-    #[cfg(target_os = "macos")]
-    draw_app_name(&painter, rect, theme);
     // 用户 2026-11-25：取消顶栏底边的灰色发丝线。
     // 顶栏与内容井之间已经由「窗底色 vs 白井」的明度差分开，再加一道线显得脏；
     // 原型 `.toolbar` 虽然有 `border-bottom`，但产品里内容井是浮起的圆角卡片，
     // 那道线会横穿卡片顶部两个圆角，是「圆角被遮挡」观感的主要来源。
 
     // 单行顶栏：左段图标 · 中段（路径 + 张数/拍摄时间）· 右簇（排布/搜索/排序/筛选/…）。
-    // macOS 红绿灯嵌在这一行的左端，所以左段起点让出 `traffic_w`。
-    #[cfg(target_os = "macos")]
-    let traffic_w = 78.0;
-    #[cfg(not(target_os = "macos"))]
-    let traffic_w = 0.0;
 
     let size = Metrics::topbar_icon_size(theme.dark);
     let margin = 14.0;
-    let cy = toolbar_center_y(rect, theme.dark);
+    let title_h = Metrics::topbar_title_h(theme.dark);
+    let tool_h = Metrics::topbar_tool_h(theme.dark);
+    let title_row = Rect::from_min_size(pos2(rect.left(), rect.top()), vec2(rect.width(), title_h));
+    let tool_row = Rect::from_min_size(
+        pos2(rect.left(), rect.top() + title_h),
+        vec2(rect.width(), tool_h),
+    );
+    let cy = tool_row.center().y;
+    let cy1 = title_row.center().y;
 
-    // ---- 右簇（从右往左）：… 筛选 排序 搜索 排布 ----
-    let (layout_rect, search_rect, sort_r, filter_r, more_r) =
-        topbar_right_rects(rect, size, theme.dark);
+    // 原型 `.tb1`：左端标题 + 面包屑，右端常驻搜索框（宽 200，高 28）。
+    #[cfg(target_os = "macos")]
+    let title_left = rect.left() + 78.0 + margin;
+    #[cfg(not(target_os = "macos"))]
+    let title_left = rect.left() + margin;
+    let title_font = crate::theme::semibold(14.0);
+    let title_pos = pos2(title_left, cy1);
+    painter.text(
+        title_pos,
+        Align2::LEFT_CENTER,
+        "图库",
+        title_font.clone(),
+        theme.text_primary,
+    );
+    let title_w = painter
+        .layout_no_wrap("图库".into(), title_font, theme.text_primary)
+        .size()
+        .x;
+
+    let search_w = 200.0_f32.min(rect.width() * 0.26).max(140.0);
+    let search_rect = Rect::from_min_size(
+        pos2(rect.right() - margin - search_w, cy1 - 14.0),
+        vec2(search_w, 28.0),
+    );
+    out.search_button = Some(search_rect);
+
+    // 面包屑：标题右侧 → 搜索框左侧，整段垂直居中于标题带。
+    let crumb_left = title_pos.x + title_w + 10.0;
+    let crumb_right = search_rect.left() - 16.0;
+    if crumb_right > crumb_left + 24.0 {
+        draw_breadcrumb(
+            ui,
+            &painter,
+            Rect::from_min_max(pos2(crumb_left, cy1 - 12.0), pos2(crumb_right, cy1 + 12.0)),
+            theme,
+            breadcrumb,
+            meta,
+            &mut out,
+        );
+    }
+
+    // ---- 第二行：图标 + 文字按钮（原型 `.tb2 .tbtn`，高 30，字号 12）----
+    let btn_font = FontId::new(12.0, egui::FontFamily::Proportional);
+    let btn_pad = 9.0;
+    let btn_icon = 15.0;
+    let btn_h = 30.0;
+    let btn_gap = 2.0;
+    let button_w = |label: &str| -> f32 {
+        let text_w = painter
+            .layout_no_wrap(label.to_owned(), btn_font.clone(), Color32::PLACEHOLDER)
+            .size()
+            .x;
+        btn_icon + 5.0 + text_w + btn_pad * 2.0
+    };
+    let mut x = rect.left() + 12.0;
+    let place = |label: &str, x: &mut f32| -> Rect {
+        let w = button_w(label);
+        let r = Rect::from_min_size(pos2(*x, cy - btn_h / 2.0), vec2(w, btn_h));
+        *x += w + btn_gap;
+        r
+    };
+
+    // 左组：侧栏 · 导入 · 幻灯片 · 编辑
+    let side_r = place("侧栏", &mut x);
+    let import_r = place("导入", &mut x);
+    let slide_r = place("幻灯片", &mut x);
+    let edit_r = place("编辑", &mut x);
+    // 原型 `.tb2 .vsep{margin:0 6px}`：两组之间 6 + 1px 线 + 6。
+    x += 2.0;
+    let vsep_x = x;
+    x += 8.0;
+    let fav_r = place("收藏", &mut x);
+    let cap_r = place("说明", &mut x);
+    let tag_r = place("标签", &mut x);
+    let tray_r = place("照片托盘", &mut x);
+    painter.line_segment(
+        [pos2(vsep_x, cy - 8.0), pos2(vsep_x, cy + 8.0)],
+        egui::Stroke::new(1.0, theme.hairline),
+    );
+
+    // 右簇：排序 · 筛选 · 更多（贴右侧），排布胶囊在其左。
+    let more_w = button_w("更多");
+    let filter_w = button_w("筛选");
+    let sort_w = button_w("排序");
+    let right = rect.right() - 12.0;
+    let more_r = Rect::from_min_size(pos2(right - more_w, cy - btn_h / 2.0), vec2(more_w, btn_h));
+    let filter_r = Rect::from_min_size(
+        pos2(more_r.left() - 6.0 - filter_w, cy - btn_h / 2.0),
+        vec2(filter_w, btn_h),
+    );
+    let sort_r = Rect::from_min_size(
+        pos2(filter_r.left() - 6.0 - sort_w, cy - btn_h / 2.0),
+        vec2(sort_w, btn_h),
+    );
+    let pill_w = 94.0;
+    let layout_rect = Rect::from_min_size(
+        pos2(sort_r.left() - 6.0 - pill_w, cy - 15.0),
+        vec2(pill_w, 30.0),
+    );
     out.more_button = Some(more_r);
     out.filter_button = Some(filter_r);
     out.sort_button = Some(sort_r);
 
-    // 原型 `.toolbar{border-bottom:1px solid var(--line)}`：**整宽** 1px、`rgba(0,0,0,.06)`
-    // （在 245 窗体上得 230，实测原型 y=83 整行 230，连侧栏上方那一段也有）。
-    // 第十三轮曾把这条线整条删掉——那是因为当时画的是 190 灰的 `toolbar_border`，
-    // 与原型这条极淡的界不是一回事；这里按原型的淡线还原。
-    // M7-UI-06：暗色下 `BLACK` 画在黑顶上等于没画——分隔线必须比底色亮。
-    let line_color = if theme.dark {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 22)
-    } else {
-        Color32::from_rgba_unmultiplied(0, 0, 0, 15)
-    };
-    painter.line_segment(
-        [
-            pos2(rect.left(), rect.bottom() - 0.5),
-            pos2(rect.right(), rect.bottom() - 0.5),
-        ],
-        egui::Stroke::new(1.0, line_color),
-    );
-
-    // ---- 左段（从左往右）：侧栏开关 导入 …… 幻灯片 编辑 ----
-    // M32-UI-01/02 v1.4：
-    // * 侧栏开关、导入贴窗口最左（红绿灯在上方的标题带，单行顶栏不必让位；
-    //   `traffic_w` 只在把顶栏压到标题带时兜底）；
-    // * 幻灯片、编辑两个按钮的**左沿**（幻灯片的 left）= 侧栏右缘，
-    //   即与文件夹树的最右侧**始终保持对齐**——按钮组骑在侧栏边界右侧，
-    //   侧栏拖宽时同步移动；侧栏隐藏时退回默认宽度。
-    let left_x = rect.left() + traffic_w + margin;
-    let side_r = Rect::from_center_size(pos2(left_x + size.x / 2.0, cy), size);
-    let import_r = Rect::from_center_size(pos2(side_r.right() + 6.0 + size.x / 2.0, cy), size);
-    // 幻灯片左沿 = 侧栏右缘（Clamp 防窄侧栏时与导入重叠）
-    let seg_left = (rect.left() + sidebar_w).max(import_r.right() + 6.0);
-    let slide_r = Rect::from_center_size(pos2(seg_left + size.x / 2.0, cy), size);
-    let edit_r = Rect::from_center_size(pos2(slide_r.right() + 6.0 + size.x / 2.0, cy), size);
-    // M4.1 `M41-UI-01`（用户 #4 定稿）：四枚对象操作钮放在「编辑」之后。
-    // 纯函数算 rect，便于单测「不与右簇重叠」（窗口最窄 900 时也要守住）。
-    let obj_rects = object_button_rects(edit_r.right(), cy, size);
-    let [fav_r, cap_r, tag_r, tray_r] = obj_rects;
-
-    // ---- ① 侧栏开关 ----
-    if icon_btn(
-        ui,
-        &painter,
-        side_r,
-        Icon::SidebarToggle,
-        theme,
-        true,
-        "显示/隐藏边栏",
-    )
-    .clicked()
-    {
-        out.actions.push(TopbarAction::ToggleSidebar);
-    }
-
-    // ---- ② 导入 / 幻灯片 / 编辑（无文字圆形图标）----
-    // 导入是真实入口；幻灯片 / 编辑是**可见未接通**（`M5-TB-03`～04 /
-    // `AC-XX-UNCONNECTED`），两者的悬停与点击反馈都由
-    // [`unconnected_entries`] 提供，避免文案散落两处。
-    // M6：幻灯片与编辑都接通了，占位表为空。
-    let action_btns: &[(Rect, Icon, &'static str, Option<TopbarAction>)] = &[
+    // ---- 左组按钮 ----
+    let left_btns: &[(Rect, Icon, &str, Option<TopbarAction>)] = &[
+        (
+            side_r,
+            Icon::SidebarToggle,
+            "侧栏",
+            Some(TopbarAction::ToggleSidebar),
+        ),
         (
             import_r,
             Icon::Import,
-            // M5-IM-01 / M5-TB-02：顶栏导入是添加关注文件夹的主入口。
-            // 打开的是系统选目录面板。
-            "导入：添加照片文件夹…",
+            "导入",
             Some(TopbarAction::AddFolder),
         ),
         (
             slide_r,
             Icon::Slideshow,
-            // M6 P1 S14：从「下一版开放」接通为真实播放入口（`21` §P1）。
-            "幻灯片：从当前照片开始播放",
+            "幻灯片",
             Some(TopbarAction::Slideshow),
         ),
-        (
-            edit_r,
-            Icon::Edit,
-            "编辑：打开照片编辑台",
-            Some(TopbarAction::Edit),
-        ),
+        (edit_r, Icon::Edit, "编辑", Some(TopbarAction::Edit)),
     ];
-    for (r, icon, tip, action) in action_btns {
-        if icon_btn(ui, &painter, *r, *icon, theme, true, tip).clicked()
+    for (r, icon, label, action) in left_btns {
+        if text_icon_btn(
+            ui, &painter, *r, *icon, label, theme, true, false, label, &btn_font,
+        )
+        .clicked()
             && let Some(action) = action
         {
             out.actions.push(action.clone());
         }
     }
 
-    // ---- ②′ M4.1 四枚对象操作钮（编辑之后）----
-    // 双态判定由 App 传入 `obj`；`has_selection=false` 时按钮仍可点（App 弹 toast）。
+    // ---- 对象按钮（双态：收藏 / 托盘）----
     let fav_tip = if obj.all_favorite && obj.has_selection {
         "取消收藏"
     } else {
@@ -375,76 +422,56 @@ pub fn show(
     } else {
         "照片托盘 · ⌘H"
     };
-    let obj_btns: &[(Rect, Icon, &str, TopbarAction, bool)] = &[
+    let obj_btns: &[(Rect, Icon, &str, TopbarAction, bool, &str)] = &[
         (
             fav_r,
             Icon::Heart,
-            fav_tip,
+            "收藏",
             TopbarAction::Favorite,
             obj.all_favorite && obj.has_selection,
+            fav_tip,
         ),
-        (cap_r, Icon::Caption, "说明", TopbarAction::Caption, false),
-        (tag_r, Icon::Tag, "标签", TopbarAction::Tag, false),
+        (
+            cap_r,
+            Icon::Caption,
+            "说明",
+            TopbarAction::Caption,
+            false,
+            "说明",
+        ),
+        (tag_r, Icon::Tag, "标签", TopbarAction::Tag, false, "标签"),
         (
             tray_r,
             Icon::Tray,
-            tray_tip,
+            "照片托盘",
             TopbarAction::Tray,
             obj.all_in_tray && obj.has_selection,
+            tray_tip,
         ),
     ];
-    for (r, icon, tip, action, selected) in obj_btns {
-        if icon_btn_ex(ui, &painter, *r, *icon, theme, true, *selected, tip).clicked() {
+    for (r, icon, label, action, selected, tip) in obj_btns {
+        if text_icon_btn(
+            ui, &painter, *r, *icon, label, theme, true, *selected, tip, &btn_font,
+        )
+        .clicked()
+        {
             out.actions.push(action.clone());
         }
     }
-    // 组分隔虚线（提示「对象操作组」结束，不影响交互）
-    painter.line_segment(
-        [
-            pos2(tray_r.right() + 8.0, cy - 10.0),
-            pos2(tray_r.right() + 8.0, cy + 10.0),
-        ],
-        egui::Stroke::new(1.0, Color32::from_black_alpha(24)),
-    );
 
-    // ---- ③ 中段：双语境路径 + 张数 / 拍摄时间起止（H1）----
-    // 位置固定在「对象操作组」与右簇的排布胶囊之间，窄窗口下截断而不是压按钮。
-    let crumb_left = tray_r.right() + 18.0;
-    let crumb_right = layout_rect.left() - 16.0;
-    if crumb_right > crumb_left + 24.0 {
-        draw_breadcrumb(
-            ui,
-            &painter,
-            Rect::from_min_max(pos2(crumb_left, cy - 12.0), pos2(crumb_right, cy + 12.0)),
-            theme,
-            breadcrumb,
-            meta,
-            &mut out,
-        );
-    }
-
-    // ---- ④ 排布：无文字三图标连体胶囊（右簇最左，紧贴搜索）----
+    // ---- 排布胶囊 ----
     draw_layout_pill(ui, &painter, layout_rect, theme, view_mode, &mut out);
 
-    // ---- ⑤ 搜索：常驻可见的圆角输入框（H2），不依赖 search_open ----
-    draw_search(
-        ui,
-        &painter,
-        search_rect,
-        theme,
-        search,
-        search_in_current,
-        &mut out,
-    );
-
-    // ---- ⑥ 排序 / 筛选 / 更多 ----
-    let sort_resp = icon_btn(
+    // ---- 排序 / 筛选 / 更多 ----
+    let sort_resp = text_icon_btn(
         ui,
         &painter,
         sort_r,
         Icon::SortArrows,
+        "排序",
         theme,
         true,
+        false,
         match sort.key {
             SortKey::TakenAt => {
                 if sort.descending {
@@ -464,40 +491,59 @@ pub fn show(
             SortKey::Size => "排序：文件大小",
             SortKey::Dimensions => "排序：图片尺寸",
         },
+        &btn_font,
     );
     if sort_resp.clicked() {
         out.actions.push(TopbarAction::ToggleSortMenu);
     }
 
-    let f_resp = icon_btn(
+    let f_resp = text_icon_btn(
         ui,
         &painter,
         filter_r,
         Icon::ListLines,
+        "筛选",
         theme,
         true,
+        filter_active,
         "筛选（日期 / 类型 / 尺寸 / 标签）",
+        &btn_font,
     );
     if f_resp.clicked() {
         out.actions.push(TopbarAction::ToggleFilterMenu);
     }
-    if filter_active {
-        // 激活态：白圆上压一圈选中色描边（橙色留给排布选中片，不混用）
-        painter.rect_stroke(
-            filter_r,
-            theme.radius_btn,
-            egui::Stroke::new(1.5, theme.selected),
-            egui::StrokeKind::Inside,
-        );
-    }
 
-    if icon_btn(ui, &painter, more_r, Icon::Ellipsis, theme, true, "更多").clicked() {
+    if text_icon_btn(
+        ui,
+        &painter,
+        more_r,
+        Icon::Ellipsis,
+        "更多",
+        theme,
+        true,
+        false,
+        "更多",
+        &btn_font,
+    )
+    .clicked()
+    {
         out.actions.push(TopbarAction::ToggleMoreMenu);
     }
 
+    // ---- 搜索（标题带右侧，常驻）----
+    let _ = size;
+    draw_search(
+        ui,
+        &painter,
+        search_rect,
+        theme,
+        search,
+        search_in_current,
+        &mut out,
+    );
+
     out
 }
-
 /// 双语境路径 + 张数 / 拍摄时间起止（H1）。
 ///
 /// * 文件夹语境：`图库 / 祖先… / 当前`——根段与分隔符用次级灰，路径段用主色，
@@ -514,7 +560,7 @@ fn draw_breadcrumb(
     out: &mut TopbarOutput,
 ) {
     let font = FontId::new(12.5, egui::FontFamily::Proportional);
-    let meta_font = FontId::new(11.5, egui::FontFamily::Proportional);
+    let meta_font = FontId::new(12.0, egui::FontFamily::Proportional);
     let mut x = area.left();
     let cy = area.center().y;
     // 主标题的**基线**，副标题要贴同一条线（galley 底边含 descent，不能拿来对齐）。
@@ -566,16 +612,17 @@ fn draw_breadcrumb(
 
         x = seg_rect.right() + 6.0;
         if !current {
-            // 分隔符「/」
+            // 原型 `.crumbs .sep`：9px 的「›」，faint。
+            let sep_font = FontId::new(9.0, egui::FontFamily::Proportional);
             painter.text(
                 pos2(x, cy),
                 Align2::LEFT_CENTER,
-                "/",
-                font.clone(),
+                "›",
+                sep_font.clone(),
                 theme.text_disabled,
             );
             x += painter
-                .layout_no_wrap("/".to_string(), font.clone(), theme.text_primary)
+                .layout_no_wrap("›".to_string(), sep_font, theme.text_primary)
                 .size()
                 .x
                 + 6.0;
@@ -586,7 +633,8 @@ fn draw_breadcrumb(
     if meta.is_empty() || area.right() - x < 24.0 {
         return;
     }
-    let sep = "  ·  ";
+    // 原型 `.crumbs b`：张数的数字加粗（600 / ink），后面「张」与拍摄时间都是 muted。
+    let sep = "   ";
     let sep_w = painter
         .layout_no_wrap(sep.to_string(), meta_font.clone(), theme.text_secondary)
         .size()
@@ -594,19 +642,31 @@ fn draw_breadcrumb(
     if area.right() - x < sep_w + 24.0 {
         return;
     }
-    painter.text(
-        pos2(x, cy),
-        Align2::LEFT_CENTER,
-        sep,
-        meta_font.clone(),
-        theme.text_disabled,
+    let (head, tail) = meta.split_once(' ').map_or((meta, ""), |(a, b)| (a, b));
+    let strong = crate::theme::semibold(12.0);
+    let head_galley = painter.layout_no_wrap(head.to_string(), strong, theme.text_primary);
+    let head_w = head_galley.size().x;
+    painter.galley(
+        pos2(x + sep_w, cy - head_galley.size().y / 2.0),
+        head_galley,
+        theme.text_primary,
     );
-    let text = fit_text(painter, meta, &meta_font, area.right() - x - sep_w);
+    let rest = if tail.is_empty() {
+        String::new()
+    } else {
+        format!(" {tail}")
+    };
+    let text = fit_text(
+        painter,
+        &rest,
+        &meta_font,
+        (area.right() - x - sep_w - head_w).max(0.0),
+    );
     // 副标题与主标题共用**基线**：两者字号不同（12.5 / 11.5），
     // 各自按中心对齐会让小字浮起，按 galley 底对齐则因 descent 不同而错开。
     let meta_top = baseline - meta_font.size * crate::theme::BASELINE_RATIO_ASCENT;
     painter.text(
-        pos2(x + sep_w, meta_top),
+        pos2(x + sep_w + head_w, meta_top),
         Align2::LEFT_TOP,
         text,
         meta_font,
@@ -646,6 +706,7 @@ fn fit_text(painter: &egui::Painter, text: &str, font: &FontId, max_w: f32) -> S
 /// 圆形图标按钮（M5 §5.3）：**线性图标直接落在顶栏上**，不是一排白圆钮。
 ///
 /// 默认底透明；悬停用主题 hover 底；选中用强调柔底。不再有软阴影 / 白圆底。
+#[allow(dead_code)]
 fn icon_btn(
     ui: &mut Ui,
     painter: &egui::Painter,
@@ -662,6 +723,7 @@ fn icon_btn(
 ///
 /// M5：选中态用主题强调柔底（亮 `#e6f1fe` / 暗 `#00dfe114`），不再是白圆 + 淡橙。
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)]
 fn icon_btn_ex(
     ui: &mut Ui,
     painter: &egui::Painter,
@@ -713,6 +775,64 @@ fn icon_btn_ex(
     resp
 }
 
+/// 「图标 + 文字」工具按钮（原型 `.tb2 .tbtn`：高 30、左右 9px、字号 12、图标 15）。
+///
+/// 与 [`icon_btn_ex`] 的区别只在于文字：图标靠左，文字紧随其后，整块 rect 都可点。
+#[allow(clippy::too_many_arguments)]
+fn text_icon_btn(
+    ui: &mut Ui,
+    painter: &egui::Painter,
+    rect: Rect,
+    icon: Icon,
+    label: &str,
+    theme: &Theme,
+    enabled: bool,
+    selected: bool,
+    tooltip: &str,
+    font: &egui::FontId,
+) -> Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let resp = ui.interact(rect, ui.scope_id().with(("topbar-tbtn", label)), sense);
+    let fill = theme.topbar_icon_fill(enabled && resp.hovered(), selected);
+    if fill != Color32::TRANSPARENT {
+        painter.rect_filled(rect, theme.radius_btn, fill);
+    }
+    if enabled && resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let color = theme.topbar_icon_color(enabled, selected);
+    let icon_rect = Rect::from_center_size(
+        pos2(rect.left() + 9.0 + 7.5, rect.center().y),
+        vec2(15.0, 15.0),
+    );
+    icons::draw(
+        painter,
+        icon,
+        icon_rect,
+        if selected {
+            color
+        } else {
+            theme.text_secondary
+        },
+        1.5,
+    );
+    painter.text(
+        pos2(icon_rect.right() + 5.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        font.clone(),
+        color,
+    );
+    if enabled {
+        resp.clone().on_hover_text(tooltip);
+    }
+    resp
+}
+
 /// 排布胶囊：三枚无文字图标（方格 / 纵向瀑布 / 横向瀑布），**白底胶囊 + 软阴影**，
 /// 选中片为**淡橙圆**（定稿效果图采样，`09` §7.2 像素校准）。
 fn draw_layout_pill(
@@ -723,8 +843,8 @@ fn draw_layout_pill(
     current: ViewMode,
     out: &mut TopbarOutput,
 ) {
-    // M5：排布胶囊 = 槽底 + 选中片，实色，无软阴影。
-    let radius = rect.height() / 2.0;
+    // 原型 `.pill`：圆角 9、选中片 26×26 / radius 7。
+    let radius = 9.0;
     painter.rect_filled(rect, radius, theme.seg_bg);
     painter.rect_stroke(
         rect,
@@ -732,15 +852,7 @@ fn draw_layout_pill(
         egui::Stroke::new(1.0, theme.hairline),
         egui::StrokeKind::Inside,
     );
-    // 与 −|+ 同款中缝：未选中的两片之间有一条极淡的竖线。
     let w = rect.width() / 3.0;
-    for i in 1..3 {
-        let sx = rect.left() + i as f32 * w;
-        painter.line_segment(
-            [pos2(sx, rect.top() + 7.0), pos2(sx, rect.bottom() - 7.0)],
-            egui::Stroke::new(1.0, theme.hairline),
-        );
-    }
     let modes = [
         (ViewMode::Grid, Icon::LayoutGrid, "方格"),
         (ViewMode::MasonryV, Icon::LayoutMasonryV, "纵向瀑布"),
@@ -753,10 +865,9 @@ fn draw_layout_pill(
         );
         let active = *mode == current;
         if active {
-            // M5 §5.1：选中片是主题的「白片 / 2a2a2a 片」，图标用强调色。
-            let d = rect.height() - 6.0;
-            let circle = Rect::from_center_size(piece.center(), vec2(d, d));
-            painter.rect_filled(circle, d / 2.0, theme.seg_active);
+            // 原型 `.pill button.on`：白片 / 暗色芯片片，radius 7。
+            let chip = Rect::from_center_size(piece.center(), vec2(w - 2.0, rect.height() - 4.0));
+            painter.rect_filled(chip, 7.0, theme.seg_active);
         }
         let resp = ui.interact(piece, ui.scope_id().with(("layout", label)), Sense::click());
         let color = if active {
@@ -787,18 +898,14 @@ fn draw_search(
     search_in_current: bool,
     out: &mut TopbarOutput,
 ) {
-    // M5：搜索框 = 芯片底 + 发丝边（亮白 / 暗 #f4f4f5 对应的 chip 槽）。
-    painter.rect_filled(rect, rect.height() / 2.0, theme.chip_bg);
-    painter.rect_stroke(
-        rect,
-        rect.height() / 2.0,
-        egui::Stroke::new(1.0, theme.hairline),
-        egui::StrokeKind::Inside,
-    );
-    // 范围小字（当前文件夹 / 全库）：放在框内左端，点击切换
+    // 原型 `.searchbox`：芯片底、圆角 8，无描边。
+    painter.rect_filled(rect, 8.0, theme.chip_bg);
+    // 原型 `.searchbox` 只有「放大镜 + 占位文字」；范围切换（当前 / 全库）是产品
+    // 功能，改成「有输入或聚焦时」才出现在右端，空态与原型一致。
+    let show_scope = !search.is_empty();
     let scope_w = 16.0;
     let scope_rect = Rect::from_min_size(
-        pos2(rect.left() + 5.0, rect.top() + 3.0),
+        pos2(rect.right() - 6.0 - scope_w, rect.top() + 3.0),
         vec2(scope_w, rect.height() - 6.0),
     );
     let scope_resp = ui.interact(
@@ -806,29 +913,33 @@ fn draw_search(
         ui.scope_id().with("search-scope"),
         Sense::click(),
     );
-    painter.text(
-        scope_rect.center(),
-        Align2::CENTER_CENTER,
-        if search_in_current { "文" } else { "全" },
-        FontId::new(9.0, egui::FontFamily::Proportional),
-        if scope_resp.hovered() {
-            theme.selected
-        } else {
-            theme.text_secondary
-        },
-    );
+    if show_scope {
+        painter.text(
+            scope_rect.center(),
+            Align2::CENTER_CENTER,
+            if search_in_current { "文" } else { "全" },
+            FontId::new(9.0, egui::FontFamily::Proportional),
+            if scope_resp.hovered() {
+                theme.selected
+            } else {
+                theme.text_secondary
+            },
+        );
+    }
     if scope_resp.clicked() {
         out.actions.push(TopbarAction::ToggleSearchScope);
     }
-    scope_resp.clone().on_hover_text(if search_in_current {
-        "搜索范围：当前文件夹。点击改为搜索全部图库"
-    } else {
-        "搜索范围：全部图库。点击改回当前文件夹"
-    });
+    if show_scope {
+        scope_resp.clone().on_hover_text(if search_in_current {
+            "搜索范围：当前文件夹。点击改为搜索全部图库"
+        } else {
+            "搜索范围：全部图库。点击改回当前文件夹"
+        });
+    }
 
     // 左端放大镜（装饰；输入区从它右侧开始）
     let mag = Rect::from_center_size(
-        pos2(scope_rect.right() + 10.0, rect.center().y),
+        pos2(rect.left() + 10.0 + 6.0, rect.center().y),
         vec2(12.0, 12.0),
     );
     icons::draw(painter, Icon::Search, mag, theme.text_secondary, 1.2);
@@ -836,7 +947,7 @@ fn draw_search(
     let edit_rect = Rect::from_min_max(
         pos2(mag.right() + 4.0, rect.top() + 3.0),
         pos2(
-            rect.right() - (if search.is_empty() { 8.0 } else { 24.0 }),
+            rect.right() - (if show_scope { 24.0 } else { 10.0 }),
             rect.bottom() - 3.0,
         ),
     );
@@ -860,7 +971,7 @@ fn draw_search(
             pos2(edit_rect.left() + 2.0, edit_rect.center().y),
             Align2::LEFT_CENTER,
             "搜索",
-            egui::FontId::new(12.0, egui::FontFamily::Proportional),
+            egui::FontId::new(11.5, egui::FontFamily::Proportional),
             theme.text_disabled,
         );
     }

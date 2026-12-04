@@ -30,7 +30,11 @@ fn seed(path: &Path) -> Db {
     let root = db.upsert_root("/photos", 0, false).unwrap();
     let fid = db.upsert_folder("/photos", "/photos", None).unwrap();
     db.set_folder_root(fid, root, None).unwrap();
-    let items = vec![photo("a.jpg", 100), photo("b.jpg", 200), photo("c.jpg", 300)];
+    let items = vec![
+        photo("a.jpg", 100),
+        photo("b.jpg", 200),
+        photo("c.jpg", 300),
+    ];
     db.apply_scan(fid, "/photos", &items, 0).unwrap();
     let rows = db
         .photos_from_visible(None, picasa_db::SortSpec::default(), 20, 0)
@@ -99,14 +103,16 @@ fn cancel_and_corrupt_file_leave_existing_index_usable() {
 
     // 1) 取消：cancel 预置 true
     let cancel = AtomicBool::new(true);
-    assert!(execute_import(
-        &mut dst_db,
-        &out,
-        tmp.path(),
-        ImportStrategy::Merge,
-        &cancel,
-    )
-    .is_err());
+    assert!(
+        execute_import(
+            &mut dst_db,
+            &out,
+            tmp.path(),
+            ImportStrategy::Merge,
+            &cancel,
+        )
+        .is_err()
+    );
     assert_eq!(dst_db.photo_count_total().unwrap(), 1, "现有索引未改动");
     assert_eq!(dst_db.all_tags().unwrap()[0].0, "独有标签");
 
@@ -127,7 +133,11 @@ fn cancel_and_corrupt_file_leave_existing_index_usable() {
         "错误信息要是人话：{}",
         err
     );
-    assert_eq!(dst_db.photo_count_total().unwrap(), 1, "损坏文件不改动现有索引");
+    assert_eq!(
+        dst_db.photo_count_total().unwrap(),
+        1,
+        "损坏文件不改动现有索引"
+    );
 }
 
 #[test]
@@ -147,7 +157,11 @@ fn inspect_reports_version_and_conflicts_without_mutating() {
         prev.manifest.folder_tree.is_some(),
         "v2 导出必须自带文件夹树"
     );
-    assert_eq!(prev.tree_source, TreeSource::Manifest, "清单自带时以清单为准");
+    assert_eq!(
+        prev.tree_source,
+        TreeSource::Manifest,
+        "清单自带时以清单为准"
+    );
     assert_eq!(prev.manifest.counts.photos, 3);
     assert_eq!(dst_db.photo_count_total().unwrap(), 0, "预览不写任何数据");
 }
@@ -180,7 +194,14 @@ fn merge_never_deletes_existing_records() {
         .apply_scan(fid, "/mine", &[photo("mine.jpg", 999)], 0)
         .unwrap();
     let cancel = AtomicBool::new(false);
-    execute_import(&mut dst_db, &out, tmp.path(), ImportStrategy::Merge, &cancel).unwrap();
+    execute_import(
+        &mut dst_db,
+        &out,
+        tmp.path(),
+        ImportStrategy::Merge,
+        &cancel,
+    )
+    .unwrap();
     // 现有 1 张 + 导入 3 张 = 4 张，一张不少（id 平移避免主键冲突）
     assert_eq!(dst_db.photo_count_total().unwrap(), 4);
     // 导入的整理关系外键也必须跟着平移，不能挂到现有照片上
@@ -206,11 +227,24 @@ fn replace_strategy_discards_existing_only_data() {
     dst_db.create_album("独有相册", 1).unwrap();
 
     let cancel = AtomicBool::new(false);
-    execute_import(&mut dst_db, &out, tmp.path(), ImportStrategy::Replace, &cancel).unwrap();
+    execute_import(
+        &mut dst_db,
+        &out,
+        tmp.path(),
+        ImportStrategy::Replace,
+        &cancel,
+    )
+    .unwrap();
     // 替换后以导入文件为准：3 张、1 个相册、独有标签/相册消失
     assert_eq!(dst_db.photo_count_total().unwrap(), 3);
     assert_eq!(dst_db.all_albums().unwrap().len(), 1);
-    assert!(dst_db.all_tags().unwrap().iter().all(|(l, _)| l != "独有标签"));
+    assert!(
+        dst_db
+            .all_tags()
+            .unwrap()
+            .iter()
+            .all(|(l, _)| l != "独有标签")
+    );
     // 执行前备份已生成
     assert!(
         std::fs::read_dir(tmp.path())
@@ -231,10 +265,16 @@ fn future_version_file_is_rejected_with_clear_reason() {
     // 所以重算校验和写回）
     {
         let c = rusqlite::Connection::open(&out).unwrap();
-        c.execute("UPDATE index_manifest SET value='99' WHERE key='format_version'", [])
-            .unwrap();
-        c.execute("UPDATE index_manifest SET value='9.9.9' WHERE key='app_version'", [])
-            .unwrap();
+        c.execute(
+            "UPDATE index_manifest SET value='99' WHERE key='format_version'",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "UPDATE index_manifest SET value='9.9.9' WHERE key='app_version'",
+            [],
+        )
+        .unwrap();
     }
     let dst = tmp.path().join("dst.sqlite");
     let dst_db = Db::open(&dst).unwrap();

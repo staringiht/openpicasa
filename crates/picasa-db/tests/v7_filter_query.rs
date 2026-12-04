@@ -28,7 +28,10 @@ fn seed(path: &std::path::Path, rows: &[(&str, i64, i64, i64, i64)]) -> Vec<i64>
             rusqlite::params![name, format, h, taken, taken],
         )
         .unwrap();
-        ids.push(conn.query_row("SELECT last_insert_rowid()", [], |r| r.get(0)).unwrap());
+        ids.push(
+            conn.query_row("SELECT last_insert_rowid()", [], |r| r.get(0))
+                .unwrap(),
+        );
     }
     ids
 }
@@ -41,11 +44,19 @@ fn names(rows: &[PhotoRow]) -> Vec<&str> {
 fn empty_filter_equals_unfiltered() {
     let tmp = tempfile::tempdir().unwrap();
     let (db, path) = make_db(tmp.path());
-    seed(&path, &[("a.jpg", 1, 192, 108, 100), ("b.png", 2, 192, 108, 200)]);
+    seed(
+        &path,
+        &[("a.jpg", 1, 192, 108, 100), ("b.png", 2, 192, 108, 200)],
+    );
 
-    let sort = SortSpec { key: SortKey::TakenAt, descending: false };
+    let sort = SortSpec {
+        key: SortKey::TakenAt,
+        descending: false,
+    };
     let plain = db.photos_from_visible(None, sort, 100, 0).unwrap();
-    let filtered = db.photos_filtered(None, &PhotoFilter::default(), sort, 100, 0).unwrap();
+    let filtered = db
+        .photos_filtered(None, &PhotoFilter::default(), sort, 100, 0)
+        .unwrap();
     assert_eq!(names(&plain), names(&filtered));
     assert_eq!(names(&filtered), vec!["a.jpg", "b.png"]);
 }
@@ -54,67 +65,128 @@ fn empty_filter_equals_unfiltered() {
 fn filter_by_format() {
     let tmp = tempfile::tempdir().unwrap();
     let (db, path) = make_db(tmp.path());
-    seed(&path, &[
-        ("a.jpg", 1, 100, 100, 100),
-        ("b.png", 2, 100, 100, 200),
-        ("c.heic", 7, 100, 100, 300),
-    ]);
+    seed(
+        &path,
+        &[
+            ("a.jpg", 1, 100, 100, 100),
+            ("b.png", 2, 100, 100, 200),
+            ("c.heic", 7, 100, 100, 300),
+        ],
+    );
 
-    let sort = SortSpec { key: SortKey::TakenAt, descending: false };
-    let f = PhotoFilter { formats: vec!["jpeg".into(), "png".into()], ..Default::default() };
+    let sort = SortSpec {
+        key: SortKey::TakenAt,
+        descending: false,
+    };
+    let f = PhotoFilter {
+        formats: vec!["jpeg".into(), "png".into()],
+        ..Default::default()
+    };
     let out = db.photos_filtered(None, &f, sort, 100, 0).unwrap();
     assert_eq!(names(&out), vec!["a.jpg", "b.png"]);
 
-    let f = PhotoFilter { formats: vec!["heic".into()], ..Default::default() };
+    let f = PhotoFilter {
+        formats: vec!["heic".into()],
+        ..Default::default()
+    };
     let out = db.photos_filtered(None, &f, sort, 100, 0).unwrap();
     assert_eq!(names(&out), vec!["c.heic"]);
 
     // 未知 slug：安全返回空，不拼坏 SQL
-    let f = PhotoFilter { formats: vec!["nope".into()], ..Default::default() };
-    assert!(db.photos_filtered(None, &f, sort, 100, 0).unwrap().is_empty());
+    let f = PhotoFilter {
+        formats: vec!["nope".into()],
+        ..Default::default()
+    };
+    assert!(
+        db.photos_filtered(None, &f, sort, 100, 0)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
 fn filter_by_date_range_and_size_class() {
     let tmp = tempfile::tempdir().unwrap();
     let (db, path) = make_db(tmp.path());
-    seed(&path, &[
-        ("small-old.jpg", 1, 40, 30, 100),   // 400×300 → Small
-        ("med-old.jpg", 1, 120, 80, 150),    // 1200×800 → Medium
-        ("big-new.jpg", 1, 300, 200, 300),   // 3000×2000 → Large
-    ]);
+    seed(
+        &path,
+        &[
+            ("small-old.jpg", 1, 40, 30, 100), // 400×300 → Small
+            ("med-old.jpg", 1, 120, 80, 150),  // 1200×800 → Medium
+            ("big-new.jpg", 1, 300, 200, 300), // 3000×2000 → Large
+        ],
+    );
 
-    let sort = SortSpec { key: SortKey::TakenAt, descending: false };
+    let sort = SortSpec {
+        key: SortKey::TakenAt,
+        descending: false,
+    };
 
-    let f = PhotoFilter { taken_range: Some((120, 10_000)), ..Default::default() };
-    assert_eq!(names(&db.photos_filtered(None, &f, sort, 100, 0).unwrap()), vec!["med-old.jpg", "big-new.jpg"]);
+    let f = PhotoFilter {
+        taken_range: Some((120, 10_000)),
+        ..Default::default()
+    };
+    assert_eq!(
+        names(&db.photos_filtered(None, &f, sort, 100, 0).unwrap()),
+        vec!["med-old.jpg", "big-new.jpg"]
+    );
 
-    let f = PhotoFilter { size_class: Some(SizeClass::Large), ..Default::default() };
-    assert_eq!(names(&db.photos_filtered(None, &f, sort, 100, 0).unwrap()), vec!["big-new.jpg"]);
+    let f = PhotoFilter {
+        size_class: Some(SizeClass::Large),
+        ..Default::default()
+    };
+    assert_eq!(
+        names(&db.photos_filtered(None, &f, sort, 100, 0).unwrap()),
+        vec!["big-new.jpg"]
+    );
 
-    let f = PhotoFilter { size_class: Some(SizeClass::Small), ..Default::default() };
-    assert_eq!(names(&db.photos_filtered(None, &f, sort, 100, 0).unwrap()), vec!["small-old.jpg"]);
+    let f = PhotoFilter {
+        size_class: Some(SizeClass::Small),
+        ..Default::default()
+    };
+    assert_eq!(
+        names(&db.photos_filtered(None, &f, sort, 100, 0).unwrap()),
+        vec!["small-old.jpg"]
+    );
 }
 
 #[test]
 fn filter_by_starred_and_tag() {
     let tmp = tempfile::tempdir().unwrap();
     let (db, path) = make_db(tmp.path());
-    let ids = seed(&path, &[
-        ("a.jpg", 1, 100, 100, 100),
-        ("b.jpg", 1, 100, 100, 200),
-        ("c.jpg", 1, 100, 100, 300),
-    ]);
+    let ids = seed(
+        &path,
+        &[
+            ("a.jpg", 1, 100, 100, 100),
+            ("b.jpg", 1, 100, 100, 200),
+            ("c.jpg", 1, 100, 100, 300),
+        ],
+    );
     db.set_starred(&[ids[0], ids[1]], true).unwrap();
     db.add_tag(&[ids[1]], "旅行").unwrap();
 
-    let sort = SortSpec { key: SortKey::TakenAt, descending: false };
+    let sort = SortSpec {
+        key: SortKey::TakenAt,
+        descending: false,
+    };
 
-    let f = PhotoFilter { starred_only: true, ..Default::default() };
-    assert_eq!(names(&db.photos_filtered(None, &f, sort, 100, 0).unwrap()), vec!["a.jpg", "b.jpg"]);
+    let f = PhotoFilter {
+        starred_only: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        names(&db.photos_filtered(None, &f, sort, 100, 0).unwrap()),
+        vec!["a.jpg", "b.jpg"]
+    );
 
-    let f = PhotoFilter { tag: Some("旅行".into()), ..Default::default() };
-    assert_eq!(names(&db.photos_filtered(None, &f, sort, 100, 0).unwrap()), vec!["b.jpg"]);
+    let f = PhotoFilter {
+        tag: Some("旅行".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        names(&db.photos_filtered(None, &f, sort, 100, 0).unwrap()),
+        vec!["b.jpg"]
+    );
 
     // 组合：收藏 且 打标签
     let f = PhotoFilter {
@@ -122,24 +194,36 @@ fn filter_by_starred_and_tag() {
         tag: Some("旅行".into()),
         ..Default::default()
     };
-    assert_eq!(names(&db.photos_filtered(None, &f, sort, 100, 0).unwrap()), vec!["b.jpg"]);
+    assert_eq!(
+        names(&db.photos_filtered(None, &f, sort, 100, 0).unwrap()),
+        vec!["b.jpg"]
+    );
 }
 
 #[test]
 fn filtered_count_matches_pages_and_jpeg_slug_is_not_the_extension() {
     let tmp = tempfile::tempdir().unwrap();
     let (db, path) = make_db(tmp.path());
-    seed(&path, &[
-        ("deep.jpg", 1, 100, 100, 100),
-        ("other.jpg", 1, 100, 100, 200),
-        ("tiny.gif", 3, 100, 100, 300),
-        ("a.png", 2, 100, 100, 400),
-        ("b.bmp", 4, 100, 100, 500),
-    ]);
+    seed(
+        &path,
+        &[
+            ("deep.jpg", 1, 100, 100, 100),
+            ("other.jpg", 1, 100, 100, 200),
+            ("tiny.gif", 3, 100, 100, 300),
+            ("a.png", 2, 100, 100, 400),
+            ("b.bmp", 4, 100, 100, 500),
+        ],
+    );
 
-    let sort = SortSpec { key: SortKey::TakenAt, descending: false };
+    let sort = SortSpec {
+        key: SortKey::TakenAt,
+        descending: false,
+    };
     // UI 提交的 slug 是 `jpeg`，库里 `.jpg` 的 `photos.format` 是整数 1。
-    let f = PhotoFilter { formats: vec!["jpeg".into()], ..Default::default() };
+    let f = PhotoFilter {
+        formats: vec!["jpeg".into()],
+        ..Default::default()
+    };
     let all = db.photos_filtered(None, &f, sort, 100, 0).unwrap();
     assert_eq!(names(&all), vec!["deep.jpg", "other.jpg"]);
     assert_eq!(db.count_photos_filtered(None, &f).unwrap(), 2);
@@ -152,10 +236,14 @@ fn filtered_count_matches_pages_and_jpeg_slug_is_not_the_extension() {
     }
     assert_eq!(seen.len(), all.len());
 
-    let unknown = PhotoFilter { formats: vec!["nope".into()], ..Default::default() };
+    let unknown = PhotoFilter {
+        formats: vec!["nope".into()],
+        ..Default::default()
+    };
     assert_eq!(db.count_photos_filtered(None, &unknown).unwrap(), 0);
     assert_eq!(
-        db.count_photos_filtered(None, &PhotoFilter::default()).unwrap(),
+        db.count_photos_filtered(None, &PhotoFilter::default())
+            .unwrap(),
         db.count_photos_visible(None).unwrap()
     );
 }
@@ -168,7 +256,9 @@ fn filter_respects_scope_and_starred_readback() {
     db.set_starred(&ids, true).unwrap();
 
     // PhotoRow.starred 读回
-    let rows = db.photos_from_visible(None, SortSpec::default(), 10, 0).unwrap();
+    let rows = db
+        .photos_from_visible(None, SortSpec::default(), 10, 0)
+        .unwrap();
     assert!(rows[0].starred);
 }
 

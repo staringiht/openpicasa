@@ -210,7 +210,11 @@ fn main() {
         )
         .unwrap();
         let construct_ms = t.elapsed().as_secs_f64() * 1000.0;
-        println!("「所有照片」DataSource 构造 {construct_ms:.1} ms（{} 组 / {} 行）", all.groups().len(), all.len());
+        println!(
+            "「所有照片」DataSource 构造 {construct_ms:.1} ms（{} 组 / {} 行）",
+            all.groups().len(),
+            all.len()
+        );
 
         // 首屏：第 0 行起取 4 屏
         let t = Instant::now();
@@ -242,7 +246,11 @@ fn main() {
         println!(
             "  {} 07 §5.1 {} 门禁 {limit} ms（p99 {p99:.2}）",
             if p99 <= limit { "✅" } else { "❌" },
-            if is_million { "100 万张不假死" } else { "25 万张" }
+            if is_million {
+                "100 万张不假死"
+            } else {
+                "25 万张"
+            }
         );
 
         // 随机跳转（07 §5.1 的 --jump）
@@ -289,7 +297,9 @@ fn main() {
             }
         }
         let elapsed_ms = base.elapsed().as_secs_f64() * 1000.0;
-        println!("\n--watch-copy {n}：投递 {deliveries} 次（风暴折叠 {storm} 次）/ 模拟耗时 {elapsed_ms:.0} ms");
+        println!(
+            "\n--watch-copy {n}：投递 {deliveries} 次（风暴折叠 {storm} 次）/ 模拟耗时 {elapsed_ms:.0} ms"
+        );
         // 07 §2.2 WATCH-02 的上界：投递数 ≤ n 事件 / 窗口数 + 1
         let upper = (elapsed_ms / 500.0).ceil() as usize + 1;
         println!(
@@ -305,11 +315,17 @@ fn main() {
     // ---- 顺带报一下键集分页的执行计划（走没走索引）
     {
         let db = lib.db.lock().unwrap();
-        let plan = db.explain_keyset_plan(SortSpec::default()).unwrap_or_default();
+        let plan = db
+            .explain_keyset_plan(SortSpec::default())
+            .unwrap_or_default();
         let text = plan.join(" | ");
         println!(
             "\n键集计划：{} {}",
-            if text.contains("SCAN p") { "❌ 全表扫" } else { "✅ 走索引" },
+            if text.contains("SCAN p") {
+                "❌ 全表扫"
+            } else {
+                "✅ 走索引"
+            },
             text
         );
         let _ = (SortKey::TakenAt,);

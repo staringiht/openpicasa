@@ -35,7 +35,11 @@ fn seed(path: &Path) -> Db {
     let root = db.upsert_root("/photos", 0, false).unwrap();
     let fid = db.upsert_folder("/photos", "/photos", None).unwrap();
     db.set_folder_root(fid, root, None).unwrap();
-    let items = vec![photo("a.jpg", 100), photo("b.jpg", 200), photo("c.jpg", 300)];
+    let items = vec![
+        photo("a.jpg", 100),
+        photo("b.jpg", 200),
+        photo("c.jpg", 300),
+    ];
     db.apply_scan(fid, "/photos", &items, 0).unwrap();
     let rows = db
         .photos_from_visible(None, SortSpec::default(), 20, 0)
@@ -66,7 +70,14 @@ fn snapshot(db: &Db) -> (u64, i64, i64, Vec<i64>, String, usize) {
         .map(|p| db.caption_of(p.id).unwrap())
         .collect::<Vec<_>>()
         .join("|");
-    (photos, visible, tags, starred, caption, db.all_tags().unwrap().len())
+    (
+        photos,
+        visible,
+        tags,
+        starred,
+        caption,
+        db.all_tags().unwrap().len(),
+    )
 }
 
 fn set_read_only(dir: &Path) {
@@ -169,7 +180,10 @@ fn truncated_package_is_rejected_and_the_library_is_untouched() {
         .map(|e| e.file_name().to_string_lossy().to_string())
         .filter(|n| n.starts_with("import-staging-"))
         .collect();
-    assert!(leftovers.is_empty(), "失败后不应残留 staging：{leftovers:?}");
+    assert!(
+        leftovers.is_empty(),
+        "失败后不应残留 staging：{leftovers:?}"
+    );
 }
 
 /// 用户点取消（提交前）：回滚 + 现有索引不变 + 面板能如实报「已取消」。

@@ -26,32 +26,31 @@ mod tasks;
 mod types;
 mod upgrade;
 
-pub use schema::{
-    DATA_V2_ROOTS_FOLDERS, DATA_V5_FAILURE_KINDS, DATA_V6_FORMATS_L1, MIGRATIONS, SCHEMA_VERSION,
-    TaskKind, TaskStatus,
-};
-pub use types::{
-    aggregate_totals,
-    CacheStats, CachedMeta, CountSnapshot, DimsStats, ExclusionRow, FailureGroup, FailureKind,
-    PhotoFilter, SizeClass,
-    FolderFingerprint, FolderRow, FolderTreeRow, PhotoFormat, PhotoInput, PhotoRow, RootRow,
-    RootSeed, RootStat, RootWatchRow, ScanApply, TakenFrom, TaskOutcome, TaskRow, ThumbBuf, ThumbState,
-    ThumbStats, UPSERT_UNCHANGED, UpgradeReport, V2DataReport, classify_failure, PageCursor,
+pub use export::{
+    ExportReport, FORMAT_VERSION, ImportPreview, check_export_dir, cleanup_export_tmp,
+    cleanup_staging, execute_import, export_index, inspect_index, inspect_index_cancellable,
+    rewrite_manifest_for_test,
 };
 pub use import_sources::{
-    ImportBatchRow, ImportSourceRow, import_batch_photo_ids, prune_orphan_import_sources,
-    import_source_removal_scope, record_import, remove_import_source,
+    ImportBatchRow, ImportSourceRow, import_batch_photo_ids, import_source_removal_scope,
+    prune_orphan_import_sources, record_import, remove_import_source,
 };
-pub use task_intent::{TaskIntent, TaskScopeKind};
 pub use m4::{
     AlbumRow, ContentFlags, FolderTree, FolderTreeNode, FolderTreeRoot, ImportReport,
     ImportStrategy, IndexManifest, ManifestCounts, ManifestRoot, PhotoExif, RecentSearch,
     TreeSource,
 };
-pub use export::{
-    FORMAT_VERSION, ExportReport, ImportPreview, check_export_dir, cleanup_export_tmp, cleanup_staging,
-    execute_import, export_index, inspect_index, inspect_index_cancellable,
-    rewrite_manifest_for_test,
+pub use schema::{
+    DATA_V2_ROOTS_FOLDERS, DATA_V5_FAILURE_KINDS, DATA_V6_FORMATS_L1, MIGRATIONS, SCHEMA_VERSION,
+    TaskKind, TaskStatus,
+};
+pub use task_intent::{TaskIntent, TaskScopeKind};
+pub use types::{
+    CacheStats, CachedMeta, CountSnapshot, DimsStats, ExclusionRow, FailureGroup, FailureKind,
+    FolderFingerprint, FolderRow, FolderTreeRow, PageCursor, PhotoFilter, PhotoFormat, PhotoInput,
+    PhotoRow, RootRow, RootSeed, RootStat, RootWatchRow, ScanApply, SizeClass, TakenFrom,
+    TaskOutcome, TaskRow, ThumbBuf, ThumbState, ThumbStats, UPSERT_UNCHANGED, UpgradeReport,
+    V2DataReport, aggregate_totals, classify_failure,
 };
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -262,7 +261,11 @@ impl Db {
             self.eff_col(),
             // v7 之前的库（迁移失败回退场景）没有 starred 列：给常量 0，
             // 让降级路径「能用」而不是一点开就 no such column 崩掉。
-            if self.has_starred_col { "p.starred" } else { "0 AS starred" },
+            if self.has_starred_col {
+                "p.starred"
+            } else {
+                "0 AS starred"
+            },
             // v11 之前的库同理：给常量，让降级路径「能用」而不是点开就崩。
             if self.has_rating_col {
                 "COALESCE(p.rating, 0) AS rating, COALESCE(p.flag, 0) AS flag"
@@ -522,11 +525,9 @@ impl Db {
     pub fn setting_row_present(&self, key: &str) -> Result<bool> {
         Ok(self
             .conn
-            .query_row(
-                "SELECT 1 FROM settings WHERE key = ?1",
-                params![key],
-                |r| r.get::<_, i64>(0),
-            )
+            .query_row("SELECT 1 FROM settings WHERE key = ?1", params![key], |r| {
+                r.get::<_, i64>(0)
+            })
             .optional()?
             .is_some())
     }
@@ -855,7 +856,11 @@ impl Db {
     /// 一次取 `thumbs` 的 BLOB（`07` §5.2 SCALE-05：首屏只取可见的）。
     ///
     /// `ids` 由调用方限长在 [`crate::datasource::IN_LIST_MAX`]。
-    pub fn thumbs_for(&self, ids: &[i64], tier: i64) -> Result<std::collections::HashMap<i64, ThumbBuf>> {
+    pub fn thumbs_for(
+        &self,
+        ids: &[i64],
+        tier: i64,
+    ) -> Result<std::collections::HashMap<i64, ThumbBuf>> {
         let mut out = std::collections::HashMap::new();
         if ids.is_empty() {
             return Ok(out);
@@ -1036,12 +1041,7 @@ impl Db {
     /// 生产路径上这一列由 `derive_hierarchy()` 统一推导（迁移时一次算完）；
     /// 但**测试与诊断**需要能手工挂一个目录，否则每个造夹具的地方都要复制一遍
     /// 「写 roots 行 + 推导层级」的仪式。公开它是安全的：它只写一列，不推导父子关系。
-    pub fn set_folder_root(
-        &self,
-        folder_id: i64,
-        root_id: i64,
-        parent: Option<i64>,
-    ) -> Result<()> {
+    pub fn set_folder_root(&self, folder_id: i64, root_id: i64, parent: Option<i64>) -> Result<()> {
         self.conn.execute(
             "UPDATE folders SET root_id = ?2, parent_id = ?3 WHERE id = ?1",
             params![folder_id, root_id, parent],
@@ -1163,7 +1163,8 @@ impl Db {
     ) -> Result<ScanApply> {
         let mut out = ScanApply::default();
         self.conn.execute_batch("BEGIN IMMEDIATE")?;
-        let res = self.apply_scan_inner(folder_id, folder_path, items, decoder_ver, false, &mut out);
+        let res =
+            self.apply_scan_inner(folder_id, folder_path, items, decoder_ver, false, &mut out);
         match res {
             Ok(()) => {
                 self.conn.execute_batch("COMMIT")?;
@@ -1190,8 +1191,14 @@ impl Db {
         self.conn.execute_batch("BEGIN IMMEDIATE")?;
         let res = self.apply_scan_inner(folder_id, folder_path, items, decoder_ver, true, &mut out);
         match res {
-            Ok(()) => { self.conn.execute_batch("COMMIT")?; Ok(out) }
-            Err(e) => { let _ = self.conn.execute_batch("ROLLBACK"); Err(e) }
+            Ok(()) => {
+                self.conn.execute_batch("COMMIT")?;
+                Ok(out)
+            }
+            Err(e) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                Err(e)
+            }
         }
     }
 
@@ -1225,7 +1232,10 @@ impl Db {
             seen.insert(it.name_key.as_str());
             match existing.get(&it.name_key) {
                 Some((id, size, mtime, ver))
-                    if *size == it.size_bytes && *mtime == it.mtime_ns && *ver == decoder_ver && !force =>
+                    if *size == it.size_bytes
+                        && *mtime == it.mtime_ns
+                        && *ver == decoder_ver
+                        && !force =>
                 {
                     // 缓存键相同：只更新可能变化的 EXIF 摘要字段，不改 thumb_state
                     // dims_status 跟着宽高一起刷新：扫描器给了宽高就算「已完成」，
@@ -1323,12 +1333,7 @@ impl Db {
                     // M4.3 / R-M43-02：新建的照片行按身份把先前快照的标记挂回来
                     // （重建/重加后 photo_id 变了也能恢复），无骨架表时为空操作。
                     if self.has_identity {
-                        identity::restore_photo(
-                            &self.conn,
-                            folder_path,
-                            &it.name_key,
-                            new_id,
-                        )?;
+                        identity::restore_photo(&self.conn, folder_path, &it.name_key, new_id)?;
                     }
                 }
             }
@@ -1528,7 +1533,10 @@ impl Db {
         Ok(self
             .conn
             .query_row(
-                &format!("SELECT {}, p.name_key FROM photos p WHERE p.id = ?1", self.eff_col()),
+                &format!(
+                    "SELECT {}, p.name_key FROM photos p WHERE p.id = ?1",
+                    self.eff_col()
+                ),
                 params![photo_id],
                 |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
             )
@@ -1694,10 +1702,9 @@ impl Db {
             Some(f) => match self.filter_where(folder_ids, f) {
                 FilterWhere::Inactive => self.scope_conds(folder_ids, true),
                 FilterWhere::Empty => return Ok(Vec::new()),
-                FilterWhere::Sql(w) => Some(vec![w
-                    .trim_start()
-                    .trim_start_matches("WHERE ")
-                    .to_string()]),
+                FilterWhere::Sql(w) => Some(vec![
+                    w.trim_start().trim_start_matches("WHERE ").to_string(),
+                ]),
             },
             None => self.scope_conds(folder_ids, true),
         };
@@ -1724,7 +1731,8 @@ impl Db {
     /// 单桶行数。分页要把全局偏移换算成桶内偏移，必须知道第一桶有多大。
     /// 只数 `photos.thumb_state`，走 `idx_photos_thumb`，5.6 万张约 1 ms。
     fn bucket_count(&self, conds: Option<Vec<String>>, with_thumbs: bool) -> Result<usize> {
-        let mut sql = String::from("SELECT COUNT(*) FROM photos p JOIN folders f ON f.id = p.folder_id");
+        let mut sql =
+            String::from("SELECT COUNT(*) FROM photos p JOIN folders f ON f.id = p.folder_id");
         let mut all = conds.unwrap_or_default();
         all.push(if with_thumbs {
             format!("p.thumb_state = {}", ThumbState::Ok as i64)
@@ -1782,7 +1790,9 @@ impl Db {
         cursor: Option<PageCursor>,
     ) -> Result<Vec<PhotoRow>> {
         let where_sql = match self.filter_where(folder_ids, filter) {
-            FilterWhere::Inactive => return self.photos_from_visible_after(folder_ids, sort, limit, cursor),
+            FilterWhere::Inactive => {
+                return self.photos_from_visible_after(folder_ids, sort, limit, cursor);
+            }
             FilterWhere::Empty => return Ok(Vec::new()),
             FilterWhere::Sql(sql) => sql,
         };
@@ -1865,7 +1875,11 @@ impl Db {
             if codes.is_empty() {
                 return FilterWhere::Empty;
             }
-            let list = codes.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(",");
+            let list = codes
+                .iter()
+                .map(|c| c.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
             where_sql.push_str(&format!(" AND p.format IN ({list})"));
         }
         if let Some(sc) = filter.size_class {
@@ -1886,7 +1900,11 @@ impl Db {
             if ids.is_empty() {
                 return FilterWhere::Empty;
             }
-            let list = ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+            let list = ids
+                .iter()
+                .map(|i| i.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
             where_sql.push_str(&format!(" AND p.id IN ({list})"));
         }
         // ---- M4 组合筛选新增维度（docs/11 §4.1）----
@@ -1957,11 +1975,7 @@ impl Db {
         if visible_only {
             conds.push(self.active_root_clause().to_string());
         }
-        if conds.is_empty() {
-            None
-        } else {
-            Some(conds)
-        }
+        if conds.is_empty() { None } else { Some(conds) }
     }
 
     /// 视图内照片总数（C1 首屏先拿总数，用来判断「要不要继续补」与显示进度）。
@@ -1979,11 +1993,7 @@ impl Db {
         self.count_photos_scoped(folder_ids, true)
     }
 
-    fn count_photos_scoped(
-        &self,
-        folder_ids: Option<&[i64]>,
-        visible_only: bool,
-    ) -> Result<u64> {
+    fn count_photos_scoped(&self, folder_ids: Option<&[i64]>, visible_only: bool) -> Result<u64> {
         let mut sql = String::from("SELECT COUNT(*) FROM photos p");
         if visible_only {
             // `COUNT` 的可见口径要 join 到 folders 才拿得到 root_id
@@ -2016,10 +2026,12 @@ impl Db {
         self.explain_photos_plan_scoped(sort, true)
     }
 
-    fn explain_photos_plan_scoped(&self, sort: SortSpec, visible_only: bool) -> Result<Vec<String>> {
-        let where_sql = self
-            .build_scope(None, visible_only)
-            .unwrap_or_default();
+    fn explain_photos_plan_scoped(
+        &self,
+        sort: SortSpec,
+        visible_only: bool,
+    ) -> Result<Vec<String>> {
+        let where_sql = self.build_scope(None, visible_only).unwrap_or_default();
         let sql = format!(
             "EXPLAIN QUERY PLAN
              SELECT p.id FROM photos p JOIN folders f ON f.id = p.folder_id{where_sql}
@@ -2272,9 +2284,7 @@ impl Db {
               WHERE path = ?1 OR substr(path, 1, ?2) = ?3
               ORDER BY path",
         )?;
-        let rows = st.query_map(params![root_path, cut, prefix], |r| {
-            r.get::<_, i64>(0)
-        })?;
+        let rows = st.query_map(params![root_path, cut, prefix], |r| r.get::<_, i64>(0))?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
@@ -2296,14 +2306,11 @@ impl Db {
             return Ok(0);
         }
         let placeholders = vec!["?"; ids.len()].join(",");
-        let sql = format!(
-            "SELECT COUNT(*) FROM photos WHERE folder_id IN ({placeholders})"
-        );
+        let sql = format!("SELECT COUNT(*) FROM photos WHERE folder_id IN ({placeholders})");
         let mut st = self.conn.prepare(&sql)?;
-        let count = st.query_row(
-            rusqlite::params_from_iter(ids.iter()),
-            |r| r.get::<_, i64>(0),
-        )?;
+        let count = st.query_row(rusqlite::params_from_iter(ids.iter()), |r| {
+            r.get::<_, i64>(0)
+        })?;
         Ok(count)
     }
 
@@ -2338,10 +2345,9 @@ impl Db {
                   OR EXISTS (SELECT 1 FROM album_photos ap WHERE ap.photo_id = p.id))"
         );
         let mut st = self.conn.prepare(&sql)?;
-        let count = st.query_row(
-            rusqlite::params_from_iter(ids.iter()),
-            |r| r.get::<_, i64>(0),
-        )?;
+        let count = st.query_row(rusqlite::params_from_iter(ids.iter()), |r| {
+            r.get::<_, i64>(0)
+        })?;
         Ok(Some(count))
     }
 
@@ -3009,11 +3015,11 @@ impl Db {
             std::collections::HashMap::new();
         {
             let mut st = tx.prepare("SELECT id, parent_id, direct_count FROM folders")?;
-        // ⚠️ 这条是全表读：4000 个目录 ≈ 4000 行，实测 6 ms 左右。
-        // 目录数到 10 万时（07 §5.1 的 100 万张假设）会到 150 ms 级 —— 超 PERF-20。
-        // 那是**已知的下一道坎**，见 `docs/07-M3-实现状态与冲突登记.md` §2.13。
-        // 解法是把 `total_count` 的聚合挪到落库线程（那时它已经是 O(depth) 的增量维护），
-        // 快照只读缓存列。现在不做：`total_count` 的增量维护还没验证过正确性。
+            // ⚠️ 这条是全表读：4000 个目录 ≈ 4000 行，实测 6 ms 左右。
+            // 目录数到 10 万时（07 §5.1 的 100 万张假设）会到 150 ms 级 —— 超 PERF-20。
+            // 那是**已知的下一道坎**，见 `docs/07-M3-实现状态与冲突登记.md` §2.13。
+            // 解法是把 `total_count` 的聚合挪到落库线程（那时它已经是 O(depth) 的增量维护），
+            // 快照只读缓存列。现在不做：`total_count` 的增量维护还没验证过正确性。
             let mut rows = st.query(params![])?;
             while let Some(r) = rows.next()? {
                 let id: i64 = r.get(0)?;
@@ -3339,9 +3345,15 @@ pub(crate) fn map_photo(r: &rusqlite::Row<'_>) -> rusqlite::Result<PhotoRow> {
         thumb_state: r.get(11)?,
         decoder_ver: r.get(12)?,
         eff_taken_at: r.get(13)?,
-        starred: r.get::<_, Option<i64>>(14)?.map(|v| v != 0).unwrap_or(false),
+        starred: r
+            .get::<_, Option<i64>>(14)?
+            .map(|v| v != 0)
+            .unwrap_or(false),
         rating: r.get::<_, Option<i64>>(15)?.unwrap_or(0),
-        flag: r.get::<_, Option<i64>>(16)?.map(|v| v != 0).unwrap_or(false),
+        flag: r
+            .get::<_, Option<i64>>(16)?
+            .map(|v| v != 0)
+            .unwrap_or(false),
     })
 }
 
@@ -3411,7 +3423,8 @@ impl Db {
         }
         let tx = self.conn.unchecked_transaction()?;
         {
-            let mut st = tx.prepare("INSERT OR IGNORE INTO tags(photo_id, label) VALUES (?1, ?2)")?;
+            let mut st =
+                tx.prepare("INSERT OR IGNORE INTO tags(photo_id, label) VALUES (?1, ?2)")?;
             for id in photo_ids {
                 st.execute(rusqlite::params![id, label])?;
             }
@@ -3523,9 +3536,11 @@ impl Db {
     pub fn caption_of(&self, photo_id: i64) -> Result<String> {
         let v: Option<String> = self
             .conn
-            .query_row("SELECT text FROM captions WHERE photo_id = ?1", [photo_id], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT text FROM captions WHERE photo_id = ?1",
+                [photo_id],
+                |r| r.get(0),
+            )
             .map(Some)
             .or_else(|e| match e {
                 rusqlite::Error::QueryReturnedNoRows => Ok(None),
@@ -3797,7 +3812,12 @@ mod tests {
         // 导入收尾时 a.jpg 短暂不在这一批里 → stale 清理把它连行删掉
         db.apply_scan(fid, "/tmp/a", &[mk("b.jpg", 1, 1, None)], 0)
             .unwrap();
-        assert_eq!(db.photos(Some(&[fid]), SortSpec::default(), 10).unwrap().len(), 1);
+        assert_eq!(
+            db.photos(Some(&[fid]), SortSpec::default(), 10)
+                .unwrap()
+                .len(),
+            1
+        );
 
         // 再扫回来 → 新 id，但标记按身份挂回来
         db.apply_scan(
@@ -3809,10 +3829,16 @@ mod tests {
         .unwrap();
         let again = db.photos(Some(&[fid]), SortSpec::default(), 10).unwrap();
         let a2 = again.iter().find(|p| p.name == "a.jpg").unwrap();
-        assert_ne!(a2.id, a_id, "重扫应当是新行（id 变了才算真的验证了身份恢复）");
+        assert_ne!(
+            a2.id, a_id,
+            "重扫应当是新行（id 变了才算真的验证了身份恢复）"
+        );
         assert!(a2.starred, "星级没挂回来");
         assert!(
-            db.tags_of(a2.id).unwrap().iter().any(|t| t == "导入中打的标"),
+            db.tags_of(a2.id)
+                .unwrap()
+                .iter()
+                .any(|t| t == "导入中打的标"),
             "标签没挂回来"
         );
     }
@@ -3981,7 +4007,10 @@ mod tests {
         let got = db.tags_for_ids(&[a, b, c]).unwrap();
         assert_eq!(got.get(&a).unwrap(), &vec!["旅行".to_string()]);
         // 同一张照片的两个标签按 label 排好序
-        assert_eq!(got.get(&b).unwrap(), &vec!["人物".to_string(), "旅行".to_string()]);
+        assert_eq!(
+            got.get(&b).unwrap(),
+            &vec!["人物".to_string(), "旅行".to_string()]
+        );
         // 没有任何标签的 c 不出现在 map 里（用 .get().unwrap_or(&0) 显示 ☐）
         assert!(!got.contains_key(&c));
         assert_eq!(got.len(), 2);

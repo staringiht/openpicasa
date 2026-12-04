@@ -268,10 +268,7 @@ impl MoveMatcher {
         // 按 (size, mtime) 建桶
         let mut buckets: HashMap<(i64, i64), Vec<PhotoKey>> = HashMap::new();
         for r in removed {
-            buckets
-                .entry((r.size, r.mtime_ns))
-                .or_default()
-                .push(*r);
+            buckets.entry((r.size, r.mtime_ns)).or_default().push(*r);
         }
 
         let mut out = Vec::new();
@@ -434,7 +431,11 @@ mod tests {
                 by_hash: false
             }
         );
-        assert_eq!(read.get(), 0, "★ 单候选时不该读任何文件（R-1 与性能都要求）");
+        assert_eq!(
+            read.get(),
+            0,
+            "★ 单候选时不该读任何文件（R-1 与性能都要求）"
+        );
         assert_eq!(m.stats().moved, 1);
     }
 

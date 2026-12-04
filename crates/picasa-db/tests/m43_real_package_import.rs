@@ -67,14 +67,22 @@ fn a_real_large_package_imports_completely() {
 
     let photos = dst.total_photos().unwrap();
     println!("      库内照片={photos}");
-    assert_eq!(photos as i64, report.imported as i64, "库内照片数应等于本次导入数");
+    assert_eq!(
+        photos as i64, report.imported as i64,
+        "库内照片数应等于本次导入数"
+    );
     assert_eq!(report.failed, 0, "整包导入不应有失败项");
 
     // 还原的层级必须落地：26 万张照片不可能只有根目录。
     let roots = dst.roots(false).unwrap();
     assert_eq!(roots.len(), 3, "样本有 3 个来源根");
     for r in &roots {
-        println!("      root {} origin={} imported={}", r.path, r.origin, r.is_imported());
+        println!(
+            "      root {} origin={} imported={}",
+            r.path,
+            r.origin,
+            r.is_imported()
+        );
     }
 
     // 工作目录必须干净：不许留 9 GiB 的 staging 副本。

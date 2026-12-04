@@ -174,5 +174,10 @@ fn unreadable_directory_is_refused_and_the_library_stays_browsable() {
         2,
         "拒绝添加不能影响已索引内容"
     );
-    assert!(db.photos(None, picasa_db::SortSpec::default(), 10).unwrap().len() == 2);
+    assert!(
+        db.photos(None, picasa_db::SortSpec::default(), 10)
+            .unwrap()
+            .len()
+            == 2
+    );
 }

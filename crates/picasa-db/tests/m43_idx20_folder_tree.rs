@@ -59,12 +59,8 @@ fn seed_deep(path: &Path) -> (Db, Vec<(String, i64)>) {
     db.set_folder_root(ids["/media-a"], root_a, None).unwrap();
     db.set_folder_root(ids["/media-a/2020"], root_a, Some(ids["/media-a"]))
         .unwrap();
-    db.set_folder_root(
-        ids["/media-a/2020/01"],
-        root_a,
-        Some(ids["/media-a/2020"]),
-    )
-    .unwrap();
+    db.set_folder_root(ids["/media-a/2020/01"], root_a, Some(ids["/media-a/2020"]))
+        .unwrap();
     db.set_folder_root(
         ids["/media-a/2020/01/旅行 相册"],
         root_a,
@@ -260,7 +256,9 @@ fn tampered_folder_tree_is_rejected() {
     }
 
     let dst = Db::open(tmp.path().join("dst.sqlite")).unwrap();
-    let err = inspect_index(&dst, &out, tmp.path()).unwrap_err().to_string();
+    let err = inspect_index(&dst, &out, tmp.path())
+        .unwrap_err()
+        .to_string();
     assert!(
         err.contains("校验和") || err.contains("不一致"),
         "篡改树要被清单校验和拦住：{err}"
@@ -293,10 +291,7 @@ fn v1_package_rebuilds_tree_from_folders_with_notice() {
 
     let dst = Db::open(tmp.path().join("dst.sqlite")).unwrap();
     let prev = inspect_index(&dst, &out, tmp.path()).unwrap();
-    assert!(
-        prev.manifest.folder_tree.is_none(),
-        "v1 包清单里不该有树"
-    );
+    assert!(prev.manifest.folder_tree.is_none(), "v1 包清单里不该有树");
     assert_eq!(
         prev.tree_source,
         TreeSource::DerivedFromFolders,
@@ -344,7 +339,9 @@ fn package_without_folders_derives_tree_from_photos() {
     // 结构校验会先拦「缺少 folders 表」——这是有意的：必需表缺失直接拒绝，
     // 而不是拿一个没有目录信息的包去猜。IDX-20 ④ 的「推导」用于包内 folders
     // 存在但与 photos 不一致的情形，由下一条测试覆盖。
-    let err = inspect_index(&dst, &out, tmp.path()).unwrap_err().to_string();
+    let err = inspect_index(&dst, &out, tmp.path())
+        .unwrap_err()
+        .to_string();
     assert!(
         err.contains("缺少 folders") || err.contains("结构不完整"),
         "缺 folders 表要明确拒绝：{err}"

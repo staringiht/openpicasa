@@ -132,9 +132,7 @@ fn mark_task_reindex_sets_kind() {
     let tmp = tempfile::tempdir().unwrap();
     let db = Db::open(tmp.path().join("m.sqlite")).unwrap();
 
-    let id = db
-        .create_task(None, "/x", TaskKind::FirstScan)
-        .unwrap();
+    let id = db.create_task(None, "/x", TaskKind::FirstScan).unwrap();
     db.mark_task_reindex(id).unwrap();
 
     let intent = db.task_intent(id).unwrap().unwrap();

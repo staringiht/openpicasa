@@ -123,7 +123,10 @@ mod tests {
         assert!(body.contains("我们不会直接删除文件"), "{body}");
         // T1：非 macOS 的确认框不得出现 Finder（用户机器上根本没有这个名字）。
         if !cfg!(target_os = "macos") {
-            assert!(!body.contains("Finder"), "非 macOS 确认框仍写 Finder：{body}");
+            assert!(
+                !body.contains("Finder"),
+                "非 macOS 确认框仍写 Finder：{body}"
+            );
             assert_eq!(system_trash_name(), "系统回收站", "{body}");
         }
         // 不能出现「只删索引」一类说法——那是另一条路径（M5-FS-02）。

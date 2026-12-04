@@ -13,8 +13,8 @@
 //!    **只能由用户的显式动作触发**，且目标是系统回收站而不是原地 unlink。
 
 pub mod datasource;
-pub mod direct;
 pub mod dims;
+pub mod direct;
 pub mod filters;
 pub mod index;
 pub mod library;
@@ -27,59 +27,58 @@ pub mod perf;
 pub mod pipeline;
 pub mod prefs;
 pub mod root_intake;
-pub mod tag_counts;
 pub mod scanner;
+pub mod tag_counts;
 pub mod texbudget;
 pub mod thumbs;
 pub mod trash;
 pub mod trash_plan;
 pub mod verify;
 pub mod watch_mgr;
-pub mod zoom;
 pub mod watcher;
+pub mod zoom;
 
 pub use datasource::{
     Cursor, DataSource, GroupBound, IN_LIST_MAX, RANGE_MAX, ROW_WINDOW_SCREENS, Scope,
 };
 pub use dims::{DimsProgress, DimsService};
 pub use direct::{
-    DirectSource, DirectTreeNode, list_direct_photos, list_direct_photos_cancellable,
-    list_direct_subdirs, count_images_recursive, scan_direct_streaming, StreamBatch, DEFAULT_DIRECT_DEPTH,
-    MAX_DIRECT_PHOTOS, STREAM_BATCH,
-};
-pub use texbudget::{
-    MEM_HARD_LIMIT_MB, MEM_SOFT_LIMIT_MB, MemGuard, MemPressure, TextureBudget,
-    texture_cache_budget_mb,
+    DEFAULT_DIRECT_DEPTH, DirectSource, DirectTreeNode, MAX_DIRECT_PHOTOS, STREAM_BATCH,
+    StreamBatch, count_images_recursive, list_direct_photos, list_direct_photos_cancellable,
+    list_direct_subdirs, scan_direct_streaming,
 };
 pub use index::{FailureItem, IndexBoard, IndexSnapshot, IndexState, TaskSnapshot};
 pub use library::{FolderNode, FolderRowView, Library, ScanIssues, View, year_range_seconds};
 pub use mgmt::{
-    DECODE_TIMEOUT_MS, HISTORY_KEEP, SNAPSHOT_HZ_MAX, STARTUP_VERIFY_DELAY_MS,
-    VERIFY_DIR_INTERVAL_MS, ExclusionView, FolderState, IndexEntryState, MgmtSnapshot,
-    MgmtTab, OfflineProbe, RootView, SnapshotInput, StorageView, TREE_COUNT_MODE, TaskView,
-    ThumbStorage, TreeCountMode, VerifyPlan, VerifyProgress, anonymize_path, apply_diag_cache,
-    apply_storage, build_snapshot, check_export_dir, collect_storage, default_offline_probe,
-    diag_filename,
-    live_task_views, path_is_offline,
+    DECODE_TIMEOUT_MS, ExclusionView, FolderState, HISTORY_KEEP, IndexEntryState, MgmtSnapshot,
+    MgmtTab, OfflineProbe, RootView, SNAPSHOT_HZ_MAX, STARTUP_VERIFY_DELAY_MS, SnapshotInput,
+    StorageView, TREE_COUNT_MODE, TaskView, ThumbStorage, TreeCountMode, VERIFY_DIR_INTERVAL_MS,
+    VerifyPlan, VerifyProgress, anonymize_path, apply_diag_cache, apply_storage, build_snapshot,
+    check_export_dir, collect_storage, default_offline_probe, diag_filename, live_task_views,
+    path_is_offline,
 };
 pub use movematch::{FileMeta, MatchOutcome, MoveMatcher, MoveStats, PhotoKey, head_hash};
-pub use verify::{
-    FullVerifyScheduler, VERIFY_FULL_BATCH, VERIFY_FULL_INTERVAL_H,
-    VERIFY_FULL_INTERVAL_POLLING_H, full_interval_hours,
-};
 pub use paths::AppPaths;
+pub use prefs::{Appearance, Preferences};
+pub use root_intake::RootIntake;
+pub use scanner::{CoreEvent, IndexService, ScanHandle, spawn_scan, spawn_scan_with_board};
+pub use tag_counts::{TagsSort, sort_tag_counts, truncate_label};
+pub use texbudget::{
+    MEM_HARD_LIMIT_MB, MEM_SOFT_LIMIT_MB, MemGuard, MemPressure, TextureBudget,
+    texture_cache_budget_mb,
+};
+pub use thumbs::{THUMB_WORKERS, ThumbJob, ThumbService};
 pub use trash_plan::{TrashScope, confirm_body, library_scope, viewer_scope};
+pub use verify::{
+    FullVerifyScheduler, VERIFY_FULL_BATCH, VERIFY_FULL_INTERVAL_H, VERIFY_FULL_INTERVAL_POLLING_H,
+    full_interval_hours,
+};
 pub use watch_mgr::{RootWatchConfig, WatchManager, WatchOut};
 pub use zoom::{
     CELL_MAX_PX, CELL_MIN_PX, DEFAULT_CELL_PX, KEYBOARD_STEP_PX, RESET_CELL_PX, SNAP_POINTS,
-    TexTier, ZoomState,
-    at_linear_bound, at_log_bound, snap_to_point, step_linear, step_log, tier_for, uses_atlas,
+    TexTier, ZoomState, at_linear_bound, at_log_bound, snap_to_point, step_linear, step_log,
+    tier_for, uses_atlas,
 };
-pub use prefs::{Appearance, Preferences};
-pub use root_intake::RootIntake;
-pub use tag_counts::{TagsSort, sort_tag_counts, truncate_label};
-pub use scanner::{CoreEvent, IndexService, ScanHandle, spawn_scan, spawn_scan_with_board};
-pub use thumbs::{THUMB_WORKERS, ThumbJob, ThumbService};
 
 /// 核心层错误。
 #[derive(Debug, thiserror::Error)]

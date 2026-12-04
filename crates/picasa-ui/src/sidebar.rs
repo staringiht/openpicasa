@@ -106,7 +106,10 @@ pub enum SidebarAction {
     TimelineYear(i32),
     ToggleFolder(String),
     /// M6：点文件夹行。app 侧据此判断该根是否处于「直接读文件」模式。
-    OpenFolder { path: String, id: i64 },
+    OpenFolder {
+        path: String,
+        id: i64,
+    },
     /// M6 直读树：点展开箭头（后台列子目录，不改照片区）。
     DirectExpand(String),
     /// M6 直读树：点行名进入该目录（切换照片区）。
@@ -239,6 +242,45 @@ pub fn show(
             ui.painter()
                 .rect_filled(ui.max_rect(), 0.0, theme.sidebar_bg);
 
+            // 原型 `.head58`：库名 + 张数胶囊（不随分组列表滚动）。
+            let (head, _) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), 58.0), Sense::hover());
+            let hp = ui.painter_at(head);
+            hp.text(
+                egui::pos2(head.left() + 14.0, head.center().y),
+                egui::Align2::LEFT_CENTER,
+                "本机图库",
+                crate::theme::semibold(13.0),
+                theme.text_primary,
+            );
+            let pill_text = format!("{}", lib.photos.len());
+            let pill_font = egui::FontId::new(10.0, egui::FontFamily::Proportional);
+            let pill_w = hp
+                .layout_no_wrap(pill_text.clone(), pill_font.clone(), theme.text_secondary)
+                .size()
+                .x
+                + 14.0;
+            let name_w = hp
+                .layout_no_wrap(
+                    "本机图库".to_string(),
+                    crate::theme::semibold(13.0),
+                    theme.text_primary,
+                )
+                .size()
+                .x;
+            let pill = egui::Rect::from_min_size(
+                egui::pos2(head.left() + 14.0 + name_w + 8.0, head.center().y - 8.0),
+                egui::vec2(pill_w, 16.0),
+            );
+            hp.rect_filled(pill, 8.0, theme.chip_bg);
+            hp.text(
+                pill.center(),
+                egui::Align2::CENTER_CENTER,
+                pill_text,
+                pill_font,
+                theme.text_secondary,
+            );
+
             // M6：左栏分组列表可整体上下滚动。滚动条宽沿用 Metrics::SCROLLBAR=8，
             // 内容溢出即常显（VisibleWhenNeeded，不靠悬停），托盘在 Panel::bottom
             // 先占位、不随滚。
@@ -247,92 +289,111 @@ pub fn show(
             // 不压到分组行的文字与计数。
             scroll_style.spacing.scroll.bar_width = Metrics::SCROLLBAR;
             scroll_style.spacing.scroll.floating = false;
-            let mut scroll_ui = ui.new_child(egui::UiBuilder::new().max_rect(ui.max_rect()));
+            let scroll_rect = ui.available_rect_before_wrap();
+            let mut scroll_ui = ui.new_child(egui::UiBuilder::new().max_rect(scroll_rect));
             scroll_ui.set_style(std::sync::Arc::new(scroll_style));
             egui::ScrollArea::vertical()
                 .id_salt("sidebar-groups")
                 .auto_shrink([false, false])
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
                 .show(&mut scroll_ui, |ui| {
-            // 原型侧栏：`div.side-scroll` 从 body 顶（84）再下移 6 起画；行与行、组与组
-            // 之间**没有** egui 的默认 item 间距（`a.row` 高 30 紧贴，组间只隔 8）。
-            // 不归零的话每一行会多吃 5px，六行之后整栏就“散架”了。
-            ui.spacing_mut().item_spacing.y = 0.0;
-            ui.add_space(6.0);
+                    // 原型侧栏：`div.side-scroll` 从 body 顶（84）再下移 6 起画；行与行、组与组
+                    // 之间**没有** egui 的默认 item 间距（`a.row` 高 30 紧贴，组间只隔 8）。
+                    // 不归零的话每一行会多吃 5px，六行之后整栏就“散架”了。
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.add_space(6.0);
 
-            // M5-IA-01 / M5-SB-01：固定顺序
-            //   图库 → 标签 → 相册 → 文件夹 → 导入的索引（仅有来源时，紧挨文件夹后）→ 托盘
-            // 托盘已先占底部；「设置」组及其「索引管理」子项**整组不存在**（不是隐藏）。
-            // M6.1：分组**不随直读模式变化**。
-            //
-            // 早先进入直读就把「时间 / 标签 / 相册」三组和「导入的索引」整组藏掉，
-            // 于是用户点一个「不走索引」的文件夹，左栏就换了一套结构（用户实机：
-            // 「左侧的文件树变了」）。现在直读根与索引根挂在**同一棵树**上
-            //（见 `merge_direct_tree`），分组与其它根都不再消失。
-            for group in SIDEBAR_GROUPS {
-                if group != SIDEBAR_GROUPS[0] {
-                    // 原型：上一个组最后一行底 = 下一个组头行框顶；组头自身高 27.2，
-                    // 组与组之间的可见空隙是 35.2 − 27.2 = 8。
-                    ui.add_space(8.0);
-                }
-                match group {
-                    "图库" => {
-                        section_title(ui, ctx.theme, "图库", ctx.favorites_collapsed, &mut actions);
-                        if !ctx.favorites_collapsed {
-                            favorites(ui, lib, &*ctx, &mut actions);
+                    // M5-IA-01 / M5-SB-01：固定顺序
+                    //   图库 → 标签 → 相册 → 文件夹 → 导入的索引（仅有来源时，紧挨文件夹后）→ 托盘
+                    // 托盘已先占底部；「设置」组及其「索引管理」子项**整组不存在**（不是隐藏）。
+                    // M6.1：分组**不随直读模式变化**。
+                    //
+                    // 早先进入直读就把「时间 / 标签 / 相册」三组和「导入的索引」整组藏掉，
+                    // 于是用户点一个「不走索引」的文件夹，左栏就换了一套结构（用户实机：
+                    // 「左侧的文件树变了」）。现在直读根与索引根挂在**同一棵树**上
+                    //（见 `merge_direct_tree`），分组与其它根都不再消失。
+                    for group in SIDEBAR_GROUPS {
+                        if group != SIDEBAR_GROUPS[0] {
+                            // 原型：上一个组最后一行底 = 下一个组头行框顶；组头自身高 27.2，
+                            // 组与组之间的可见空隙是 35.2 − 27.2 = 8。
+                            ui.add_space(8.0);
+                        }
+                        match group {
+                            "图库" => {
+                                section_title(
+                                    ui,
+                                    ctx.theme,
+                                    "图库",
+                                    ctx.favorites_collapsed,
+                                    &mut actions,
+                                );
+                                if !ctx.favorites_collapsed {
+                                    favorites(ui, lib, &*ctx, &mut actions);
+                                }
+                            }
+                            "时间" => {
+                                // M6 P0-4：年份列表独立成组，可单独折叠，不随「图库」整体收起。
+                                section_title(
+                                    ui,
+                                    ctx.theme,
+                                    "时间",
+                                    ctx.timeline_collapsed,
+                                    &mut actions,
+                                );
+                                if !ctx.timeline_collapsed {
+                                    timeline_years(ui, lib, &*ctx, &mut actions);
+                                }
+                            }
+                            "标签" => m4_group(
+                                ui,
+                                ctx.theme,
+                                "标签",
+                                ctx.tags_collapsed,
+                                ctx.tags.to_vec(),
+                                &mut actions,
+                                true,
+                                ctx.tags_active,
+                                ctx.tags_sort,
+                                ctx.show_zero_tags,
+                                if ctx.view_is_all {
+                                    None
+                                } else {
+                                    Some(ctx.tags_in_view)
+                                },
+                            ),
+                            "相册" => album_group(ui, &mut *ctx, &mut actions),
+                            "文件夹" => {
+                                section_title(
+                                    ui,
+                                    ctx.theme,
+                                    "文件夹",
+                                    ctx.folders_collapsed,
+                                    &mut actions,
+                                );
+                                if !ctx.folders_collapsed {
+                                    folder_tree(ui, lib, &*ctx, &mut actions);
+                                }
+                            }
+                            _ => {}
                         }
                     }
-                    "时间" => {
-                        // M6 P0-4：年份列表独立成组，可单独折叠，不随「图库」整体收起。
-                        section_title(ui, ctx.theme, "时间", ctx.timeline_collapsed, &mut actions);
-                        if !ctx.timeline_collapsed {
-                            timeline_years(ui, lib, &*ctx, &mut actions);
-                        }
-                    }
-                    "标签" => m4_group(
-                        ui,
-                        ctx.theme,
-                        "标签",
-                        ctx.tags_collapsed,
-                        ctx.tags.to_vec(),
-                        &mut actions,
-                        true,
-                        ctx.tags_active,
-                        ctx.tags_sort,
-                        ctx.show_zero_tags,
-                        if ctx.view_is_all {
-                            None
-                        } else {
-                            Some(ctx.tags_in_view)
-                        },
-                    ),
-                    "相册" => album_group(ui, &mut *ctx, &mut actions),
-                    "文件夹" => {
-                        section_title(ui, ctx.theme, "文件夹", ctx.folders_collapsed, &mut actions);
-                        if !ctx.folders_collapsed {
-                            folder_tree(ui, lib, &*ctx, &mut actions);
-                        }
-                    }
-                    _ => {}
-                }
-            }
 
-            // ---- IDX-21 / M5-IA-01：导入的索引（仅当有来源时，紧挨「文件夹」之后）----
-            // M6.1：直读模式下也照画（与「文件夹」是两条独立入口，互不遮挡）。
-            if !ctx.import_groups.is_empty() {
-                ui.add_space(8.0);
-                section_title(
-                    ui,
-                    ctx.theme,
-                    "导入的索引",
-                    ctx.imported_collapsed,
-                    &mut actions,
-                );
-                if !ctx.imported_collapsed {
-                    imported_index(ui, lib, &*ctx, &mut actions);
-                }
-            }
-            }); // ScrollArea::show
+                    // ---- IDX-21 / M5-IA-01：导入的索引（仅当有来源时，紧挨「文件夹」之后）----
+                    // M6.1：直读模式下也照画（与「文件夹」是两条独立入口，互不遮挡）。
+                    if !ctx.import_groups.is_empty() {
+                        ui.add_space(8.0);
+                        section_title(
+                            ui,
+                            ctx.theme,
+                            "导入的索引",
+                            ctx.imported_collapsed,
+                            &mut actions,
+                        );
+                        if !ctx.imported_collapsed {
+                            imported_index(ui, lib, &*ctx, &mut actions);
+                        }
+                    }
+                }); // ScrollArea::show
         });
 
     actions
@@ -352,16 +413,19 @@ fn section_title(
     );
     let painter = ui.painter_at(rect);
     let color = theme.sidebar_section_text;
+    // 原型 `.sec`：`gap:6px;padding:0 10px 0 14px`，折叠箭头在**文字左侧**（12 宽）。
     painter.text(
-        pos2(rect.left() + 14.0, rect.center().y),
+        pos2(rect.left() + 14.0 + 12.0 + 6.0, rect.center().y),
         Align2::LEFT_CENTER,
         title,
-        // M5 §5.2 + 原型 `div.sec`：分组标题 600 字重，暗色再弱化颜色。
-        crate::theme::semibold(sidebar_row_font_size(theme)),
+        // 原型 `div.sec`：10.5px / 600 / letter-spacing .6。
+        crate::theme::semibold(10.5),
         color,
     );
-    // 折叠指示：右端小箭头（截图分组默认展开、悬停才现箭头；这里常显更可用）
-    let chev = Rect::from_center_size(pos2(rect.right() - 14.0, rect.center().y), vec2(9.0, 9.0));
+    let chev = Rect::from_center_size(
+        pos2(rect.left() + 14.0 + 6.0, rect.center().y),
+        vec2(9.0, 9.0),
+    );
     icons::draw(
         &painter,
         if collapsed {
@@ -428,12 +492,23 @@ fn group_header(
     let painter = ui.painter_at(rect);
     let color = theme.sidebar_section_text;
     painter.text(
-        pos2(rect.left() + 14.0, rect.center().y),
+        pos2(rect.left() + 14.0 + 12.0 + 6.0, rect.center().y),
         Align2::LEFT_CENTER,
         title,
-        // 原型 `div.sec{font-weight:600}`。
-        crate::theme::semibold(sidebar_row_font_size(theme)),
+        // 原型 `div.sec`：10.5px / 600。
+        crate::theme::semibold(10.5),
         color,
+    );
+    let chev = Rect::from_center_size(
+        pos2(rect.left() + 14.0 + 6.0, rect.center().y),
+        vec2(9.0, 9.0),
+    );
+    icons::draw(
+        &painter,
+        Icon::ChevronDown,
+        chev,
+        color.gamma_multiply(0.8),
+        1.2,
     );
     // 右端「＋」新建
     let plus = Rect::from_center_size(pos2(rect.right() - 14.0, rect.center().y), vec2(11.0, 11.0));
@@ -535,19 +610,12 @@ fn rows(
         }
         let selected = is_tag && active == Some(name.as_str());
         let hovered = row_resp.hovered();
+        // 原型 `.row.on{background:var(--chip2)}` / `.row:hover{background:var(--hover)}`：
+        // 整行通条、**直角**、不内缩。
         if selected {
-            // M5：选中行 = 主题的选中片（亮白卡 / 暗 #232323），行圆角跟主题。
-            ui.painter_at(r).rect_filled(
-                r.shrink2(vec2(4.0, 1.0)),
-                theme.radius_btn,
-                theme.sidebar_selected,
-            );
+            ui.painter_at(r).rect_filled(r, 0.0, theme.sidebar_selected);
         } else if hovered {
-            ui.painter_at(r).rect_filled(
-                r.shrink2(vec2(4.0, 1.0)),
-                theme.radius_btn,
-                theme.sidebar_hover,
-            );
+            ui.painter_at(r).rect_filled(r, 0.0, theme.sidebar_hover);
         }
         let p = ui.painter_at(r);
         // 名称最长占「整行宽 - 左侧缩进 - 右侧计数位（约 34px）」，按字符截断，
@@ -860,7 +928,12 @@ fn favorites(ui: &mut Ui, lib: &Library, ctx: &SidebarCtx<'_>, actions: &mut Vec
 ///
 /// ⚠️ 同 `starred_ids` 的教训：用 `ctx.db`（调用方持锁传入），不能调
 /// `lib.timeline_years()`——它内部会 `self.db()` 重入拿锁 = 死锁。
-fn timeline_years(ui: &mut Ui, lib: &Library, ctx: &SidebarCtx<'_>, actions: &mut Vec<SidebarAction>) {
+fn timeline_years(
+    ui: &mut Ui,
+    lib: &Library,
+    ctx: &SidebarCtx<'_>,
+    actions: &mut Vec<SidebarAction>,
+) {
     let t = *ctx.theme;
     if let Ok(years) = ctx.db.timeline_years() {
         for (year, n) in years.iter().take(12) {
@@ -868,13 +941,14 @@ fn timeline_years(ui: &mut Ui, lib: &Library, ctx: &SidebarCtx<'_>, actions: &mu
                 .filter
                 .as_ref()
                 .is_some_and(|f| f.taken_range == Some(year_range(*year)));
-            let label = format!("{year}");
+            let label = format!("{year} 年");
             let row = fav_row(
                 ui,
                 &t,
                 &label,
                 Some(*n as u64),
-                Icon::Album,
+                // 原型年份行是时钟图标（`<use href="#i-clock">`），不是相框。
+                Icon::Index,
                 active,
                 true,
                 ctx.has_focus,
@@ -913,10 +987,10 @@ fn fav_row(
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
     let painter = ui.painter_at(rect);
     // 内容区留 6px 左右边距，让选中胶囊不顶满整行（截图样式）
-    let pill = rect.shrink2(vec2(6.0, 1.0));
+    let pill = rect;
     let icon_color = theme.toolbar_icon;
     if active {
-        painter.rect_filled(pill, theme.radius_btn, theme.sidebar_selected);
+        painter.rect_filled(pill, 0.0, theme.sidebar_selected);
     } else if resp.hovered() && enabled {
         painter.rect_filled(pill, theme.radius_btn, theme.sidebar_hover);
     }
@@ -977,7 +1051,10 @@ fn draw_source_tag(
     // 右沿统一停在 `right - 12`：根级行右侧是一串「计数 / 徽标 / 状态点」，
     // 三者共用 `right - 6` 那点空间会叠成一团（直读行的「文件」徽标把计数压成乱码）。
     let tag_rect = Rect::from_center_size(
-        pos2(row_rect.right() - 12.0 - SOURCE_TAG_W / 2.0, row_rect.center().y),
+        pos2(
+            row_rect.right() - 12.0 - SOURCE_TAG_W / 2.0,
+            row_rect.center().y,
+        ),
         vec2(SOURCE_TAG_W, 15.0),
     );
     // 底色：浅灰（选中白底上仍可见）；字色：中灰，两态都不依赖背景明暗。
@@ -1108,7 +1185,9 @@ fn merge_direct_tree(
         root.has_children = direct_has_children(tree);
         root.collapsed = !tree.expanded;
         out.push(root);
-        if tree.expanded && let Some(children) = &tree.children {
+        if tree.expanded
+            && let Some(children) = &tree.children
+        {
             for child in children {
                 push_direct_rows(child, base.depth + 1, &mut out);
             }
@@ -1132,7 +1211,10 @@ fn merge_direct_tree(
 
 /// FS 节点是否还有可展开的孩子：`None` = 还没列过目录，给一次「点开试试」的机会。
 fn direct_has_children(node: &picasa_core::DirectTreeNode) -> bool {
-    node.children.as_ref().map(|c| !c.is_empty()).unwrap_or(true)
+    node.children
+        .as_ref()
+        .map(|c| !c.is_empty())
+        .unwrap_or(true)
 }
 
 /// 把一个 FS 节点（展开时连同已加载的后代）摊平成树行。
@@ -1151,7 +1233,9 @@ fn push_direct_rows(
         depth,
         direct: true,
     });
-    if node.expanded && let Some(children) = &node.children {
+    if node.expanded
+        && let Some(children) = &node.children
+    {
         for child in children {
             push_direct_rows(child, depth + 1, out);
         }
@@ -1189,7 +1273,7 @@ fn imported_index(
         }
         let painter = ui.painter_at(rect);
         if resp.hovered() {
-            painter.rect_filled(rect.shrink2(vec2(6.0, 1.0)), t.radius_btn, t.sidebar_hover);
+            painter.rect_filled(rect, 0.0, t.sidebar_hover);
         }
         let icon_color = if g.offline {
             t.toolbar_icon.gamma_multiply(0.45)
@@ -1298,11 +1382,12 @@ fn folder_tree_budget(available: f32, reserved_below: f32, row_h: f32) -> f32 {
     if !available.is_finite() {
         return floor;
     }
-    let rest = available - if reserved_below.is_finite() {
-        reserved_below.max(0.0)
-    } else {
-        0.0
-    };
+    let rest = available
+        - if reserved_below.is_finite() {
+            reserved_below.max(0.0)
+        } else {
+            0.0
+        };
     rest.max(floor)
 }
 
@@ -1313,12 +1398,7 @@ fn folder_tree_budget(available: f32, reserved_below: f32, row_h: f32) -> f32 {
 /// * 展开 → 组头 + 该组树的一份**公平份额**：最多拿可用高度的 45%，
 ///   并且不超过它自己的内容高度。不让它按内容全量预留，否则来源一多，
 ///   文件夹树又会被挤成 3 行——那正是这次要修的病症换了个方向。
-fn imported_reserved_below(
-    available: f32,
-    lib: &Library,
-    ctx: &SidebarCtx<'_>,
-    row_h: f32,
-) -> f32 {
+fn imported_reserved_below(available: f32, lib: &Library, ctx: &SidebarCtx<'_>, row_h: f32) -> f32 {
     if ctx.import_groups.is_empty() {
         return 0.0;
     }
@@ -1387,12 +1467,12 @@ fn render_tree_rows(
                 let painter = ui.painter_at(rect);
 
                 // 内容胶囊（与 fav_row 同款留边）
-                let pill = rect.shrink2(vec2(6.0, 1.0));
+                let pill = rect;
                 let indent = 8.0 + row.depth as f32 * Metrics::SIDEBAR_INDENT;
                 if active {
-                    painter.rect_filled(pill, t.radius_btn, t.sidebar_selected);
+                    painter.rect_filled(pill, 0.0, t.sidebar_selected);
                 } else if resp.hovered() {
-                    painter.rect_filled(pill, t.radius_btn, t.sidebar_hover);
+                    painter.rect_filled(pill, 0.0, t.sidebar_hover);
                 }
 
                 // A 样式树线：每个祖先层级一条细竖线，当前行用一段短横线接到折叠箭头/图标槽。
@@ -1527,7 +1607,10 @@ fn render_tree_rows(
                 let tag_slot = if tag_shown { SOURCE_TAG_W + 10.0 } else { 0.0 };
                 let name_rect = Rect::from_min_max(
                     pos2(text_x, rect.top()),
-                    pos2((rect.right() - 14.0 - tag_slot).max(text_x + 10.0), rect.bottom()),
+                    pos2(
+                        (rect.right() - 14.0 - tag_slot).max(text_x + 10.0),
+                        rect.bottom(),
+                    ),
                 );
                 painter.with_clip_rect(name_rect).text(
                     pos2(text_x, rect.center().y),
@@ -2124,7 +2207,10 @@ mod m51_folder_tree_height_tests {
                 (h - avail).abs() < 0.01,
                 "可用 {avail} 时应把剩余高度全给树，实际 {h}"
             );
-            assert!(h > 260.0 || avail <= 260.0, "不再受 260 封顶：{avail} → {h}");
+            assert!(
+                h > 260.0 || avail <= 260.0,
+                "不再受 260 封顶：{avail} → {h}"
+            );
         }
         // 窗口够高时高度必须超过旧的 260 上限（这正是本次修复的回归点）。
         assert!(folder_tree_budget(800.0, 0.0, row_h) > 260.0);

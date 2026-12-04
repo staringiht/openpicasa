@@ -9,9 +9,7 @@
 //! 2. 来源下**还有别的根** → 来源必须原样保留（只删用户点的那个）；
 //! 3. 收尾不能误伤**别的**来源。
 
-use picasa_db::{
-    Db, ImportStrategy, PhotoInput, SortSpec, execute_import, export_index,
-};
+use picasa_db::{Db, ImportStrategy, PhotoInput, SortSpec, execute_import, export_index};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
@@ -75,7 +73,12 @@ fn purging_the_last_imported_root_removes_the_source_node() {
     let root_ids = db.imported_root_ids(source_id).unwrap();
     assert_eq!(root_ids.len(), 1);
     let batch_id = rep.import_batch_id.expect("导入必须记批次");
-    assert_eq!(picasa_db::import_batch_photo_ids(&db, batch_id).unwrap().len(), 1);
+    assert_eq!(
+        picasa_db::import_batch_photo_ids(&db, batch_id)
+            .unwrap()
+            .len(),
+        1
+    );
     // 用户把来源藏起来过：来源都没了，这个偏好键也该跟着走。
     db.set_import_source_hidden(source_id, true).unwrap();
     assert!(db.import_source_hidden(source_id).unwrap());
@@ -90,9 +93,14 @@ fn purging_the_last_imported_root_removes_the_source_node() {
         db.import_sources().unwrap().is_empty(),
         "来源下最后一个根被删后，来源行必须一起收掉——否则左栏留一个空节点"
     );
-    assert!(db.import_batches(source_id).unwrap().is_empty(), "批次行要清");
     assert!(
-        picasa_db::import_batch_photo_ids(&db, batch_id).unwrap().is_empty(),
+        db.import_batches(source_id).unwrap().is_empty(),
+        "批次行要清"
+    );
+    assert!(
+        picasa_db::import_batch_photo_ids(&db, batch_id)
+            .unwrap()
+            .is_empty(),
         "批次成员要清"
     );
     assert!(

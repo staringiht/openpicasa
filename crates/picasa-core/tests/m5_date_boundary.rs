@@ -52,7 +52,10 @@ fn year_range_is_half_open_at_the_right_edge() {
     // 区间语义是 [from, to)：from 属于 2011，to 属于 2012，to-1 属于 2011。
     assert!(from < to);
     let last_included = to - 1;
-    assert!(last_included >= from && last_included < to, "to-1 仍属于本年度");
+    assert!(
+        last_included >= from && last_included < to,
+        "to-1 仍属于本年度"
+    );
     assert!(to >= to, "终点那一秒不算进本年度（半开）");
 }
 

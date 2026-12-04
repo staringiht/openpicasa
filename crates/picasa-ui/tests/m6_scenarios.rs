@@ -103,12 +103,7 @@ fn s1b_folder_tree_survives_photo_cap() {
     // 4 个子目录各 5 张 = 20 张，照片上限设 6 张。
     for d in 0..4 {
         for i in 0..5 {
-            write_jpeg(
-                &root.join(format!("d{d}")),
-                &format!("p{i}.jpg"),
-                20,
-                15,
-            );
+            write_jpeg(&root.join(format!("d{d}")), &format!("p{i}.jpg"), 20, 15);
         }
     }
 
@@ -164,8 +159,7 @@ fn s2_paging_keeps_previous_frame_to_avoid_black_flicker() {
         "换页时不能清 loaded_id，否则会黑一帧"
     );
     assert_ne!(
-        v.requested_id,
-        v.loaded_id,
+        v.requested_id, v.loaded_id,
         "requested_id 指向新图，loaded_id 仍是旧图 = 旧图占位中"
     );
     // 缩放要回到「适合」，用户翻页后不该继承上一张的手动缩放。
@@ -198,7 +192,9 @@ fn s4_exif_survives_when_photo_is_offline() {
     let db = Db::open(tmp.path().join("lib.sqlite")).unwrap();
     // 先按真实入库路径登记 root/folder/photos，拿到真实 photo_id。
     let root = db.upsert_root(&dir.to_string_lossy(), 0, false).unwrap();
-    let fid = db.upsert_folder(&dir.to_string_lossy(), &dir.to_string_lossy(), None).unwrap();
+    let fid = db
+        .upsert_folder(&dir.to_string_lossy(), &dir.to_string_lossy(), None)
+        .unwrap();
     db.set_folder_root(fid, root, None).unwrap();
     db.apply_scan(
         fid,

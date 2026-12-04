@@ -7,8 +7,8 @@
 //! `TaskView` 结束摘要（G2）。G6（诊断导出脱敏）由 mgmt.rs 单测覆盖。
 
 use picasa_core::{
-    AppPaths, CoreEvent, IndexBoard, IndexService, Library, MgmtSnapshot, SnapshotInput,
-    TaskView, build_snapshot, default_offline_probe, paths,
+    AppPaths, CoreEvent, IndexBoard, IndexService, Library, MgmtSnapshot, SnapshotInput, TaskView,
+    build_snapshot, default_offline_probe, paths,
 };
 use picasa_db::{FailureKind, TaskKind, TaskOutcome, TaskScopeKind, TaskStatus};
 use std::collections::HashMap;
@@ -131,7 +131,10 @@ fn broken_jpeg_lands_partial_failure_with_persistent_failures_and_summary() {
     let ids = db.photo_ids_of_failure_kind(FailureKind::Corrupt).unwrap();
     assert!(!ids.is_empty(), "按分类能反查回 photo_id（只重试失败项）");
     // 同一失败项重复记录不冒充多个失败文件（G5，DB 层已有独立用例）。
-    assert_eq!(db.task_failures(intent.task_id).unwrap().len(), failures.len());
+    assert_eq!(
+        db.task_failures(intent.task_id).unwrap().len(),
+        failures.len()
+    );
     drop(db);
 
     // G2：build_snapshot 的任务摘要三数与持久层一致，outcome 文案正确。
@@ -157,7 +160,10 @@ fn broken_jpeg_lands_partial_failure_with_persistent_failures_and_summary() {
         .find(|t| t.task_id == intent.task_id)
         .expect("终态任务必须出现在历史里（结果跨重启可追溯）");
     assert_eq!(view.failed, intent.failed as u64);
-    assert_eq!(view.completed, (intent.processed - intent.failed).max(0) as u64);
+    assert_eq!(
+        view.completed,
+        (intent.processed - intent.failed).max(0) as u64
+    );
     assert_eq!(view.outcome.as_deref(), Some("部分失败"));
     assert!(view.cancel_reason.is_none());
     // 完成 + 失败 = 已处理（没有把重试次数算成失败文件数）。
@@ -179,7 +185,10 @@ fn cancelled_task_is_never_overwritten_by_later_success() {
     let board = Arc::new(IndexBoard::new());
     let service = IndexService::new(lib.db.clone(), board.clone(), tx);
     service.enqueue_scan(std::slice::from_ref(&media));
-    assert!(wait_until(|| lib.db().unwrap().count_photos(None).unwrap() == 1, 30));
+    assert!(wait_until(
+        || lib.db().unwrap().count_photos(None).unwrap() == 1,
+        30
+    ));
     assert!(wait_until(
         || lib
             .db()
@@ -215,6 +224,10 @@ fn cancelled_task_is_never_overwritten_by_later_success() {
     ));
     std::thread::sleep(Duration::from_millis(300));
     let old = lib.db().unwrap().task(id).unwrap().unwrap();
-    assert_eq!(old.outcome(), Some(TaskOutcome::Cancelled), "取消终态不可复活");
+    assert_eq!(
+        old.outcome(),
+        Some(TaskOutcome::Cancelled),
+        "取消终态不可复活"
+    );
     assert_eq!(old.cancel_reason.as_deref(), Some("用户取消"));
 }

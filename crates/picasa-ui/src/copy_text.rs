@@ -93,8 +93,14 @@ mod tests {
     /// `AC-XX-COPY`：关闭子文件夹的恢复路径指向索引管理「排除项」。
     #[test]
     fn close_folder_toast_points_at_index_manager_exclusions_not_diagnostics() {
-        assert!(CLOSE_FOLDER_TOAST.contains("排除项"), "{CLOSE_FOLDER_TOAST}");
-        assert!(CLOSE_FOLDER_TOAST.contains("索引管理"), "{CLOSE_FOLDER_TOAST}");
+        assert!(
+            CLOSE_FOLDER_TOAST.contains("排除项"),
+            "{CLOSE_FOLDER_TOAST}"
+        );
+        assert!(
+            CLOSE_FOLDER_TOAST.contains("索引管理"),
+            "{CLOSE_FOLDER_TOAST}"
+        );
         assert!(
             !CLOSE_FOLDER_TOAST.contains("诊断"),
             "不得再指向诊断窗（M5 不可达）：{CLOSE_FOLDER_TOAST}"
@@ -111,7 +117,13 @@ mod tests {
         assert_ne!(root_btn, all_btn);
         assert_eq!(root_btn, "确认");
         assert_eq!(all_btn, "删除索引");
-        for s in [root_title, root_btn, all_title, all_btn, IMPORT_SOURCE_BUTTON] {
+        for s in [
+            root_title,
+            root_btn,
+            all_title,
+            all_btn,
+            IMPORT_SOURCE_BUTTON,
+        ] {
             assert_ne!(s, "移到废纸篓", "只删索引不能与废纸篓共用按钮字");
         }
         // ③ 左栏移除是无确认路径，其入口文案必须写明「删索引，不删文件」。

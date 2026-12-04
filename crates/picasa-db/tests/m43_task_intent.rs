@@ -48,7 +48,10 @@ fn begin_index_task_creates_one_row_and_reuses_it_unchanged() {
     let rows = db.task_intents_for_scope("/photos").expect("scope intents");
     assert_eq!(rows.len(), 1, "reuse must not insert a duplicate row");
 
-    let t = db.task_intent(id1).expect("task_intent").expect("row exists");
+    let t = db
+        .task_intent(id1)
+        .expect("task_intent")
+        .expect("row exists");
     assert_eq!(
         t.checkpoint.as_deref(),
         Some("cursor-42"),
@@ -467,12 +470,14 @@ fn reconcile_closes_ghost_one_shot_rows_and_keeps_resumable_ones() {
 
     // 真实库的那条：kind=4、root 为空、scope "/"、起跑后再没人结束它。
     let ghost = db.create_task(None, "/", TaskKind::DimsBackfill).unwrap();
-    db.set_task_status(ghost, TaskStatus::Scanning, None).unwrap();
+    db.set_task_status(ghost, TaskStatus::Scanning, None)
+        .unwrap();
 
     let live = db
         .begin_index_task(None, "/photos", TaskKind::FirstScan, TaskScopeKind::Root)
         .unwrap();
-    db.set_task_status(live, TaskStatus::Scanning, None).unwrap();
+    db.set_task_status(live, TaskStatus::Scanning, None)
+        .unwrap();
 
     assert_eq!(
         db.reconcile_stale_one_shot_tasks().unwrap(),

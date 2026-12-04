@@ -88,8 +88,9 @@ fn fixture() -> Fixture {
 
 /// 快照输入的样板：seq 递增、不暂停，活任务与探针由调用方给。
 /// M22 的用例不关心监视状态（M3 才引入），统一用空 map。
-static EMPTY_WATCH: std::sync::LazyLock<std::collections::HashMap<i64, picasa_core::watcher::WatchState>> =
-    std::sync::LazyLock::new(std::collections::HashMap::new);
+static EMPTY_WATCH: std::sync::LazyLock<
+    std::collections::HashMap<i64, picasa_core::watcher::WatchState>,
+> = std::sync::LazyLock::new(std::collections::HashMap::new);
 
 fn input<'a>(
     seq: u64,

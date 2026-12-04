@@ -144,7 +144,10 @@ fn viewer_with_selection_targets_the_whole_selection() {
     let visible = ids[4]; // 正在看第 5 张
     let scope = viewer_scope(&lib.selection_ids(), Some(visible));
     assert_eq!(scope.len(), 3, "有选择集时必须确认整个选择集的真实张数");
-    assert!(!scope.ids().contains(&visible), "选择集不含可见那张，就不该动它");
+    assert!(
+        !scope.ids().contains(&visible),
+        "选择集不含可见那张，就不该动它"
+    );
 
     let (ok, errors) = lib.trash_ids(scope.ids());
     assert!(errors.is_empty(), "{errors:?}");

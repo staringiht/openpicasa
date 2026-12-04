@@ -41,7 +41,10 @@ fn main() {
     let (db, report) = Db::open_with_report(&path).expect("迁移失败");
     let elapsed = t0.elapsed();
 
-    println!("迁移后：v{} · 耗时 {elapsed:?}", db.schema_version().unwrap());
+    println!(
+        "迁移后：v{} · 耗时 {elapsed:?}",
+        db.schema_version().unwrap()
+    );
     println!(
         "备份：{}",
         report
@@ -57,7 +60,11 @@ fn main() {
     let after_photos = db.photo_count_total().unwrap();
     println!(
         "照片行数 {before_photos} → {after_photos} {}",
-        if after_photos as i64 == before_photos { "✅" } else { "❌ 变了！" }
+        if after_photos as i64 == before_photos {
+            "✅"
+        } else {
+            "❌ 变了！"
+        }
     );
 
     let by_fmt = db.format_histogram().unwrap_or_default();
@@ -88,13 +95,22 @@ fn main() {
         .iter()
         .filter(|(id, d)| snap.totals.get(id).copied().unwrap_or(0) < **d)
         .count();
-    println!("total < direct 的目录数：{bad} {}", if bad == 0 { "✅" } else { "❌" });
+    println!(
+        "total < direct 的目录数：{bad} {}",
+        if bad == 0 { "✅" } else { "❌" }
+    );
 
-    let plan = db.explain_keyset_plan(SortSpec::default()).unwrap_or_default();
+    let plan = db
+        .explain_keyset_plan(SortSpec::default())
+        .unwrap_or_default();
     let joined = plan.join(" | ");
     println!("\n键集计划：{joined}");
     println!(
         "  {}",
-        if joined.contains("SCAN p") { "❌ 退化成全表扫描" } else { "✅ 走索引" }
+        if joined.contains("SCAN p") {
+            "❌ 退化成全表扫描"
+        } else {
+            "✅ 走索引"
+        }
     );
 }

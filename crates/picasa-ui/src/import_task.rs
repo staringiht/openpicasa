@@ -271,9 +271,8 @@ impl ImportTask {
         work_dir: PathBuf,
         strategy: ImportStrategy,
     ) -> Self {
-        let mut task = Self::spawn(move |cancel, tx| {
-            run_import(db_path, src, work_dir, strategy, cancel, tx)
-        });
+        let mut task =
+            Self::spawn(move |cancel, tx| run_import(db_path, src, work_dir, strategy, cancel, tx));
         task.kind = IoJobKind::Import;
         task
     }
@@ -283,9 +282,8 @@ impl ImportTask {
     /// 用户真实包 9 GiB：校验 + integrity_check + 双遍摘要要一分钟以上，
     /// 放在 UI 线程上就是「程序无响应」。这里只读不写，取消时删掉工作副本即可。
     pub fn start_inspect(db_path: PathBuf, src: PathBuf, work_dir: PathBuf) -> Self {
-        let mut task = Self::spawn(move |cancel, tx| {
-            run_inspect(db_path, src, work_dir, cancel, tx)
-        });
+        let mut task =
+            Self::spawn(move |cancel, tx| run_inspect(db_path, src, work_dir, cancel, tx));
         task.kind = IoJobKind::Inspect;
         task
     }
@@ -346,9 +344,7 @@ impl ImportTask {
                 } else {
                     "后台任务通道异常断开"
                 };
-                Some(done_msg(Done::failure(format!(
-                    "{note}（现有索引未改动）"
-                ))))
+                Some(done_msg(Done::failure(format!("{note}（现有索引未改动）"))))
             }
         }
     }
@@ -440,13 +436,7 @@ fn run_export(
         return;
     }
     let now = chrono::Utc::now().timestamp();
-    let result = export_index(
-        &db,
-        &target,
-        with_thumbs,
-        env!("CARGO_PKG_VERSION"),
-        now,
-    );
+    let result = export_index(&db, &target, with_thumbs, env!("CARGO_PKG_VERSION"), now);
     drop(db); // 独立连接用完即弃，不留残留连接
     match result {
         Ok(rep) => {
@@ -553,9 +543,7 @@ fn run_import(
             if classify_failure(&msg, cancel.load(Ordering::SeqCst)) == IoState::Cancelled {
                 let _ = tx.send(Msg::Cancelled);
             } else {
-                let _ = tx.send(done_msg(Done::failure(format!(
-                    "{msg}（现有索引未改动）"
-                ))));
+                let _ = tx.send(done_msg(Done::failure(format!("{msg}（现有索引未改动）"))));
             }
         }
     }
@@ -598,7 +586,10 @@ mod tests {
         let shared = task.cancel_flag();
         assert!(!shared.load(Ordering::SeqCst));
         task.cancel();
-        assert!(shared.load(Ordering::SeqCst), "store(SeqCst) 对同一 Arc 可见");
+        assert!(
+            shared.load(Ordering::SeqCst),
+            "store(SeqCst) 对同一 Arc 可见"
+        );
         assert!(task.cancel.load(Ordering::SeqCst));
     }
 
@@ -648,7 +639,7 @@ mod tests {
 
     #[test]
     fn progress_snapshot_is_monotonic_and_deterministic() {
-        use crate::index_mgr::{progress_label, progress_short_label, ProgressSnapshot};
+        use crate::index_mgr::{ProgressSnapshot, progress_label, progress_short_label};
         let mut io = IoUi::default();
         // 总数一旦得出 → 确定态 + 百分比。
         let s = ProgressSnapshot {
@@ -663,17 +654,28 @@ mod tests {
         assert_eq!(s.percent(), Some(25));
         let label = progress_label(&s);
         assert!(label.contains("已处理 25 / 100"), "{label}");
-        assert!(label.contains("/very/long/path/that/should/be/truncated"), "{label}");
+        assert!(
+            label.contains("/very/long/path/that/should/be/truncated"),
+            "{label}"
+        );
         assert!(!label.contains("photo.jpg"), "长路径必须截断到 40 字");
         assert!(!label.contains("ETA") && !label.contains("预计") && !label.contains("剩余"));
         assert!(progress_short_label(&s).contains("25 / 100"));
         // 应用后百分比 25；再发一个更旧的 revision（done 更小）不得回退。
         let _ = apply_io_msg(&mut io, Msg::Progress(s.clone()));
         assert_eq!(io.percent, 25);
-        let older = ProgressSnapshot { done: 10, revision: 2, ..s };
+        let older = ProgressSnapshot {
+            done: 10,
+            revision: 2,
+            ..s
+        };
         let _ = apply_io_msg(&mut io, Msg::Progress(older));
         assert_eq!(io.percent, 25, "百分比单调不回退");
-        assert_eq!(io.snapshot.as_ref().map(|x| x.done), Some(25), "乱序旧快照不得覆盖");
+        assert_eq!(
+            io.snapshot.as_ref().map(|x| x.done),
+            Some(25),
+            "乱序旧快照不得覆盖"
+        );
         // 不确定态：total=None → fraction None，percent 不变。
         let indeterminate = ProgressSnapshot {
             stage: "校验".into(),

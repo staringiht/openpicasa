@@ -799,10 +799,16 @@ fn is_bright(c: Color32) -> bool {
 /// 之上都可读；不再让文字裸着压在乱糟糟的缩略图上（ui-audit 的「加载态无底板」）。
 fn stage_chip(painter: &egui::Painter, center: egui::Pos2, text: &str) {
     let font = FontId::new(11.5, egui::FontFamily::Proportional);
-    let size = painter.layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE).size();
+    let size = painter
+        .layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE)
+        .size();
     let pad = egui::vec2(12.0, 5.0);
     let rect = egui::Rect::from_center_size(center, size + pad * 2.0);
-    painter.rect_filled(rect, rect.height() / 2.0, Color32::from_rgba_unmultiplied(18, 18, 18, 200));
+    painter.rect_filled(
+        rect,
+        rect.height() / 2.0,
+        Color32::from_rgba_unmultiplied(18, 18, 18, 200),
+    );
     painter.text(
         center,
         Align2::CENTER_CENTER,
@@ -1062,10 +1068,7 @@ pub fn show(
                 );
             }
             // 锁形自绘：锁体（圆角方）+ 锁梁（半圆）。图标库里没有 Lock。
-            let body = Rect::from_center_size(
-                lock_c + vec2(0.0, 2.5),
-                vec2(11.0, 8.5),
-            );
+            let body = Rect::from_center_size(lock_c + vec2(0.0, 2.5), vec2(11.0, 8.5));
             let ink = if on {
                 theme.accent_ink
             } else {
@@ -1082,10 +1085,7 @@ pub fn show(
                     arc_c.y - arc_r * a.sin() - 1.5,
                 ));
             }
-            painter.add(egui::Shape::line(
-                pts,
-                Stroke::new(1.6, ink),
-            ));
+            painter.add(egui::Shape::line(pts, Stroke::new(1.6, ink)));
             lock_resp.clone().on_hover_text(if on {
                 "缩放/平移已同步（点击解锁）"
             } else {
@@ -1195,10 +1195,7 @@ pub fn show(
     if viewer.slideshow && viewer.slideshow_hud_visible() {
         let h = 38.0;
         let w = 260.0;
-        let hud = Rect::from_center_size(
-            pos2(rect.center().x, rect.bottom() - 44.0),
-            vec2(w, h),
-        );
+        let hud = Rect::from_center_size(pos2(rect.center().x, rect.bottom() - 44.0), vec2(w, h));
         painter.rect_filled(hud, h / 2.0, Color32::from_black_alpha(190));
         painter.rect_stroke(
             hud,
@@ -1265,8 +1262,7 @@ pub fn show(
         draw_big_chevron(&painter, prev_rect.center(), false, 80);
         draw_big_chevron(&painter, next_rect.center(), true, 80);
         // ✕
-        let close_rect =
-            Rect::from_center_size(pos2(hud.right() - 28.0, cy), Vec2::splat(26.0));
+        let close_rect = Rect::from_center_size(pos2(hud.right() - 28.0, cy), Vec2::splat(26.0));
         if ui
             .interact(close_rect, ui.scope_id().with("ss-close"), Sense::click())
             .clicked()
@@ -2816,8 +2812,7 @@ pub fn compare_rect(
     // 基准必须与解锁分支的 `fit_rect` 同一个算法（整格收缩，不留落影边距），
     // 否则 rel = 1 时两边会有几像素的跳变。
     let _ = theme;
-    let cfit = (right.width() / csize.x.max(1e-6))
-        .min(right.height() / csize.y.max(1e-6));
+    let cfit = (right.width() / csize.x.max(1e-6)).min(right.height() / csize.y.max(1e-6));
     let czoom = (cfit * rel).clamp(ZOOM_MIN, ZOOM_MAX);
     Rect::from_center_size(right.center() + pan, csize * czoom)
 }
@@ -4655,7 +4650,10 @@ mod tests {
         // M7-UI-05：查看器是暗房——亮色主界面下、进入全屏看图时顶栏/信息栏/胶片条
         // 也必须压暗，让照片成为唯一亮的东西（原型评审结论，ui-audit P1）。
         let light = Theme::dark();
-        assert!(!is_bright(light.viewer_chrome_bg), "查看器顶栏/底栏必须是暗色");
+        assert!(
+            !is_bright(light.viewer_chrome_bg),
+            "查看器顶栏/底栏必须是暗色"
+        );
         assert!(!is_bright(light.viewer_card), "照片卡片必须是暗色");
         let stage = Bg::Black.color(&Theme::dark());
         assert!(!is_bright(stage), "黑白舞台的「黑」必须是暗的");
@@ -4726,7 +4724,10 @@ mod tests {
         for label in [
             "文件", "尺寸", "大小", "格式", "日期", "相机", "镜头", "路径", "说明",
         ] {
-            assert!(light.contains(label), "亮色主界面下信息栏缺「{label}」：{light}");
+            assert!(
+                light.contains(label),
+                "亮色主界面下信息栏缺「{label}」：{light}"
+            );
         }
         assert!(!light.contains("曝光"), "不再有「曝光」小标题：{light}");
 

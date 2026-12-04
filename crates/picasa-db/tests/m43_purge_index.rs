@@ -106,7 +106,11 @@ fn purging_a_root_removes_the_row_and_all_its_index_data() {
 
     let (root_id, _a) = seed(&db, "/media/A", "精选 A");
     let (keep_id, _b) = seed(&db, "/media/B", "精选 B");
-    assert_eq!(db.cache_stats().unwrap().photo_count, 6, "前置：两个根各 3 张");
+    assert_eq!(
+        db.cache_stats().unwrap().photo_count,
+        6,
+        "前置：两个根各 3 张"
+    );
 
     let (photos, thumbs) = db.purge_index_for_root(root_id).unwrap();
     assert_eq!(photos, 3, "返回的计数应当是这一棵子树的照片数");
@@ -118,9 +122,7 @@ fn purging_a_root_removes_the_row_and_all_its_index_data() {
         "彻底删除必须连 roots 行一起删，否则界面上那行永远还在"
     );
     assert!(
-        !db.index_removed_root_ids()
-            .unwrap()
-            .contains(&root_id),
+        !db.index_removed_root_ids().unwrap().contains(&root_id),
         "连根行都没了，「索引已移除」设置键也要一并清掉"
     );
     assert!(db.exclusions(root_id).unwrap().is_empty(), "排除项一并删");
@@ -167,7 +169,9 @@ fn purging_keeps_user_markers_and_reattaches_them_to_new_ids() {
 
     let (root_id, old_id) = seed(&db, "/media/A", "精选");
     // 占住 rowid：清空后 SQLite 会复用 1，不区分就分不清「按身份」与「按旧 id」。
-    let keep_fid = db.upsert_folder("/media/keep", "/media/keep", None).unwrap();
+    let keep_fid = db
+        .upsert_folder("/media/keep", "/media/keep", None)
+        .unwrap();
     db.apply_scan(keep_fid, "/media/keep", &[input("dummy.jpg", 1)], 0)
         .unwrap();
 
@@ -188,7 +192,10 @@ fn purging_keeps_user_markers_and_reattaches_them_to_new_ids() {
 
     let rows = db.photos(None, SortSpec::default(), 20).unwrap();
     let a2 = rows.iter().find(|r| r.name == "a.jpg").unwrap().id;
-    assert_ne!(a2, old_id, "重建后 photo_id 应当变化，标记必须按身份而非旧 id 恢复");
+    assert_ne!(
+        a2, old_id,
+        "重建后 photo_id 应当变化，标记必须按身份而非旧 id 恢复"
+    );
     assert!(
         db.starred_ids().unwrap().contains(&a2),
         "收藏必须按身份骨架挂回"

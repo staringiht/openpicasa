@@ -144,7 +144,11 @@ fn tc_m3_count_002_six_places_agree_on_one_snapshot() {
     let snap = snap_of(&db);
 
     // ① 树节点数字（默认 direct 口径）
-    assert_eq!(TREE_COUNT_MODE, TreeCountMode::Direct, "P-20 未裁决前默认不变");
+    assert_eq!(
+        TREE_COUNT_MODE,
+        TreeCountMode::Direct,
+        "P-20 未裁决前默认不变"
+    );
     assert_eq!(snap.folder_counts[&ids.a], 2);
 
     // ② 树 tooltip 的「含子文件夹 M 张」
@@ -278,12 +282,13 @@ fn folder_state_layer_still_marks_every_folder() {
     let (_tmp, db, _ids) = tree_fixture();
     let snap = snap_of(&db);
     for id in snap.folder_counts.keys() {
-        assert!(
-            snap.folder_states.contains_key(id),
-            "目录 {id} 缺状态叠层"
-        );
+        assert!(snap.folder_states.contains_key(id), "目录 {id} 缺状态叠层");
     }
-    assert!(snap.folder_states.values().all(|s| *s != FolderState::Failed));
+    assert!(
+        snap.folder_states
+            .values()
+            .all(|s| *s != FolderState::Failed)
+    );
 }
 
 #[test]

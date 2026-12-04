@@ -31,7 +31,8 @@ fn seed_photo(path: &std::path::Path, name: &str) -> i64 {
         [name],
     )
     .unwrap();
-    conn.query_row("SELECT last_insert_rowid()", [], |r| r.get(0)).unwrap()
+    conn.query_row("SELECT last_insert_rowid()", [], |r| r.get(0))
+        .unwrap()
 }
 
 #[test]
@@ -43,7 +44,9 @@ fn v7_creates_metadata_tables() {
 
     let conn = rusqlite::Connection::open(&db_path).unwrap();
     let have: Vec<String> = conn
-        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('captions','tags')")
+        .prepare(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('captions','tags')",
+        )
         .unwrap()
         .query_map([], |r| r.get(0))
         .unwrap()
@@ -90,7 +93,10 @@ fn tags_are_idempotent_and_queryable() {
     db.add_tag(&[a], "风景").unwrap();
 
     // ORDER BY label 按 Unicode 码点（无 Collate），「旅」(U+65C5) > 「风」(U+98CE)
-    assert_eq!(db.tags_of(a).unwrap(), vec!["旅行".to_string(), "风景".to_string()]);
+    assert_eq!(
+        db.tags_of(a).unwrap(),
+        vec!["旅行".to_string(), "风景".to_string()]
+    );
     assert_eq!(db.tags_of(b).unwrap(), vec!["旅行".to_string()]);
 
     let all = db.all_tags().unwrap();

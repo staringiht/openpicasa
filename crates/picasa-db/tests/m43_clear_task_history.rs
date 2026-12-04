@@ -57,10 +57,17 @@ fn clearing_history_never_touches_unfinished_tasks() {
 
     let done = finished_task_with_failures(&db, "/photos/done");
     // 三条活任务：等待中 / 运行中 / 用户暂停。
-    let waiting = db.create_task(None, "/photos/waiting", TaskKind::FirstScan).unwrap();
-    let running = db.create_task(None, "/photos/running", TaskKind::FirstScan).unwrap();
-    db.set_task_status(running, TaskStatus::Scanning, None).unwrap();
-    let paused = db.create_task(None, "/photos/paused", TaskKind::FirstScan).unwrap();
+    let waiting = db
+        .create_task(None, "/photos/waiting", TaskKind::FirstScan)
+        .unwrap();
+    let running = db
+        .create_task(None, "/photos/running", TaskKind::FirstScan)
+        .unwrap();
+    db.set_task_status(running, TaskStatus::Scanning, None)
+        .unwrap();
+    let paused = db
+        .create_task(None, "/photos/paused", TaskKind::FirstScan)
+        .unwrap();
     db.set_task_user_paused(paused, true).unwrap();
 
     let removed = db.clear_task_history().unwrap();
@@ -118,7 +125,10 @@ fn clearing_history_does_not_touch_photos_thumbs_or_markers() {
     assert_eq!(db.total_photos().unwrap(), 2, "照片一张不能少");
     assert_eq!(db.cache_stats().unwrap().thumb_count, 1, "缩略图不能少");
     assert!(db.starred_ids().unwrap().contains(&1), "收藏不能丢");
-    assert!(db.tags_of(1).unwrap().iter().any(|t| t == "旅行"), "标签不能丢");
+    assert!(
+        db.tags_of(1).unwrap().iter().any(|t| t == "旅行"),
+        "标签不能丢"
+    );
     assert_eq!(db.caption_of(1).unwrap(), "海边", "说明不能丢");
 }
 

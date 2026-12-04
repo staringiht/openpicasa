@@ -10,7 +10,7 @@
 //! 3. 全局偏移能正确跨过桶边界（不重复、不丢行）——这是分页最容易错的地方；
 //! 4. 筛选条件与桶条件按「与」合并，筛选不会把桶拆散。
 
-use picasa_db::{Db, PhotoInput, PhotoFilter, SortSpec, ThumbBuf, ThumbState};
+use picasa_db::{Db, PhotoFilter, PhotoInput, SortSpec, ThumbBuf, ThumbState};
 
 fn input(name: &str, taken: i64) -> PhotoInput {
     PhotoInput {
@@ -69,17 +69,11 @@ fn seed(db: &Db) -> i64 {
 }
 
 fn names(db: &Db, fid: i64, limit: usize, offset: usize) -> Vec<String> {
-    db.photos_bucketed(
-        Some(&[fid]),
-        None,
-        SortSpec::default(),
-        limit,
-        offset,
-    )
-    .unwrap()
-    .into_iter()
-    .map(|r| r.name)
-    .collect()
+    db.photos_bucketed(Some(&[fid]), None, SortSpec::default(), limit, offset)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.name)
+        .collect()
 }
 
 #[test]
@@ -152,13 +146,7 @@ fn filter_conditions_and_the_bucket_are_combined_with_and() {
     db.add_tag(&ids, "x").unwrap();
 
     let got: Vec<String> = db
-        .photos_bucketed(
-            Some(&[fid]),
-            Some(&filter),
-            SortSpec::default(),
-            100,
-            0,
-        )
+        .photos_bucketed(Some(&[fid]), Some(&filter), SortSpec::default(), 100, 0)
         .unwrap()
         .into_iter()
         .map(|r| r.name)

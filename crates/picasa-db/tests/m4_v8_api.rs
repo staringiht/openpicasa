@@ -50,16 +50,30 @@ fn v8_migration_is_last_and_adds_expected_tables() {
     assert_eq!(db.schema_version().unwrap(), 11);
     let cols = db.column_names("photos").unwrap();
     for c in [
-        "camera_make", "camera_model", "lens_model", "focal_length", "f_number",
-        "exposure_time", "iso", "exif_status", "exif_error",
+        "camera_make",
+        "camera_model",
+        "lens_model",
+        "focal_length",
+        "f_number",
+        "exposure_time",
+        "iso",
+        "exif_status",
+        "exif_error",
         // v10（M6 P0-3）：信息栏离线显示所需
-        "color_space", "gps",
+        "color_space",
+        "gps",
         // v11（M6 P1）：评分与旗标
-        "rating", "flag",
+        "rating",
+        "flag",
     ] {
         assert!(cols.iter().any(|x| x == c), "缺少列 {c}");
     }
-    for t in ["albums", "album_photos", "recent_searches", "index_manifest"] {
+    for t in [
+        "albums",
+        "album_photos",
+        "recent_searches",
+        "index_manifest",
+    ] {
         assert!(db.table_exists(t).unwrap(), "缺少表 {t}");
     }
 }

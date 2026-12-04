@@ -55,7 +55,11 @@ fn closing_a_root_cancels_only_its_own_running_tasks() {
         .begin_index_task(None, &sub_a, TaskKind::FirstScan, TaskScopeKind::Root)
         .unwrap();
 
-    assert_eq!(service.cancel_tasks_under(&a), 2, "根任务 + 子树任务都该取消");
+    assert_eq!(
+        service.cancel_tasks_under(&a),
+        2,
+        "根任务 + 子树任务都该取消"
+    );
     assert_eq!(service.cancel_tasks_under(&a), 0, "再调一次必须幂等");
 
     let db = lib.db().unwrap();

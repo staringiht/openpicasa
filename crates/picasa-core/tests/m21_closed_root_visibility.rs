@@ -66,7 +66,12 @@ fn scan_blocking(lib: &Library, root: &Path) {
 }
 
 /// 两个根：`keep`（一直开着）+ `gone`（稍后关掉），各带一个子目录。
-fn fixture() -> (tempfile::TempDir, Library, std::path::PathBuf, std::path::PathBuf) {
+fn fixture() -> (
+    tempfile::TempDir,
+    Library,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
     let tmp = tempfile::tempdir().unwrap();
     let ps = isolated_paths(tmp.path());
     ps.ensure().unwrap();
@@ -115,7 +120,10 @@ fn closing_a_root_hides_its_photos_from_every_entry() {
     assert!(
         lib.photos.is_empty(),
         "搜索把已关闭根的照片翻出来了：{:?}",
-        lib.photos.iter().map(|p| p.name.clone()).collect::<Vec<_>>()
+        lib.photos
+            .iter()
+            .map(|p| p.name.clone())
+            .collect::<Vec<_>>()
     );
     lib.set_search(String::new()).unwrap();
 
@@ -214,7 +222,10 @@ fn reopening_a_root_marks_the_tree_dirty_for_the_throttled_reload() {
     assert!(
         lib.photos.iter().any(|p| p.name == "3.jpg"),
         "gone 根的照片没回到列表：{:?}",
-        lib.photos.iter().map(|p| p.name.clone()).collect::<Vec<_>>()
+        lib.photos
+            .iter()
+            .map(|p| p.name.clone())
+            .collect::<Vec<_>>()
     );
     // 左栏那行也要有非零计数，否则用户看到的是「根在、但是 0 张」
     let row = lib

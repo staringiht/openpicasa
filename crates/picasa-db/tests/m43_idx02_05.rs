@@ -38,7 +38,11 @@ fn seed(path: &Path) -> Db {
     let root = db.upsert_root("/photos", 0, false).unwrap();
     let fid = db.upsert_folder("/photos", "/photos", None).unwrap();
     db.set_folder_root(fid, root, None).unwrap();
-    let items = vec![photo("a.jpg", 100), photo("b.jpg", 200), photo("c.jpg", 300)];
+    let items = vec![
+        photo("a.jpg", 100),
+        photo("b.jpg", 200),
+        photo("c.jpg", 300),
+    ];
     db.apply_scan(fid, "/photos", &items, 0).unwrap();
     let rows = db
         .photos_from_visible(None, SortSpec::default(), 20, 0)
@@ -66,7 +70,10 @@ fn clean_native_db_imports_with_synthesized_manifest() {
     // 干净库不带任何 -wal/-shm 残留。
     let wal = tmp.path().join("library.sqlite-wal");
     assert!(
-        !wal.exists() || std::fs::metadata(&wal).map(|m| m.len() == 0).unwrap_or(true),
+        !wal.exists()
+            || std::fs::metadata(&wal)
+                .map(|m| m.len() == 0)
+                .unwrap_or(true),
         "干净关闭的库不应有非空 -wal"
     );
 
@@ -110,7 +117,11 @@ fn wal_sidecar_source_is_rejected_with_export_hint() {
         "错误要提示未合并 WAL / 先导出：{err}"
     );
     // staging 副本必须被清掉，不留垃圾。
-    assert_eq!(cleanup_staging(tmp.path()), 0, "被拒的导入不能留 staging 文件");
+    assert_eq!(
+        cleanup_staging(tmp.path()),
+        0,
+        "被拒的导入不能留 staging 文件"
+    );
 }
 
 /// R-M43-01：照片根内的目标必须先拒绝，**再**做写探测——一个字节都不能写。
@@ -173,16 +184,13 @@ fn replace_strategy_reports_backup_path_and_sha256() {
 
     let mut dst = Db::open(tmp.path().join("dst.sqlite")).unwrap();
     let cancel = AtomicBool::new(false);
-    let rep = execute_import(
-        &mut dst,
-        &out,
-        tmp.path(),
-        ImportStrategy::Replace,
-        &cancel,
-    )
-    .unwrap();
+    let rep = execute_import(&mut dst, &out, tmp.path(), ImportStrategy::Replace, &cancel).unwrap();
     let backup = rep.backup_path.expect("Replace 必须返回备份路径");
-    assert!(backup.is_file(), "备份文件必须真实落盘：{}", backup.display());
+    assert!(
+        backup.is_file(),
+        "备份文件必须真实落盘：{}",
+        backup.display()
+    );
     let sha = rep.backup_sha256.expect("Replace 必须返回备份 SHA-256");
     assert_eq!(sha.len(), 64);
     assert!(backup.to_string_lossy().contains("pre-import-"));

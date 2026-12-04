@@ -121,15 +121,8 @@ fn history_rows_carry_v9_intent_fields() {
     let id1 = db
         .create_task(None, "/photos", TaskKind::FirstScan)
         .unwrap();
-    db.finish_task(
-        id1,
-        TaskStatus::Completed,
-        TaskOutcome::Success,
-        1,
-        0,
-        None,
-    )
-    .unwrap();
+    db.finish_task(id1, TaskStatus::Completed, TaskOutcome::Success, 1, 0, None)
+        .unwrap();
 
     let rows = db.recent_tasks(10).unwrap();
     let row1 = rows
@@ -142,13 +135,14 @@ fn history_rows_carry_v9_intent_fields() {
     assert!(row1.cancel_reason.is_none(), "默认 cancel_reason = None");
 
     // 另一条：写入用户暂停意图与作废世代，再读回。
-    let id2 = db
-        .create_task(None, "/photos2", TaskKind::Refresh)
-        .unwrap();
+    let id2 = db.create_task(None, "/photos2", TaskKind::Refresh).unwrap();
     db.set_task_user_paused(id2, true).unwrap();
     db.bump_task_generation(id2).unwrap();
 
     let row2 = db.task(id2).unwrap().expect("id2 存在");
     assert!(row2.user_paused, "set_task_user_paused(true) 落库可读回");
-    assert!(row2.generation >= 1, "bump_task_generation 使 generation >= 1");
+    assert!(
+        row2.generation >= 1,
+        "bump_task_generation 使 generation >= 1"
+    );
 }

@@ -36,11 +36,11 @@ impl Db {
                 if case_insensitive { 1 } else { 0 }
             ],
         )?;
-        let id: i64 = self.conn.query_row(
-            "SELECT id FROM roots WHERE path = ?1",
-            params![path],
-            |r| r.get(0),
-        )?;
+        let id: i64 =
+            self.conn
+                .query_row("SELECT id FROM roots WHERE path = ?1", params![path], |r| {
+                    r.get(0)
+                })?;
         // 重新添加同路径 = 重新建立一个可索引的根，之前「索引已移除」的
         // 呈现标记必须一起清掉（`mark_root_index_removed` 的注释解释了它为什么
         // 是独立于 `state` 的一位）。放这里是为了让「加根」只有一条路径可信，
@@ -291,9 +291,9 @@ impl Db {
 
     /// 所有「索引已移除」的根 id（快照构建时一次读出来，别每行查一次）。
     pub fn index_removed_root_ids(&self) -> Result<Vec<i64>> {
-        let mut st = self
-            .conn
-            .prepare("SELECT key FROM settings WHERE key LIKE 'm43_index_removed_%' AND value = '1'")?;
+        let mut st = self.conn.prepare(
+            "SELECT key FROM settings WHERE key LIKE 'm43_index_removed_%' AND value = '1'",
+        )?;
         let rows = st.query_map([], |r| r.get::<_, String>(0))?;
         let mut out = Vec::new();
         for key in rows {

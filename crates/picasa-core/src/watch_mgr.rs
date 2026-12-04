@@ -100,8 +100,7 @@ impl WatchManager {
     /// 幂等：同一批根调几次结果都一样。只处理「新增」与「消失」两类，
     /// 已装好且状态没变的**原样保留**——重装会让事件漏在缝里。
     pub fn sync(&mut self, db: &Db, configs: &[RootWatchConfig]) -> Result<()> {
-        let want: HashMap<i64, &RootWatchConfig> =
-            configs.iter().map(|c| (c.root_id, c)).collect();
+        let want: HashMap<i64, &RootWatchConfig> = configs.iter().map(|c| (c.root_id, c)).collect();
 
         // 1) 卸掉不该有的
         let stale: Vec<i64> = self
@@ -133,13 +132,7 @@ impl WatchManager {
                     POLL_INTERVAL_DEFAULT_S
                 }
             });
-            let state = decide_state(
-                c.enabled,
-                dir_count,
-                &c.path,
-                self.probe.as_ref(),
-                interval,
-            );
+            let state = decide_state(c.enabled, dir_count, &c.path, self.probe.as_ref(), interval);
             match WatchHandle::install(&c.path, state, WATCH_EVENT_CHAN) {
                 Some(h) => {
                     tracing::info!(
@@ -189,7 +182,10 @@ impl WatchManager {
 
     /// 有多少根在实时监视（诊断/状态栏）。
     pub fn active_count(&self) -> usize {
-        self.handles.values().filter(|h| h.state.is_active()).count()
+        self.handles
+            .values()
+            .filter(|h| h.state.is_active())
+            .count()
     }
 
     /// 有多少根降级（R-M3-7 的角标分量）。
@@ -274,7 +270,11 @@ impl WatchManager {
             return;
         }
         // 重新判定一次（环境可能在溢出期间变过，比如盘被拔了）
-        let dir_count = db.folder_counts().map(|m| m.len() as u32).unwrap_or(1).max(1);
+        let dir_count = db
+            .folder_counts()
+            .map(|m| m.len() as u32)
+            .unwrap_or(1)
+            .max(1);
         let interval = config.poll_interval_s.unwrap_or(POLL_INTERVAL_DEFAULT_S);
         h.state = decide_state(
             config.enabled,
@@ -330,7 +330,10 @@ mod tests {
         let closed = vec![PathBuf::from("/p/a/b")];
         assert!(is_pruned(Path::new("/p/a/b/c"), &closed));
         assert!(is_pruned(Path::new("/p/a/b"), &closed));
-        assert!(!is_pruned(Path::new("/p/a/bc"), &closed), "兄弟目录不能误剪");
+        assert!(
+            !is_pruned(Path::new("/p/a/bc"), &closed),
+            "兄弟目录不能误剪"
+        );
         assert!(!is_pruned(Path::new("/p/a"), &closed), "祖先不剪");
     }
 

@@ -170,10 +170,7 @@ fn tc_m3_verify_001_unchanged_library_stats_zero_files() {
         runner.file_stats, 0,
         "无变化库的快筛必须**一个文件都不碰**（TC-M3-VERIFY-001 的核心断言）"
     );
-    assert_eq!(
-        runner.dir_stats, 3,
-        "每个目录恰好一次 stat"
-    );
+    assert_eq!(runner.dir_stats, 3, "每个目录恰好一次 stat");
     assert_eq!(runner.level(), VerifyLevel::L1);
     // 没有变化 → 不该排队重扫
     assert!(
@@ -308,9 +305,15 @@ fn tc_m3_verify_l1_misses_in_place_overwrite_which_is_why_l2_exists() {
     stamp_dir_mtimes(&db, root);
 
     // 用别的软件保存回同名文件：文件名没变、目录条目没变
-    let before = std::fs::metadata(root.join("a")).unwrap().modified().unwrap();
+    let before = std::fs::metadata(root.join("a"))
+        .unwrap()
+        .modified()
+        .unwrap();
     std::fs::write(root.join("a/p0.jpg"), vec![7u8; 4096]).unwrap();
-    let after = std::fs::metadata(root.join("a")).unwrap().modified().unwrap();
+    let after = std::fs::metadata(root.join("a"))
+        .unwrap()
+        .modified()
+        .unwrap();
     assert_eq!(before, after, "前提：原地覆盖不改目录 mtime");
 
     let plan = VerifyPlan::from_root_paths([root.to_path_buf()]);
@@ -378,7 +381,10 @@ fn progress_detail_separates_dirs_and_files() {
     let text = runner.progress_detail();
     assert!(text.contains("快筛"), "文案要标出级别：{text}");
     assert!(text.contains("1 目录"), "目录数要在文案里：{text}");
-    assert!(text.contains("0 文件"), "L1 轮的文件数就是 0，如实显示：{text}");
+    assert!(
+        text.contains("0 文件"),
+        "L1 轮的文件数就是 0，如实显示：{text}"
+    );
 }
 
 #[test]
@@ -396,10 +402,7 @@ fn phase_walks_fast_screening_then_done() {
     // 第一 tick 从 Delay 切进 FastScreening
     let _ = runner.tick(&db);
     assert!(
-        matches!(
-            runner.phase,
-            VerifyPhase::FastScreening | VerifyPhase::Done
-        ),
+        matches!(runner.phase, VerifyPhase::FastScreening | VerifyPhase::Done),
         "阶段必须是 FastScreening，实际 {:?}",
         runner.phase
     );
@@ -542,7 +545,9 @@ fn tc_m3_verify_003_batch_is_capped_at_200() {
         let p = format!("/fake/dir{i}");
         db.upsert_folder(&p, &p.to_lowercase(), None).unwrap();
     }
-    let due = db.folders_due_for_verify(9999, picasa_core::VERIFY_FULL_BATCH).unwrap();
+    let due = db
+        .folders_due_for_verify(9999, picasa_core::VERIFY_FULL_BATCH)
+        .unwrap();
     assert_eq!(
         due.len(),
         picasa_core::VERIFY_FULL_BATCH,

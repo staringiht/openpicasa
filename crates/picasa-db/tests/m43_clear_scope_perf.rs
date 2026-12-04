@@ -74,15 +74,17 @@ fn clearing_a_large_subtree_is_fast_and_keeps_every_marker() {
     db.add_to_album(album, &starred[..50], 1).unwrap();
 
     let markers_before = db.marker_count_for_root(rid).unwrap().unwrap();
-    assert_eq!(markers_before, starred.len() as i64, "标记数应等于被打标的张数");
+    assert_eq!(
+        markers_before,
+        starred.len() as i64,
+        "标记数应等于被打标的张数"
+    );
 
     // ---- 计时删除 ----------------------------------------------------------
     let t = Instant::now();
     let (photos, _thumbs) = db.clear_index_for_root(rid).unwrap();
     let elapsed = t.elapsed();
-    println!(
-        "清空 {photos} 张 / {DIRS} 个目录用时 {elapsed:.2?}（阈值 8s）"
-    );
+    println!("清空 {photos} 张 / {DIRS} 个目录用时 {elapsed:.2?}（阈值 8s）");
     assert_eq!(photos, (DIRS * PER_DIR) as u64);
     assert!(
         elapsed.as_secs() < 8,

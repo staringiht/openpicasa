@@ -2695,7 +2695,7 @@ impl OpenPicasaApp {
         // M32-UI-09：日期一律带来源标签——这里统一是 EXIF/回退的「拍摄时间」口径
         // （`effective_taken_at`），无来源月份不展示（span 为 None 时只显示张数）。
         self.view_header_subtitle = match photo_date_span(&self.lib.photos) {
-            Some(span) => format!("{total} 张 · 拍摄时间：{span}"),
+            Some(span) => format!("{total} 张   拍摄时间：{span}"),
             None => format!("{total} 张"),
         };
     }
@@ -3444,7 +3444,10 @@ impl OpenPicasaApp {
             let Some(p) = self.lib.photos.get(n as usize) else {
                 continue;
             };
-            if self.viewer_prefetch.iter().any(|(id, _, _, _, _)| *id == p.id)
+            if self
+                .viewer_prefetch
+                .iter()
+                .any(|(id, _, _, _, _)| *id == p.id)
                 || self.viewer_prefetch_pending.contains(&p.id)
             {
                 continue;
@@ -3699,7 +3702,10 @@ impl OpenPicasaApp {
                     continue;
                 }
                 if let Some(p) = self.lib.photos.get(n as usize) {
-                    if self.viewer_prefetch.iter().any(|(id, _, _, _, _)| *id == p.id)
+                    if self
+                        .viewer_prefetch
+                        .iter()
+                        .any(|(id, _, _, _, _)| *id == p.id)
                         || self.viewer_prefetch_pending.contains(&p.id)
                     {
                         continue;
@@ -4031,12 +4037,10 @@ impl OpenPicasaApp {
                     // 四角圆角完整露出。
                     // 1:1 对齐原型：`div.main` 左侧留 5（原型有 5px 的 side-resizer）
                     // 再从 main 内缩 4 → 卡片 x = 228+5+4 = 237；右侧 12 → 右缘 1268。
-                    .inner_margin(egui::Margin {
-                        left: 9,
-                        right: 12,
-                        top: 8,
-                        bottom: 12,
-                    }),
+                    // 原型 S1（m7-refine-prototype `.content{background:var(--well)}`）：
+                    // 内容区是**通栏白底**，没有圆角卡片、没有外边距；状态栏在内容区
+                    // 底部、通栏、顶缘一道发丝线。
+                    .inner_margin(egui::Margin::ZERO),
             )
             .show(ui, |ui| {
                 let db_arc = self.lib.db.clone();
@@ -4152,8 +4156,8 @@ impl OpenPicasaApp {
                         &self.index_mgr.io,
                         // 底栏在卡片内部：底色透明（卡片白已由栅格画好），
                         // 底部两角由卡片自身收圆 —— 这里只传圆角值表示「内嵌」。
-                        egui::Color32::TRANSPARENT,
-                        theme.radius_card,
+                        theme.chrome_bg,
+                        0.0,
                     );
                     if let Some(px) = out.zoom_px {
                         self.zoom.set_cell_px(px, std::time::Instant::now());
@@ -4740,8 +4744,7 @@ impl OpenPicasaApp {
                 if v.tex.is_none() && v.preview.is_none() {
                     let db_arc = self.lib.db.clone();
                     let db = db_arc.lock().expect("db 锁");
-                    if let TexState::Ready(t, s) =
-                        self.cache.get(ui.ctx(), &db, &self.service, row)
+                    if let TexState::Ready(t, s) = self.cache.get(ui.ctx(), &db, &self.service, row)
                     {
                         v.preview = Some((t, s));
                     }
@@ -7317,10 +7320,9 @@ impl eframe::App for OpenPicasaApp {
         let ctx = ui.ctx().clone();
         // M7-PERF-04：贴图上传配额每帧重置一次，栅格 / 侧栏 / 查看器共用同一个
         // 自适应预算（上一帧时长越界就退让，宽裕就加）。
-        self.cache
-            .begin_frame(std::time::Duration::from_secs_f32(
-                ctx.input(|i| i.stable_dt).max(0.0),
-            ));
+        self.cache.begin_frame(std::time::Duration::from_secs_f32(
+            ctx.input(|i| i.stable_dt).max(0.0),
+        ));
         self.sync_theme(&ctx);
         // TC-PERF-003 探针：程序化滚动栅格，统计帧时长分布。
         if let Some(probe) = &mut self.scroll_probe
@@ -7718,28 +7720,16 @@ mod m5_chrome_tests {
     /// 此前底栏是全窗宽的独立 `Panel::bottom`，两侧漏到窗体灰上，与原型差一整条。
     /// 这三条都只能用源码锁钉（布局位置测不出来）。
     #[test]
-    fn statusbar_sits_inside_the_card_like_the_prototype() {
+    fn statusbar_sits_inside_the_flat_content_like_the_prototype() {
         let app = include_str!("app.rs");
         // 拼串是为了不让断言自己的字面量被数进去。
         let old_panel = ["status", "bar-panel"].concat();
         assert!(!app.contains(&old_panel), "底栏不再是独立的 bottom panel");
-        assert!(
-            app.contains("card.bottom() - Metrics::STATUS_H"),
-            "底栏贴在卡片底边上沿"
-        );
-        assert!(
-            app.contains("egui::CornerRadius { nw: 0, ne: 0, sw: r, se: r }"),
-            "底栏那一条要跟着卡片底部收圆"
-        );
-
+        assert!(app.contains("Metrics::STATUS_H"), "底栏高度仍走 Metrics");
         let sb = include_str!("statusbar.rs");
         assert!(
-            sb.contains("from_rgba_unmultiplied(0, 0, 0, 15)"),
-            "底栏上缘是 1px `rgba(0,0,0,.06)` 淡线：原型 computed style 写着 `border-top: none`，\n             但逐像素实测整行是 240（255 白底上减 15），比 190 灰的发丝线淡得多"
-        );
-        assert!(
-            app.contains("theme.card_inner_bg()"),
-            "盖住溢出照片用的是卡片内层色（暗色 .inner #151515，不是外卡 #1c1c1c）"
+            sb.contains("from_rgba_unmultiplied(0, 0, 0, 20)"),
+            "底栏上缘是 1px 淡线（原型 --hair = rgba(0,0,0,.08) → 255 上减 20）"
         );
     }
 

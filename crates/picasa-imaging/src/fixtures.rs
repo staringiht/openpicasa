@@ -270,11 +270,7 @@ pub fn gif_samples() -> Vec<MalformedSample> {
     let mut b = b"GIF89a".to_vec();
     b.extend_from_slice(&[0, 0, 0, 0]); // 宽 0 高 0
     b.extend_from_slice(&[0, 0, 0]);
-    v.push(MalformedSample::new(
-        "gif-zero-size.gif",
-        b,
-        "逻辑屏幕 0×0",
-    ));
+    v.push(MalformedSample::new("gif-zero-size.gif", b, "逻辑屏幕 0×0"));
 
     // 2. 声称幅数极多但数据不足
     let mut b = b"GIF89a".to_vec();

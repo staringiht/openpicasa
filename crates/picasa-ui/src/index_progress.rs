@@ -1016,7 +1016,10 @@ mod tests {
         assert_eq!(Placeholder::Pending.label(), "待生成");
         assert!(!Placeholder::Pending.is_silent());
         assert_eq!(Placeholder::Failed.label(), "失败");
-        assert!(!Placeholder::Failed.is_silent(), "失败必须能读出来，不能静默");
+        assert!(
+            !Placeholder::Failed.is_silent(),
+            "失败必须能读出来，不能静默"
+        );
     }
 
     #[test]
@@ -1315,7 +1318,9 @@ mod tests {
         assert!(mgr_prod.contains("MgrAction::PauseTask(t.task_id)"));
         assert!(mgr_prod.contains("MgrAction::ResumeTask(t.task_id)"));
         assert!(
-            !code_lines(mgr_prod).iter().any(|l| l.contains("ProgressAction::PauseIndex")),
+            !code_lines(mgr_prod)
+                .iter()
+                .any(|l| l.contains("ProgressAction::PauseIndex")),
             "任务页不该发全局暂停"
         );
     }
@@ -1325,7 +1330,10 @@ mod tests {
     fn ac_xx_unreachable_legacy_entries_have_no_call_site() {
         // `status_button` 只定义、不调用。
         let progress = include_str!("index_progress.rs");
-        assert!(progress.contains("pub fn status_button("), "旧函数可以留着（不是入口）");
+        assert!(
+            progress.contains("pub fn status_button("),
+            "旧函数可以留着（不是入口）"
+        );
         let app = include_str!("app.rs");
         assert!(
             !app.contains("status_button"),
@@ -1354,10 +1362,8 @@ mod tests {
         };
         let app = include_str!("app.rs");
         let settings = include_str!("settings.rs");
-        for (name, needle) in [
-            ("导入暂停", "暂停导入"),
-            ("预览展开树", "CollapsingHeader"),
-        ] {
+        for (name, needle) in [("导入暂停", "暂停导入"), ("预览展开树", "CollapsingHeader")]
+        {
             assert!(!mgr.contains(needle), "OUT-PLANNED 不许实现：{name}");
         }
         // 「全库一键重建」：只有按根的 `RebuildRoot(id)`，没有全库版本。

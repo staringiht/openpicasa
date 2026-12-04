@@ -543,10 +543,7 @@ impl FullVerifyScheduler {
     /// 取这一轮要校验的目录（`07` VERIFY-03：升序、≤ 200）。
     ///
     /// 返回 `(目录 id, 路径)`。空 = 全都校验过了。
-    pub fn take_batch(
-        db: &Db,
-        interval_h: u64,
-    ) -> picasa_db::Result<Vec<(i64, String)>> {
+    pub fn take_batch(db: &Db, interval_h: u64) -> picasa_db::Result<Vec<(i64, String)>> {
         let cutoff = now_unix() - (interval_h as i64) * 3600;
         db.folders_due_for_verify(cutoff, VERIFY_FULL_BATCH)
     }
@@ -667,7 +664,10 @@ mod tests {
         let (count, size, _, _) = stat_dir(&dir, &mut files).expect("能读");
         assert_eq!(count, 1, "只数白名单内的图片");
         assert_eq!(size, 100, "非图片文件的字节也不该计入");
-        assert_eq!(files, 1, "文件级 stat 次数 = 图片文件数（非图片根本不该 stat 进去）");
+        assert_eq!(
+            files, 1,
+            "文件级 stat 次数 = 图片文件数（非图片根本不该 stat 进去）"
+        );
     }
 
     #[test]

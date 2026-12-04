@@ -24,8 +24,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use picasa_db::{PhotoRow, SortSpec, ThumbState};
 use crate::paths;
+use picasa_db::{PhotoRow, SortSpec, ThumbState};
 
 /// 目录里认可的图片扩展名（与 `format.rs::extension_matches` 对齐）。
 /// 大小写不敏感；不在此列的扩展名不进直读列表（不做魔法嗅探，留给后台解码）。
@@ -68,8 +68,8 @@ fn stable_photo_id(path: &Path) -> i64 {
 
 const IMAGE_EXTS: &[&str] = &[
     "jpg", "jpeg", "jpe", "jfif", "png", "gif", "bmp", "dib", "tif", "tiff", "webp", "heic",
-    "heif", "hif", "avif", "svg", "svgz", "cr2", "cr3", "nef", "arw", "dng", "raf", "orf",
-    "rw2", "raw",
+    "heif", "hif", "avif", "svg", "svgz", "cr2", "cr3", "nef", "arw", "dng", "raf", "orf", "rw2",
+    "raw",
 ];
 
 fn is_image_file(p: &Path) -> bool {
@@ -412,7 +412,14 @@ pub fn scan_direct(
     let mut files: Vec<(PathBuf, fs::Metadata)> = Vec::new();
     let mut top_subdirs: Vec<(String, PathBuf)> = Vec::new();
     collect_images(
-        root, root, 0, max_depth, max_photos, &mut files, &mut top_subdirs, &cancel,
+        root,
+        root,
+        0,
+        max_depth,
+        max_photos,
+        &mut files,
+        &mut top_subdirs,
+        &cancel,
     );
 
     // 排序：与索引路径同一口径（taken_at / name / mtime），直读没有 EXIF，
@@ -420,7 +427,12 @@ pub fn scan_direct(
     // 用户：他们看到的是「按文件修改时间」，和「最近更改」一回事。
     files.sort_by(|a, b| match sort.key {
         picasa_db::SortKey::Name => a.0.cmp(&b.0),
-        _ => b.1.modified().ok().cmp(&a.1.modified().ok()).then(a.0.cmp(&b.0)),
+        _ => {
+            b.1.modified()
+                .ok()
+                .cmp(&a.1.modified().ok())
+                .then(a.0.cmp(&b.0))
+        }
     });
     if sort.descending {
         files.reverse();
@@ -485,10 +497,18 @@ fn collect_images(
             }
             if depth < max_depth {
                 collect_images(
-                    _root, &path, depth + 1, max_depth, max_photos, out, top_subdirs, cancel,
+                    _root,
+                    &path,
+                    depth + 1,
+                    max_depth,
+                    max_photos,
+                    out,
+                    top_subdirs,
+                    cancel,
                 );
             }
-        } else if ft.is_file() && is_image_file(&path)
+        } else if ft.is_file()
+            && is_image_file(&path)
             && let Ok(meta) = entry.metadata()
         {
             out.push((path, meta));
@@ -584,7 +604,8 @@ mod tests {
 
     #[test]
     fn negative_ids_never_collide_with_db_ids() {
-        let rows = list_direct_photos(Path::new("/definitely/not/here"), SortSpec::default()).unwrap();
+        let rows =
+            list_direct_photos(Path::new("/definitely/not/here"), SortSpec::default()).unwrap();
         for r in &rows {
             assert!(r.id < 0, "直读行必须用负数 id：{}", r.id);
         }
@@ -657,14 +678,24 @@ mod integration_tests {
             fs::write(root.join(format!("p{i}.jpg")), b"\xFF\xD8\xFF\xE0p").unwrap();
         }
         for i in 0..5 {
-            fs::write(root.join("sub").join(format!("q{i}.png")), b"\x89PNG\r\n\x1A\nq").unwrap();
+            fs::write(
+                root.join("sub").join(format!("q{i}.png")),
+                b"\x89PNG\r\n\x1A\nq",
+            )
+            .unwrap();
         }
 
         let (mut batches, mut rows) = (0usize, 0usize);
-        let scan = scan_direct_streaming(&root, 3, 10_000, || false, |b| {
-            batches += 1;
-            rows += b.rows.len();
-        });
+        let scan = scan_direct_streaming(
+            &root,
+            3,
+            10_000,
+            || false,
+            |b| {
+                batches += 1;
+                rows += b.rows.len();
+            },
+        );
         assert_eq!(rows, 13, "fixture 3 张 + 新增 10 张全部送出");
         assert!(
             batches >= 2,
@@ -696,7 +727,11 @@ mod integration_tests {
     fn depth_zero_only_lists_current_dir() {
         let (_d, root) = fixture("depth-zero");
         let scan = scan_direct(&root, SortSpec::default(), 0, 100, || false);
-        assert_eq!(scan.rows.len(), 2, "深度 0 只列当前层的 a.png/b.jpg，不进 sub/c.heic");
+        assert_eq!(
+            scan.rows.len(),
+            2,
+            "深度 0 只列当前层的 a.png/b.jpg，不进 sub/c.heic"
+        );
         assert!(!scan.truncated);
     }
 
@@ -705,7 +740,10 @@ mod integration_tests {
         let (_d, root) = fixture("count-cap");
         let scan = scan_direct(&root, SortSpec::default(), 1, 2, || false);
         assert_eq!(scan.rows.len(), 2, "上限 2 时只返回 2 张");
-        assert!(scan.truncated, "到达上限必须标记 truncated，UI 才会提示用户");
+        assert!(
+            scan.truncated,
+            "到达上限必须标记 truncated，UI 才会提示用户"
+        );
     }
 
     #[test]
@@ -721,7 +759,10 @@ mod integration_tests {
     fn cancel_stops_early() {
         let (_d, root) = fixture("cancel");
         let scan = scan_direct(&root, SortSpec::default(), 1, 100, || true);
-        assert!(scan.rows.is_empty(), "取消标记一开始就为 true 时不应扫出任何行");
+        assert!(
+            scan.rows.is_empty(),
+            "取消标记一开始就为 true 时不应扫出任何行"
+        );
     }
 
     #[test]

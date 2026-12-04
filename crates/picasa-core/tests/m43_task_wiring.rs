@@ -36,7 +36,11 @@ fn touch_jpeg(dir: &Path, name: &str) {
     use image::{Rgba, RgbaImage};
     std::fs::create_dir_all(dir).unwrap();
     let img = RgbaImage::from_pixel(4, 4, Rgba([10, 20, 30, 255]));
-    std::fs::write(dir.join(name), picasa_imaging::encode_jpeg(&img, 82).unwrap()).unwrap();
+    std::fs::write(
+        dir.join(name),
+        picasa_imaging::encode_jpeg(&img, 82).unwrap(),
+    )
+    .unwrap();
 }
 
 /// 轮询等一个条件成立；超时后返回最后一次判断的值。

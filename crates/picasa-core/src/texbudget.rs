@@ -410,7 +410,11 @@ mod tests {
     #[test]
     fn budget_scales_with_physical_memory_and_is_capped() {
         // `min(384, phys/32)`，地板 64
-        assert_eq!(texture_cache_budget_mb(16 * 1024), 384, "16 GB → 512 被压到 384");
+        assert_eq!(
+            texture_cache_budget_mb(16 * 1024),
+            384,
+            "16 GB → 512 被压到 384"
+        );
         assert_eq!(texture_cache_budget_mb(8 * 1024), 256);
         assert_eq!(texture_cache_budget_mb(4 * 1024), 128);
         assert_eq!(texture_cache_budget_mb(1024), 64, "地板 64，不能算出 32");
@@ -446,7 +450,10 @@ mod tests {
         let evicted = b.evict_end_of_frame();
         assert!(evicted.contains(&9), "最远的必须先走：{evicted:?}");
         assert!(!evicted.contains(&0), "★ 屏距 0 永不释放");
-        assert!(!evicted.contains(&2), "屏距 2 没到淘汰线（{EVICT_SCREEN_DISTANCE}）");
+        assert!(
+            !evicted.contains(&2),
+            "屏距 2 没到淘汰线（{EVICT_SCREEN_DISTANCE}）"
+        );
         // 淘汰够了就停
         assert!(b.used_bytes() <= u64::from(b.limit_mb) * 1024 * 1024);
     }
@@ -469,7 +476,10 @@ mod tests {
     fn no_eviction_when_under_budget() {
         let mut b = TextureBudget::new(100);
         b.register(1, mb(10), 9);
-        assert!(b.evict_end_of_frame().is_empty(), "没超预算不该淘汰任何东西");
+        assert!(
+            b.evict_end_of_frame().is_empty(),
+            "没超预算不该淘汰任何东西"
+        );
     }
 
     #[test]
@@ -529,7 +539,11 @@ mod tests {
         for _ in 0..MEM_RECOVER_FRAMES - 1 {
             assert_eq!(g.update(100), MemPressure::Soft, "帧数没凑够不回退");
         }
-        assert_eq!(g.update(100), MemPressure::Normal, "凑够帧数升一级到 Normal");
+        assert_eq!(
+            g.update(100),
+            MemPressure::Normal,
+            "凑够帧数升一级到 Normal"
+        );
     }
 
     #[test]
@@ -545,10 +559,21 @@ mod tests {
     #[test]
     fn pressure_controls_reduce_resources() {
         assert_eq!(MemPressure::Normal.row_window_screens(), 2);
-        assert_eq!(MemPressure::Soft.row_window_screens(), 1, "SCALE-08：软超限缩到 1 屏");
-        assert_eq!(MemPressure::Soft.texture_budget_mb(384), 64, "纹理降到最低档");
+        assert_eq!(
+            MemPressure::Soft.row_window_screens(),
+            1,
+            "SCALE-08：软超限缩到 1 屏"
+        );
+        assert_eq!(
+            MemPressure::Soft.texture_budget_mb(384),
+            64,
+            "纹理降到最低档"
+        );
         assert!(!MemPressure::Hard.decode_enabled(), "硬超限停解码");
-        assert!(MemPressure::Soft.decode_enabled(), "软超限仍解码（只是减半）");
+        assert!(
+            MemPressure::Soft.decode_enabled(),
+            "软超限仍解码（只是减半）"
+        );
     }
 
     #[test]
@@ -617,7 +642,10 @@ mod atlas_budget_tests {
         b.register(5, mb(32), 0); // 照片，正在看
         assert!(b.over_budget());
         let evicted = b.evict_end_of_frame();
-        assert!(evicted.contains(&-1), "最远的图集页（page 0 → key -1）先走：{evicted:?}");
+        assert!(
+            evicted.contains(&-1),
+            "最远的图集页（page 0 → key -1）先走：{evicted:?}"
+        );
         assert!(!evicted.contains(&5), "屏距 0 的照片不许被淘汰");
     }
 

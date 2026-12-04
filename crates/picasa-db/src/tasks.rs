@@ -159,10 +159,9 @@ impl Db {
     ///
     /// 返回删掉的任务条数（不含级联的失败明细行数）。
     pub fn clear_task_history(&self) -> Result<u64> {
-        let n = self.conn.execute(
-            "DELETE FROM index_tasks WHERE finished_at IS NOT NULL",
-            [],
-        )?;
+        let n = self
+            .conn
+            .execute("DELETE FROM index_tasks WHERE finished_at IS NOT NULL", [])?;
         Ok(n as u64)
     }
 

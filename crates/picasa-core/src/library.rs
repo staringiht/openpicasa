@@ -338,7 +338,11 @@ impl Library {
         lib.prune_tray();
         // `settings.recurse_subfolders`（`07-A` §6）。读失败就用默认关——
         // 这个开关读不到只影响「一次多显示几张」，不该拦住启动。
-        lib.recurse = lib.db().map(|db| db.recurse_subfolders()).unwrap_or(Ok(false)).unwrap_or(false);
+        lib.recurse = lib
+            .db()
+            .map(|db| db.recurse_subfolders())
+            .unwrap_or(Ok(false))
+            .unwrap_or(false);
         lib.reload_tree()?;
         lib.reload_photos()?;
         Ok(lib)
@@ -546,8 +550,12 @@ impl Library {
 
     /// 当前视图**在开关开/关两种状态下**各有多少张（RECURSE-02 的锚点判断用）。
     pub fn count_both_scopes(&self) -> Result<(usize, usize)> {
-        let direct = self.db()?.count_photos_visible(self.scope_folder_ids(false).as_deref())?;
-        let subtree = self.db()?.count_photos_visible(self.scope_folder_ids(true).as_deref())?;
+        let direct = self
+            .db()?
+            .count_photos_visible(self.scope_folder_ids(false).as_deref())?;
+        let subtree = self
+            .db()?
+            .count_photos_visible(self.scope_folder_ids(true).as_deref())?;
         Ok((direct as usize, subtree as usize))
     }
 
@@ -714,13 +722,8 @@ impl Library {
                     0,
                 )?
             } else {
-                self.db()?.photos_filtered(
-                    folder_ids.as_deref(),
-                    &filter,
-                    self.sort,
-                    200_000,
-                    0,
-                )?
+                self.db()?
+                    .photos_filtered(folder_ids.as_deref(), &filter, self.sort, 200_000, 0)?
             };
             let photos = if !searching {
                 rows
@@ -934,9 +937,9 @@ impl Library {
     ///
     /// `direct_root` 存的是原始字节（供 read_dir 用），所以不能用 `==` 直接比字符串。
     pub fn direct_root_matches(&self, path: &str) -> bool {
-        self.direct_root
-            .as_deref()
-            .is_some_and(|r| paths::canonical_string(Path::new(r)) == paths::canonical_string(Path::new(path)))
+        self.direct_root.as_deref().is_some_and(|r| {
+            paths::canonical_string(Path::new(r)) == paths::canonical_string(Path::new(path))
+        })
     }
 
     /// 当前直读模式的根（原始路径）；`None` = 索引路径。
@@ -1105,12 +1108,16 @@ impl Library {
 
     /// 给单张加标签（标签编辑窗口用）。
     pub fn batch_add_tag_id(&mut self, photo_id: i64, label: &str) -> Result<()> {
-        self.db()?.add_tag(&[photo_id], label).map_err(CoreError::from)
+        self.db()?
+            .add_tag(&[photo_id], label)
+            .map_err(CoreError::from)
     }
 
     /// 从单张摘标签。
     pub fn batch_remove_tag_id(&mut self, photo_id: i64, label: &str) -> Result<()> {
-        self.db()?.remove_tag(&[photo_id], label).map_err(CoreError::from)
+        self.db()?
+            .remove_tag(&[photo_id], label)
+            .map_err(CoreError::from)
     }
 
     /// 批量摘标签。
@@ -1125,7 +1132,9 @@ impl Library {
 
     /// 设置单张说明（查看器 / 右键菜单调用）。
     pub fn set_caption(&mut self, photo_id: i64, text: &str) -> Result<()> {
-        self.db()?.set_caption(photo_id, text).map_err(CoreError::from)
+        self.db()?
+            .set_caption(photo_id, text)
+            .map_err(CoreError::from)
     }
 
     /// 读单张说明。
@@ -1246,7 +1255,9 @@ impl Library {
         self.db()?.create_album(name, now).map_err(CoreError::from)
     }
     pub fn rename_album(&self, id: i64, new_name: &str) -> Result<()> {
-        self.db()?.rename_album(id, new_name).map_err(CoreError::from)
+        self.db()?
+            .rename_album(id, new_name)
+            .map_err(CoreError::from)
     }
     pub fn delete_album(&self, id: i64) -> Result<()> {
         self.db()?.delete_album(id).map_err(CoreError::from)
@@ -1255,7 +1266,9 @@ impl Library {
         self.db()?.all_albums().map_err(CoreError::from)
     }
     pub fn album_photo_ids(&self, album_id: i64) -> Result<Vec<i64>> {
-        self.db()?.album_photo_ids(album_id).map_err(CoreError::from)
+        self.db()?
+            .album_photo_ids(album_id)
+            .map_err(CoreError::from)
     }
     pub fn albums_of(&self, photo_id: i64) -> Result<Vec<picasa_db::AlbumRow>> {
         self.db()?.albums_of(photo_id).map_err(CoreError::from)
@@ -1287,7 +1300,9 @@ impl Library {
         self.db()?.photo_exif(id).map_err(CoreError::from)
     }
     pub fn photos_pending_exif(&self, limit: usize) -> Result<Vec<i64>> {
-        self.db()?.photos_pending_exif(limit).map_err(CoreError::from)
+        self.db()?
+            .photos_pending_exif(limit)
+            .map_err(CoreError::from)
     }
     pub fn camera_options(&self) -> Result<Vec<(String, String)>> {
         self.db()?.camera_options().map_err(CoreError::from)
@@ -2236,6 +2251,50 @@ pub fn group_by_day(photos: &[PhotoRow]) -> Vec<(String, usize, usize)> {
                         .timestamp_opt(other, 0)
                         .single()
                         .map(|dt| dt.date_naive() == d)
+                        .unwrap_or(false),
+                    None => false,
+                }
+            };
+            if !same {
+                break;
+            }
+            j += 1;
+        }
+        out.push((title, i, j));
+        i = j;
+    }
+    out
+}
+
+/// 按**本地月**分组（原型 `.ghead` 的口径：「2026 年 12 月  N 张」）。
+///
+/// 与 [`group_by_day`] 同一时区口径（`Local`），只是比较粒度放开到年月；
+/// 照片按拍摄时间排序后调用，相邻同月的照片落进同一组。
+pub fn group_by_month(photos: &[PhotoRow]) -> Vec<(String, usize, usize)> {
+    use chrono::{Datelike, Local, TimeZone};
+    let mut out: Vec<(String, usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < photos.len() {
+        let ts = photos[i].effective_taken_at();
+        let ym: Option<(i32, u32)> = Local
+            .timestamp_opt(ts, 0)
+            .single()
+            .map(|dt| (dt.year(), dt.month()));
+        let title = match ym {
+            Some((y, m)) => format!("{y} 年 {m} 月"),
+            None => "未知日期".to_string(),
+        };
+        let mut j = i + 1;
+        while j < photos.len() {
+            let other = photos[j].effective_taken_at();
+            let same = if other == ts {
+                true
+            } else {
+                match ym {
+                    Some((y, m)) => Local
+                        .timestamp_opt(other, 0)
+                        .single()
+                        .map(|dt| dt.year() == y && dt.month() == m)
                         .unwrap_or(false),
                     None => false,
                 }

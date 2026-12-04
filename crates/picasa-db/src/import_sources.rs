@@ -138,9 +138,9 @@ impl Db {
 
     /// 某来源带进来的根目录 id（移除流程用）。
     pub fn imported_root_ids(&self, source_id: i64) -> Result<Vec<i64>> {
-        let mut st = self.conn.prepare(
-            "SELECT id FROM roots WHERE import_source_id = ?1 AND origin = 'imported'",
-        )?;
+        let mut st = self
+            .conn
+            .prepare("SELECT id FROM roots WHERE import_source_id = ?1 AND origin = 'imported'")?;
         let rows = st.query_map(params![source_id], |r| r.get::<_, i64>(0))?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }

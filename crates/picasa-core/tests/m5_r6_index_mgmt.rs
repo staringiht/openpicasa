@@ -14,7 +14,7 @@
 
 use picasa_core::index::{FailureItem, IndexBoard, IndexState};
 use picasa_core::mgmt::{
-    MgmtTab, MgmtSnapshot, SnapshotInput, build_snapshot, diag_filename, live_task_views,
+    MgmtSnapshot, MgmtTab, SnapshotInput, build_snapshot, diag_filename, live_task_views,
 };
 use picasa_core::{default_offline_probe, watcher::WatchState};
 use picasa_db::{Db, FailureKind, TaskKind, TaskScopeKind, TaskStatus};
@@ -215,8 +215,15 @@ fn idx_a_badge_counts_events_not_photos_and_watch_stays_out_of_tooltip() {
     assert_eq!(s.badge, 3, "1 任务 + 1 失效排除 + 1 离线根");
 
     let tooltip = s.badge_tooltip(1);
-    assert_eq!(tooltip.len(), 3, "悬停只有三句（监视降级不进）：{tooltip:?}");
-    assert!(tooltip[0].contains('1') && tooltip[0].contains("任务"), "{tooltip:?}");
+    assert_eq!(
+        tooltip.len(),
+        3,
+        "悬停只有三句（监视降级不进）：{tooltip:?}"
+    );
+    assert!(
+        tooltip[0].contains('1') && tooltip[0].contains("任务"),
+        "{tooltip:?}"
+    );
     assert!(tooltip.iter().all(|t| !t.contains("监视")), "{tooltip:?}");
 
     // 封顶 99+
@@ -264,15 +271,9 @@ fn idx_a_state_label_live_task_takes_its_kind_from_the_persisted_intent() {
     board.mark_scanning(&f.photos);
 
     // 库里有一条同范围、类型=刷新 的活意图。
-    let task_id = f
-        .db
-        .begin_index_task(
-            None,
-            &f.photos,
-            TaskKind::Refresh,
-            TaskScopeKind::Root,
-        )
-        .expect("begin intent");
+    let task_id =
+        f.db.begin_index_task(None, &f.photos, TaskKind::Refresh, TaskScopeKind::Root)
+            .expect("begin intent");
     f.db.set_task_running(task_id, TaskStatus::Scanning)
         .expect("set running");
 
@@ -280,9 +281,16 @@ fn idx_a_state_label_live_task_takes_its_kind_from_the_persisted_intent() {
     assert_eq!(live.len(), 1);
     let probe = default_offline_probe();
     let s = build_snapshot(&f.db, &input(&probe, &live, false)).expect("snapshot");
-    let task = s.tasks.iter().find(|t| t.running).expect("活任务要在快照里");
+    let task = s
+        .tasks
+        .iter()
+        .find(|t| t.running)
+        .expect("活任务要在快照里");
     assert_eq!(task.kind, "刷新", "类型必须来自库里的持久意图");
-    assert_eq!(task.task_id, task_id, "对齐后要带真实 task_id（才能逐任务暂停）");
+    assert_eq!(
+        task.task_id, task_id,
+        "对齐后要带真实 task_id（才能逐任务暂停）"
+    );
 }
 
 // ---------------------------------------------------------------- IDX-A-TASKS
@@ -291,10 +299,9 @@ fn idx_a_state_label_live_task_takes_its_kind_from_the_persisted_intent() {
 #[test]
 fn idx_a_tasks_running_first_and_history_never_duplicates_a_live_task() {
     let f = fixture();
-    let id = f
-        .db
-        .begin_index_task(None, &f.photos, TaskKind::FirstScan, TaskScopeKind::Root)
-        .expect("intent");
+    let id =
+        f.db.begin_index_task(None, &f.photos, TaskKind::FirstScan, TaskScopeKind::Root)
+            .expect("intent");
     let board = IndexBoard::new();
     board.begin_batch(std::slice::from_ref(&f.photos));
     board.mark_scanning(&f.photos);
@@ -398,7 +405,10 @@ fn ac_idx_pause_system_and_user_pauses_are_distinguishable() {
     let s = board.snapshot();
     assert_eq!(s.tasks[0].state, IndexState::Paused, "状态字仍是暂停");
     assert!(s.user_paused(), "这是用户暂停：有「继续」");
-    assert!(!s.paused(), "用户暂停不是系统暂停，不能写「恢复由系统事件自动发生」");
+    assert!(
+        !s.paused(),
+        "用户暂停不是系统暂停，不能写「恢复由系统事件自动发生」"
+    );
     assert!(
         s.tasks.iter().all(|t| !t.system_paused),
         "用户暂停不能被标成系统暂停"
@@ -416,7 +426,11 @@ fn ac_idx_pause_system_and_user_pauses_are_distinguishable() {
     board.resume_all();
     let s = board.snapshot();
     assert!(!s.paused() && !s.user_paused());
-    assert_eq!(s.tasks[0].state, IndexState::Scanning, "回到进入暂停前的状态");
+    assert_eq!(
+        s.tasks[0].state,
+        IndexState::Scanning,
+        "回到进入暂停前的状态"
+    );
 }
 
 /// `AC-IDX-PAUSE`：用户逐任务暂停在系统恢复时**不被越过**（M4.3 TC-M43-05）。
@@ -482,7 +496,10 @@ fn idx_a_stor_diag_export_filename_is_json_and_utc() {
     // 2026-11-01 12:34:56 UTC
     let name = diag_filename(1_793_536_496);
     assert_eq!(name, "openpicasa-diag-20261101-123456.json");
-    assert!(name.ends_with(".json"), "导出内容是 JSON，扩展名必须一致：{name}");
+    assert!(
+        name.ends_with(".json"),
+        "导出内容是 JSON，扩展名必须一致：{name}"
+    );
     assert!(!name.ends_with(".zip"), "{name}");
 }
 

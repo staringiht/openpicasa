@@ -394,8 +394,8 @@ impl MgmtSnapshot {
     /// 不是「有几张照片坏了」，后者进失败分组明细。
     pub fn compute_badge(&mut self, failed_task_count: u64, missing_exclusions: u64) {
         let offline_roots = self.roots.iter().filter(|r| r.offline && !r.closed).count() as u64;
-        self.badge = (failed_task_count + missing_exclusions + offline_roots)
-            .min(u32::MAX as u64) as u32;
+        self.badge =
+            (failed_task_count + missing_exclusions + offline_roots).min(u32::MAX as u64) as u32;
         // ⚠️ 监视分量在 [`Self::compute_badge_with_watch`] 里加。
         // 为什么拆成两处：M2.2 的既有调用点（含测试）只传两个数，
         // 直接改签名会波及一大片与监视无关的代码。这里保留旧语义（监视分量 0），
@@ -414,11 +414,7 @@ impl MgmtSnapshot {
     ///
     /// 第四个分量只数**在线且未关闭**的根：离线的根已经有第三个分量在数了，
     /// 再按「它也监视不了」加一次就是同一件事算两遍。
-    pub fn compute_badge_with_watch(
-        &mut self,
-        failed_task_count: u64,
-        missing_exclusions: u64,
-    ) {
+    pub fn compute_badge_with_watch(&mut self, failed_task_count: u64, missing_exclusions: u64) {
         let offline_roots = self.roots.iter().filter(|r| r.offline && !r.closed).count() as u64;
         let watch_degraded = self
             .roots
@@ -1185,7 +1181,11 @@ mod tests {
             },
         );
         assert_eq!(snap.storage.photo_count, 9, "按根合并不能把照片数清零");
-        assert_eq!(snap.storage.db_bytes, 176 * 1024, "按根合并不能把库大小清零");
+        assert_eq!(
+            snap.storage.db_bytes,
+            176 * 1024,
+            "按根合并不能把库大小清零"
+        );
         assert_eq!(snap.storage.wal_bytes, 0);
         assert_eq!(
             snap.storage.by_root,
@@ -1311,7 +1311,10 @@ mod tests {
         // 活任务排在历史前，find 先命中对齐后的活任务。
         let matched = snap.tasks.iter().find(|t| t.scope == "/photos").unwrap();
         assert_eq!(matched.task_id, id, "活任务对齐到库里持久化的意图 id");
-        assert!(matched.user_paused, "持久化意图的用户暂停标记要透传到界面行");
+        assert!(
+            matched.user_paused,
+            "持久化意图的用户暂停标记要透传到界面行"
+        );
         let unmatched = snap.tasks.iter().find(|t| t.scope == "/other").unwrap();
         assert_eq!(unmatched.task_id, 0, "未匹配的活任务保持 task_id = 0");
         assert!(!unmatched.user_paused);
@@ -1428,9 +1431,9 @@ mod tests {
     #[test]
     fn export_dir_under_any_registered_root_is_rejected() {
         let s = snap_roots(vec![
-            root(1, "/Photos", false, false),   // 活跃
+            root(1, "/Photos", false, false),     // 活跃
             root(2, "/Volumes/Ext", false, true), // 离线
-            root(3, "/Old", true, false),        // 已关闭
+            root(3, "/Old", true, false),         // 已关闭
         ]);
         assert!(check_export_dir(Path::new("/Photos/sub"), &s).is_err());
         assert!(check_export_dir(Path::new("/Photos"), &s).is_err());

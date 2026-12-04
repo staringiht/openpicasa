@@ -128,8 +128,15 @@ fn reimporting_a_package_does_not_create_duplicate_roots_or_double_counts() {
         3,
         "重复导入不能把照片数翻倍"
     );
-    assert_eq!(second.import_source_id, Some(source_id), "同一包复用同一来源");
-    assert_ne!(second.import_batch_id, first.import_batch_id, "每次导入是新批次");
+    assert_eq!(
+        second.import_source_id,
+        Some(source_id),
+        "同一包复用同一来源"
+    );
+    assert_ne!(
+        second.import_batch_id, first.import_batch_id,
+        "每次导入是新批次"
+    );
 }
 
 #[test]

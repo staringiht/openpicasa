@@ -256,15 +256,12 @@ impl Inner {
             return Some(id);
         }
         let db = self.lock_db()?;
-        let reused = db
-            .unfinished_tasks()
-            .ok()
-            .and_then(|tasks| {
-                tasks
-                    .into_iter()
-                    .find(|t| t.kind == TaskKind::DimsBackfill.code())
-                    .map(|t| t.task_id)
-            });
+        let reused = db.unfinished_tasks().ok().and_then(|tasks| {
+            tasks
+                .into_iter()
+                .find(|t| t.kind == TaskKind::DimsBackfill.code())
+                .map(|t| t.task_id)
+        });
         let id = match reused {
             Some(id) => id,
             None => db.create_task(None, "/", TaskKind::DimsBackfill).ok()?,
@@ -289,11 +286,7 @@ impl Inner {
             TaskStatus::PartialFailed
         };
         if let Some(db) = self.lock_db() {
-            let _ = db.set_task_status(
-                id,
-                status,
-                (failed > 0).then_some("dims_read_failed"),
-            );
+            let _ = db.set_task_status(id, status, (failed > 0).then_some("dims_read_failed"));
         }
     }
 

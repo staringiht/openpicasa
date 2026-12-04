@@ -21,7 +21,6 @@ use picasa_imaging::format::{DECODE_PANIC_FUSE_PER_MIN, global_guard};
 /// 污染熔断计数 → 偶发红。用互斥锁强制串行；锁本身也是进程级的。
 static GUARD_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-
 /// 造一个目录，里面塞满**同一个格式**的畸形文件。
 ///
 /// 用同一个格式是关键：熔断按格式计，混着放永远到不了阈值。

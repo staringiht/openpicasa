@@ -170,7 +170,14 @@ fn v9_adds_identity_checkpoint_and_import_tables() {
     ] {
         assert!(col_exists(&db, "photos", col), "v8/v7 的 photos.{col} 丢了");
     }
-    for t in ["albums", "album_photos", "captions", "tags", "recent_searches", "index_manifest"] {
+    for t in [
+        "albums",
+        "album_photos",
+        "captions",
+        "tags",
+        "recent_searches",
+        "index_manifest",
+    ] {
         assert!(table_exists(&db, t), "v7/v8 的 {t} 表丢了");
     }
 }
@@ -185,7 +192,10 @@ fn upgrade_preserves_user_created_data_and_foreign_keys_are_clean() {
     assert_eq!(db.caption_of(1).unwrap(), "封面", "说明守恒");
     assert!(db.starred_ids().unwrap().contains(&1), "星标守恒");
     assert!(
-        db.albums_of(1).unwrap().iter().any(|a| a.name == "年度最佳"),
+        db.albums_of(1)
+            .unwrap()
+            .iter()
+            .any(|a| a.name == "年度最佳"),
         "相册归属守恒"
     );
 
@@ -250,7 +260,8 @@ fn upgraded_v9_keeps_markers_across_clear_and_rescan() {
     // 这样 cover 重扫后必然拿到不同的 id，才能真正区分「按身份恢复」与「按旧 id 恢复」。
     let other = "/other".to_string();
     let fid_other = db.upsert_folder(&other, &other, None).unwrap();
-    db.apply_scan(fid_other, &other, &[dummy_input()], 0).unwrap();
+    db.apply_scan(fid_other, &other, &[dummy_input()], 0)
+        .unwrap();
 
     // 重新扫描：INSERT 后 restore_photo 按 (folder_path, name_key) 挂回
     let key = "/photos".to_string();
@@ -263,13 +274,25 @@ fn upgraded_v9_keeps_markers_across_clear_and_rescan() {
         .find(|r| r.name == "cover.JPG")
         .expect("cover.JPG 已重新扫描")
         .id;
-    assert_ne!(new_id, 1, "重建后 photo_id 已变化，标记必须按身份而非旧 id 恢复");
-    assert!(db.starred_ids().unwrap().contains(&new_id), "星标按身份恢复");
+    assert_ne!(
+        new_id, 1,
+        "重建后 photo_id 已变化，标记必须按身份而非旧 id 恢复"
+    );
+    assert!(
+        db.starred_ids().unwrap().contains(&new_id),
+        "星标按身份恢复"
+    );
     assert_eq!(db.caption_of(new_id).unwrap(), "封面", "说明按身份恢复");
     let tags = db.tags_of(new_id).unwrap();
-    assert!(tags.iter().any(|t| t == "旅行") && tags.iter().any(|t| t == "精选"), "标签按身份恢复");
     assert!(
-        db.albums_of(new_id).unwrap().iter().any(|a| a.name == "年度最佳"),
+        tags.iter().any(|t| t == "旅行") && tags.iter().any(|t| t == "精选"),
+        "标签按身份恢复"
+    );
+    assert!(
+        db.albums_of(new_id)
+            .unwrap()
+            .iter()
+            .any(|a| a.name == "年度最佳"),
         "相册按名字恢复"
     );
 }

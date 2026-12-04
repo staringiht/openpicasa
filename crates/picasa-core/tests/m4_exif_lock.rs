@@ -41,7 +41,8 @@ fn seed(dir: &Path, n: usize) -> Db {
         std::fs::write(dir.join(&name), b"not a real jpeg").unwrap();
         items.push(photo(&name));
     }
-    db.apply_scan(fid, dir.to_str().unwrap(), &items, 0).unwrap();
+    db.apply_scan(fid, dir.to_str().unwrap(), &items, 0)
+        .unwrap();
     db
 }
 
@@ -68,9 +69,7 @@ fn probe_phase_does_not_hold_the_db_lock() {
             let guard = db.lock().unwrap();
             // 模拟索引/缩略图线程的一次写入
             let value = format!("{i}");
-            guard
-                .set_setting_raw("bench_probe", Some(&value))
-                .unwrap();
+            guard.set_setting_raw("bench_probe", Some(&value)).unwrap();
         }
         max_lock_wait = max_lock_wait.max(t.elapsed());
         std::thread::sleep(Duration::from_millis(2));

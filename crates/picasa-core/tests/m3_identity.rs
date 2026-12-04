@@ -40,7 +40,13 @@ fn tc_m3_watch_007_100_same_directory_renames_keep_all_ids() {
     // 100 张各不相同（大小递进）→ 全部都能配上，保留率 100%。
     let mut m = MoveMatcher::new();
     let removed: Vec<PhotoKey> = (0..100)
-        .map(|i| key(1000 + i, 100_000 + i * 137, 1_600_000_000_000_000_000 + i * 1_000_000))
+        .map(|i| {
+            key(
+                1000 + i,
+                100_000 + i * 137,
+                1_600_000_000_000_000_000 + i * 1_000_000,
+            )
+        })
         .collect();
     let added: Vec<FileMeta> = removed
         .iter()

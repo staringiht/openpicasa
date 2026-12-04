@@ -325,7 +325,11 @@ mod m5r4_viewer_tests {
             (Key::Minus, Modifiers::COMMAND, KeyAction::TierSmall),
             (Key::Plus, Modifiers::COMMAND, KeyAction::TierLarge),
             (Key::F, Modifiers::COMMAND, KeyAction::FocusSearch),
-            (Key::R, Modifiers::COMMAND | Modifiers::SHIFT, KeyAction::ToggleRecurse),
+            (
+                Key::R,
+                Modifiers::COMMAND | Modifiers::SHIFT,
+                KeyAction::ToggleRecurse,
+            ),
             (Key::F11, Modifiers::NONE, KeyAction::ToggleFullscreen),
             (Key::Enter, Modifiers::COMMAND, KeyAction::Reveal),
             (Key::Enter, Modifiers::NONE, KeyAction::OpenViewer),

@@ -36,7 +36,10 @@ fn clearing_the_whole_index_marks_every_root_as_index_removed() {
     db.clear_index().unwrap();
 
     assert_eq!(db.count_photos(None).unwrap(), 0);
-    assert!(db.root_index_removed(a).unwrap(), "清空后必须标记「索引已移除」");
+    assert!(
+        db.root_index_removed(a).unwrap(),
+        "清空后必须标记「索引已移除」"
+    );
     assert!(db.root_index_removed(b).unwrap(), "没有照片的根同样要标记");
     assert!(db.index_removed_root_ids().unwrap().len() >= 2);
 }

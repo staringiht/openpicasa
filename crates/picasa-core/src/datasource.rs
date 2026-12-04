@@ -320,7 +320,8 @@ fn build_group_bounds(
     // 目录分组只在「按文件夹分组」时有意义；本仓库的栅格目前只有日期分组
     // （`GroupBy` 是 M4 的 `Query` 概念）。这里保留通用形状：
     // 非时间排序时退化为「一组」，标签用排序键名。
-    let group_by_folder = matches!(sort.key, SortKey::Name) && matches!(scope, Scope::Subtree { .. });
+    let group_by_folder =
+        matches!(sort.key, SortKey::Name) && matches!(scope, Scope::Subtree { .. });
 
     if group_by_folder {
         // 子树按文件夹分组：DFS 序 + folder_counts（零额外查询）
@@ -437,12 +438,7 @@ fn sort_value_of(p: &PhotoRow, key: SortKey) -> i64 {
 /// 定位照片下标。按日期 / 文件大小 / 修改时间排序时用**计数**而不是数行：
 /// `COUNT(*) WHERE (sort_key, id) > (?, ?)` 走索引，O(log n)；
 /// 逐行比较要读全表。
-fn index_of_photo(
-    db: &Db,
-    scope: &Scope,
-    sort: SortSpec,
-    photo_id: i64,
-) -> Result<Option<usize>> {
+fn index_of_photo(db: &Db, scope: &Scope, sort: SortSpec, photo_id: i64) -> Result<Option<usize>> {
     let folder_ids: Option<Vec<i64>> = match scope {
         Scope::Folder(id) => Some(vec![*id]),
         Scope::Subtree {
@@ -530,7 +526,10 @@ mod tests {
         assert_eq!(group_of(&groups, 5), Some(2));
         // 越界：最后一个组（滚动时可能会问到 +1 的位置）
         assert_eq!(group_of(&groups, 99), Some(2));
-        assert_eq!(group_at_offset(&groups, 3).map(|g| g.label.as_str()), Some("b"));
+        assert_eq!(
+            group_at_offset(&groups, 3).map(|g| g.label.as_str()),
+            Some("b")
+        );
     }
 
     /// `M5-SF-13` / `AC-SORT-THUMBS`：日期组头格式固定 `YYYY年MM月DD日`（补零）。

@@ -104,18 +104,15 @@ pub fn show(
                         .strong()
                         .color(theme.text_primary),
                 );
-                ui.with_layout(
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        if ui
-                            .add(egui::Button::new("×").frame(false))
-                            .on_hover_text("关闭")
-                            .clicked()
-                        {
-                            window_open = false;
-                        }
-                    },
-                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(egui::Button::new("×").frame(false))
+                        .on_hover_text("关闭")
+                        .clicked()
+                    {
+                        window_open = false;
+                    }
+                });
             });
             ui.add_space(8.0);
             ui.set_width(560.0);

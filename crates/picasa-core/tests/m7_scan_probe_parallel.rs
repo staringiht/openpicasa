@@ -57,7 +57,9 @@ fn measure_scan_of_600_files() {
     let mut applied = 0u64;
     while applied < n as u64 {
         match rx.recv_timeout(Duration::from_secs(120)) {
-            Ok(CoreEvent::FolderScanned { photos_in_folder, .. }) => {
+            Ok(CoreEvent::FolderScanned {
+                photos_in_folder, ..
+            }) => {
                 applied += photos_in_folder as u64;
             }
             Ok(_) => {}

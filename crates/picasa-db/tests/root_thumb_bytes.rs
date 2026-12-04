@@ -123,7 +123,11 @@ fn root_thumb_bytes_of_unknown_root_is_zero_not_error() {
 
     let db = Db::open(&path).unwrap();
     let got = db.root_thumb_bytes(&[999]).unwrap();
-    assert_eq!(got.get(&999).copied(), Some(0), "不存在的根应给 0，不是报错");
+    assert_eq!(
+        got.get(&999).copied(),
+        Some(0),
+        "不存在的根应给 0，不是报错"
+    );
 }
 
 #[test]

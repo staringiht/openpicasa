@@ -37,7 +37,6 @@ enum MissingState {
     Pending,
 }
 
-
 /// 一张缩略图在本帧的可用性。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TexState {
@@ -114,14 +113,19 @@ impl TextureCache {
     /// 空闲帧（> 50 ms，egui 没在连续重绘）不参与调节，否则一暂停就掉到下限。
     pub fn begin_frame(&mut self, last_frame: std::time::Duration) {
         let ms = last_frame.as_secs_f32() * 1000.0;
-        let over = if ms <= 50.0 { (ms - 16.7).max(0.0) } else { 0.0 };
+        let over = if ms <= 50.0 {
+            (ms - 16.7).max(0.0)
+        } else {
+            0.0
+        };
         self.frame.begin_frame(over);
         self.frame_start_slots = self.frame.slots_left();
     }
 
     /// 本帧已经上传了几张贴图（诊断用）。
     pub fn uploads_this_frame(&self) -> u8 {
-        self.frame_start_slots.saturating_sub(self.frame.slots_left())
+        self.frame_start_slots
+            .saturating_sub(self.frame.slots_left())
     }
 
     pub fn clear(&mut self) {
@@ -417,7 +421,12 @@ fn physical_memory_bytes() -> Option<u64> {
     let text = std::fs::read_to_string("/proc/meminfo").ok()?;
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("MemTotal:") {
-            let kb = rest.trim().trim_end_matches(" kB").trim().parse::<u64>().ok()?;
+            let kb = rest
+                .trim()
+                .trim_end_matches(" kB")
+                .trim()
+                .parse::<u64>()
+                .ok()?;
             return Some(kb * 1024);
         }
     }
@@ -462,7 +471,9 @@ mod tests {
 
         // 源码级断言：`missing_state` 的调用点必须在 `db.get_thumb` 之后。
         let src = include_str!("textures.rs");
-        let get_thumb = src.find("match db.get_thumb(row.id, 0)").expect("必须有读 BLOB 的分支");
+        let get_thumb = src
+            .find("match db.get_thumb(row.id, 0)")
+            .expect("必须有读 BLOB 的分支");
         let call = src
             .find("match Self::missing_state(row.thumb_state)")
             .expect("必须有 missing_state 的调用点");
@@ -474,7 +485,9 @@ mod tests {
         // { return TexState::CloudOnly; }` 一样能把 BLOB 挡掉，而上面的断言察觉不到
         // （调用点仍在 get_thumb 之后）。所以再钉住「`get_thumb` 之前不许出现
         // `return TexState::CloudOnly`」。
-        let early_return = src.find("return TexState::CloudOnly;").expect("必须有该返回");
+        let early_return = src
+            .find("return TexState::CloudOnly;")
+            .expect("必须有该返回");
         assert!(
             get_thumb < early_return,
             "在读完 BLOB 之前就返回 CloudOnly，会把导入包里已有的缩略图挡掉"

@@ -59,7 +59,11 @@ mod tests {
     fn solid_white_image_peaks_at_255() {
         let img = image::RgbaImage::from_pixel(64, 64, image::Rgba([255, 255, 255, 255]));
         let h = histogram(&img);
-        assert!((h.r[255] - 1.0).abs() < 1e-6, "纯白图的 R 峰必须在 255: {}", h.r[255]);
+        assert!(
+            (h.r[255] - 1.0).abs() < 1e-6,
+            "纯白图的 R 峰必须在 255: {}",
+            h.r[255]
+        );
         assert!((h.g[255] - 1.0).abs() < 1e-6);
         assert!((h.b[255] - 1.0).abs() < 1e-6);
         assert!(h.r[0] < 0.01);

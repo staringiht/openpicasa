@@ -422,7 +422,8 @@ impl IndexService {
     /// 返回 `false` 表示已有一个删除在跑（连点保护）。
     pub fn delete_index(&self) -> bool {
         self.spawn_delete("op-index-clear", None, |db| {
-            db.clear_index().map_err(|e| CoreError::Other(e.to_string()))
+            db.clear_index()
+                .map_err(|e| CoreError::Other(e.to_string()))
         })
     }
 
@@ -579,9 +580,7 @@ impl IndexService {
         // 先建 / 复用持久任务行。同一 root 已有未完结行时 `begin_index_task`
         // 原样复用（保留 checkpoint 与 user_paused）——崩溃恢复正靠它续跑。
         let mut task_ids: Vec<Option<i64>> = vec![None; roots.len()];
-        if persistent
-            && let Ok(db) = self.inner.db.lock()
-        {
+        if persistent && let Ok(db) = self.inner.db.lock() {
             for (i, key) in keys.iter().enumerate() {
                 let root_id = db.root_id_for_path(key).ok().flatten();
                 // 重新扫描某个根 = 用户要重建它，之前的「索引已移除」标记作废
@@ -1100,10 +1099,9 @@ fn run_job(inner: &Arc<Inner>, job: Job) {
         let vol = volume_of(&job.path)
             .map(|v| format!("（卷：{v}）"))
             .unwrap_or_default();
-        inner.board.mark_unreachable(
-            &key,
-            format!("目录不存在或未挂载{vol}（外置盘被拔出？）"),
-        );
+        inner
+            .board
+            .mark_unreachable(&key, format!("目录不存在或未挂载{vol}（外置盘被拔出？）"));
         // 不写终态：外置盘下次插上、重开应用时这条任务应当继续（IDX-12）/ 自动续跑。
         return;
     }
@@ -1384,9 +1382,7 @@ fn walk_and_store(
     if let Some(id) = task_id
         && let Ok(db) = inner.db.lock()
         && let Some(cp) = db.task_intent(id).ok().flatten().and_then(|t| t.checkpoint)
-        && let Some(pos) = dirs
-            .iter()
-            .position(|d| paths::canonical_string(d) == cp)
+        && let Some(pos) = dirs.iter().position(|d| paths::canonical_string(d) == cp)
     {
         start = pos + 1;
     }
@@ -2279,7 +2275,6 @@ mod tests {
         }
         false
     }
-
 
     #[test]
     #[cfg(unix)]

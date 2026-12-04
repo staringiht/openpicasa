@@ -84,7 +84,11 @@ impl Rng {
     }
 
     fn below(&mut self, n: usize) -> usize {
-        if n == 0 { 0 } else { (self.next() % n as u64) as usize }
+        if n == 0 {
+            0
+        } else {
+            (self.next() % n as u64) as usize
+        }
     }
 }
 
@@ -310,7 +314,9 @@ fn fs_fuzz_terminal_state_matches_disk() {
     // ---- 对账
     let (disk, db_set, total, ids_kept) = {
         let g = db.lock().unwrap();
-        let all = g.photos_from_visible(None, picasa_db::SortSpec::default(), 1_000_000, 0).unwrap_or_default();
+        let all = g
+            .photos_from_visible(None, picasa_db::SortSpec::default(), 1_000_000, 0)
+            .unwrap_or_default();
         let ids = all.iter().map(|p| p.id).collect::<Vec<_>>();
         (
             snapshot_disk(&root),

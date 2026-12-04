@@ -21,7 +21,11 @@ fn touch_jpeg(dir: &Path, name: &str) {
     use image::{Rgba, RgbaImage};
     std::fs::create_dir_all(dir).unwrap();
     let img = RgbaImage::from_pixel(8, 8, Rgba([200, 30, 40, 255]));
-    std::fs::write(dir.join(name), picasa_imaging::encode_jpeg(&img, 82).unwrap()).unwrap();
+    std::fs::write(
+        dir.join(name),
+        picasa_imaging::encode_jpeg(&img, 82).unwrap(),
+    )
+    .unwrap();
 }
 
 fn wait_until<F: Fn() -> bool>(cond: F, secs: u64) -> bool {
@@ -61,13 +65,20 @@ fn rescanning_an_index_removed_root_clears_the_marker() {
 
     assert!(
         wait_until(
-            || !lib.db().unwrap().root_index_removed(root_id).unwrap_or(true),
+            || !lib
+                .db()
+                .unwrap()
+                .root_index_removed(root_id)
+                .unwrap_or(true),
             20
         ),
         "重新入队扫描后，「索引已移除」标记必须被清掉"
     );
     assert!(
-        wait_until(|| lib.db().unwrap().count_photos(None).unwrap_or(0) == 1, 30),
+        wait_until(
+            || lib.db().unwrap().count_photos(None).unwrap_or(0) == 1,
+            30
+        ),
         "照片应重新入库"
     );
 }

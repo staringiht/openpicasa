@@ -389,8 +389,10 @@ impl DecodeGuard {
             *slot
         };
         if n >= DECODE_ABANDONED_FUSE {
-            g.fused
-                .insert(format, format!("{format} 有 {n} 个解码线程超时未退出，已熔断"));
+            g.fused.insert(
+                format,
+                format!("{format} 有 {n} 个解码线程超时未退出，已熔断"),
+            );
         }
     }
 
@@ -468,7 +470,10 @@ mod tests {
 
     #[test]
     fn sniffs_the_six_classic_formats() {
-        assert_eq!(sniff(&[0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0]), SniffedFormat::Jpeg);
+        assert_eq!(
+            sniff(&[0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0]),
+            SniffedFormat::Jpeg
+        );
         assert_eq!(sniff(PNG_HEAD), SniffedFormat::Png);
         assert_eq!(sniff(b"GIF89a\x01\x00\x01\x00"), SniffedFormat::Gif);
         assert_eq!(sniff(b"GIF87a\x01\x00\x01\x00"), SniffedFormat::Gif);
@@ -508,7 +513,10 @@ mod tests {
 
     #[test]
     fn text_and_truncated_input_is_unknown() {
-        assert_eq!(sniff(b"hello, world this is text!!"), SniffedFormat::Unknown);
+        assert_eq!(
+            sniff(b"hello, world this is text!!"),
+            SniffedFormat::Unknown
+        );
         assert_eq!(sniff(b""), SniffedFormat::Unknown);
         assert_eq!(sniff(b"ab"), SniffedFormat::Unknown);
         // 截断的 PNG（只有签名）
@@ -634,7 +642,9 @@ mod tests {
     fn jpeg_dimensions_are_not_in_the_head() {
         // JPEG 的 SOF 段在文件头之后，32 字节内通常看不到 → 返回 None，
         // 由解码时的流式检查兜底（`07-A` FORMAT-03 的例外）。
-        let head = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0, 1, 1, 0];
+        let head = [
+            0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0, 1, 1, 0,
+        ];
         assert_eq!(sniff_dimensions(&head), None);
     }
 }

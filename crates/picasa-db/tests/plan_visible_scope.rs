@@ -56,7 +56,10 @@ fn visible_scope_does_not_change_any_query_plan() {
 fn taken_at_still_uses_the_committed_index() {
     let tmp = tempfile::tempdir().unwrap();
     let db = Db::open(tmp.path().join("p.sqlite")).unwrap();
-    let plan = db.explain_visible_plan(SortSpec::default()).unwrap().join("\n");
+    let plan = db
+        .explain_visible_plan(SortSpec::default())
+        .unwrap()
+        .join("\n");
     assert!(
         plan.contains("idx_photos_eff_taken"),
         "默认排序（按拍摄时间）的可见作用域查询没走 idx_photos_eff_taken：\n{plan}"

@@ -45,7 +45,9 @@ fn input(name: &str) -> PhotoInput {
 /// 建一个目录行 + 若干「宽高未知」的照片行。返回 folder_id。
 fn seed(db: &Db, dir: &Path, names: &[&str]) -> i64 {
     let key = paths::canonical_string(dir);
-    let fid = db.upsert_folder(&key, &paths::compare_key(&key), None).unwrap();
+    let fid = db
+        .upsert_folder(&key, &paths::compare_key(&key), None)
+        .unwrap();
     let items: Vec<PhotoInput> = names.iter().map(|n| input(n)).collect();
     db.apply_scan(fid, &key, &items, 0).unwrap();
     fid
@@ -97,15 +99,9 @@ fn backfills_unknown_dims_without_being_asked() {
     // 于是「永远等不到结案」——第一版就是这么写错的（测试自己制造了死锁）。
     assert!(
         wait_until(10, || {
-            db.lock()
-                .unwrap()
-                .recent_tasks(5)
-                .unwrap()
-                .iter()
-                .any(|t| {
-                    t.kind == TaskKind::DimsBackfill.code()
-                        && t.status == TaskStatus::Completed.code()
-                })
+            db.lock().unwrap().recent_tasks(5).unwrap().iter().any(|t| {
+                t.kind == TaskKind::DimsBackfill.code() && t.status == TaskStatus::Completed.code()
+            })
         }),
         "回填任务应落一行 index_tasks 并结案"
     );

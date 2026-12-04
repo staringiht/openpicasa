@@ -121,12 +121,7 @@ mod tests {
 
     #[test]
     fn count_sort_is_descending_then_by_name() {
-        let items = vec![
-            item("b", 3),
-            item("a", 3),
-            item("c", 10),
-            item("A", 1),
-        ];
+        let items = vec![item("b", 3), item("a", 3), item("c", 10), item("A", 1)];
         let sorted = sort_tag_counts(&items, TagsSort::Count, true);
         assert_eq!(
             sorted.iter().map(|(l, _)| l.as_str()).collect::<Vec<_>>(),
@@ -156,7 +151,11 @@ mod tests {
 
     #[test]
     fn truncation_counts_chars_not_bytes() {
-        assert_eq!(truncate_label("京都旅行", 4), "京都旅行", "刚好放下不加省略号");
+        assert_eq!(
+            truncate_label("京都旅行", 4),
+            "京都旅行",
+            "刚好放下不加省略号"
+        );
         assert_eq!(truncate_label("京都旅行", 3), "京都旅…");
         // 字符边界：4 个汉字 = 12 字节，按字节截会切坏 UTF-8。
         assert_eq!(truncate_label("一二三四", 2), "一二…");

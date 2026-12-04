@@ -365,7 +365,8 @@ impl Theme {
             well_bg: if dark { rgb(s.card) } else { rgb(s.well) },
             grid_bg: rgb(s.well),
             menu_bg: rgb(s.card),
-            sidebar_bg: rgb(s.win),
+            // 原型 S1 `--sidebar:#F4F4F5`（亮）。暗色与窗口同色。
+            sidebar_bg: if dark { rgb(s.win) } else { rgb(s.card_chip) },
             // 日期分组头底色 = 卡片色。这一层底**只为吸顶时遮住下面的照片**，
             // 不承担视觉层次（原型 `.ghead` 本就没有底色）；2026-11-27 用户
             // 明确「不要背景的灰色」，所以亮色也用纯白，不再低 5 灰阶。
@@ -383,7 +384,9 @@ impl Theme {
             accent_ink: rgb(s.accent_ink),
             accent_soft,
             star: rgb(s.star),
-            sidebar_selected: if dark { rgb(s.hover) } else { rgb(s.card) },
+            // 原型 `.row.on{background:var(--chip2)}`（亮 #EBEBEC = hover 灰），
+            // 不是白卡片；暗色仍是 #232323。
+            sidebar_selected: rgb(s.hover),
             row_selected_text: if dark { Color32::WHITE } else { rgb(s.ink) },
             sidebar_selected_inactive: accent_soft,
             sidebar_hover: rgb(s.hover),
@@ -599,9 +602,7 @@ impl Metrics {
     /// **按平台取**：非 macOS 没有红绿灯带（见 [`Self::topbar_title_band`]），
     /// 只剩工具条，亮 48 / 暗 42 + 1px = 43。
     pub fn topbar_h(dark: bool) -> f32 {
-        Self::topbar_title_band(dark)
-            + Self::topbar_tool_h(dark)
-            + if dark { 1.0 } else { 0.0 }
+        Self::topbar_title_band(dark) + Self::topbar_tool_h(dark) + if dark { 1.0 } else { 0.0 }
     }
 
     /// 标题带在**当前平台**实际占用的高度。
@@ -660,6 +661,11 @@ impl Metrics {
     /// 水平列间距保持 M3.2 定稿的 16px 不变。
     pub const CELL_GAP_Y: f32 = Self::CELL_GAP;
     pub const GRID_PAD: f32 = 24.0;
+    /// 内容区顶部留白。原型 `.ghead{padding:10px 24px 0}` 的组头高度 30 已含顶部 10，
+    /// 组头盒从内容顶往下 6px 起（对拍结论：组头文字带 103.5、首格 117）。
+    pub const GRID_TOP: f32 = 6.0;
+    /// 内容区底部留白（原型 `.cells{padding:6px 24px 10px}`）。
+    pub const GRID_BOTTOM: f32 = 10.0;
     pub const GROUP_HEADER_H: f32 = 30.0;
     pub const FILENAME_H: f32 = 9.0;
     pub const FILENAME_GAP: f32 = 0.5;
@@ -1549,8 +1555,8 @@ mod m5_type_tests {
     fn prototype_weights_use_the_dedicated_families() {
         let sidebar = include_str!("sidebar.rs");
         assert!(
-            sidebar.contains("crate::theme::semibold(sidebar_row_font_size(theme))"),
-            "侧栏组头应按原型 600 用 semibold"
+            sidebar.contains("crate::theme::semibold(10.5)"),
+            "侧栏组头应按原型 `.sec` 10.5/600 用 semibold"
         );
         assert!(
             sidebar.contains("crate::theme::medium(sidebar_row_font_size(theme))"),
@@ -1562,8 +1568,8 @@ mod m5_type_tests {
         );
         let topbar = include_str!("topbar.rs");
         assert!(
-            topbar.contains("crate::theme::semibold(app_name_font_size(theme))"),
-            "应用名应按原型 560 用 semibold"
+            topbar.contains("crate::theme::semibold(14.0)"),
+            "原型顶栏标题「图库」14/600 用 semibold"
         );
     }
 }
@@ -1678,13 +1684,14 @@ mod m5_theme_metrics_tests {
 
         let src = include_str!("grid.rs");
         let body = src.split("#[cfg(test)]").next().unwrap_or(src);
-        assert!(body.contains("theme.card_border()"), "卡片外框走主题描边");
+        // 1:1 原型 S1：内容区是**通栏白**（`.content{background:#FFF}`），没有卡片、
+        // 没有内容井、没有描边圆角。
+        assert!(body.contains("theme.grid_bg"), "内容区底色走主题 grid_bg");
+        assert!(!body.contains("card_border()"), "通栏内容不再画卡片描边");
         assert!(
-            body.contains("theme.card_inner_border()"),
-            "暗色内层描边走主题 token"
+            !body.contains("card_inner_border()"),
+            "不再有内容井内层描边"
         );
-        let dead = ["theme", ".hairline"].concat();
-        assert!(!body.contains(&dead), "内容井不再用 hairline 描边");
     }
 
     /// 源码锁：渲染路径必须走主题函数，不能退回单一 const

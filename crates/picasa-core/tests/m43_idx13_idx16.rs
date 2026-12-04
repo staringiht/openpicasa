@@ -155,7 +155,14 @@ fn offline_root_emits_folder_online_and_marks_unreachable_without_terminal_state
         .unwrap()
         .upsert_folder(&scope, &scope.to_lowercase(), None)
         .unwrap();
-    assert!(lib.db().unwrap().all_folders().unwrap().iter().any(|f| f.id == fid));
+    assert!(
+        lib.db()
+            .unwrap()
+            .all_folders()
+            .unwrap()
+            .iter()
+            .any(|f| f.id == fid)
+    );
 
     // 拔盘：把目录整体「移走」（R-1 禁止递归删目录，rename 同样让该路径消失，
     // 且更贴近外置盘卸载——路径不再存在，但库里的 folders 行还在）。

@@ -189,7 +189,10 @@ fn tc_m3_recurse_009_switch_is_disabled_on_all_photos() {
     assert!(!f.lib.recurse_available(), "所有照片下不可用");
     // 即使强行改状态，也不该改变范围
     let before = f.lib.photos_total;
-    assert!(!f.lib.set_recurse(true).unwrap(), "切了也没意义（返回 false）");
+    assert!(
+        !f.lib.set_recurse(true).unwrap(),
+        "切了也没意义（返回 false）"
+    );
     assert_eq!(f.lib.photos_total, before);
 
     f.lib.set_view(View::Folder(f.ids.a)).unwrap();

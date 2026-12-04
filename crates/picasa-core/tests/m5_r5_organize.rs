@@ -62,7 +62,10 @@ fn ids(lib: &Library) -> Vec<i64> {
 }
 
 fn row(lib: &Library, id: i64) -> &PhotoRow {
-    lib.photos.iter().find(|p| p.id == id).expect("照片在栅格里")
+    lib.photos
+        .iter()
+        .find(|p| p.id == id)
+        .expect("照片在栅格里")
 }
 
 /// `M5-OR-01` / `AC-OR-01`：收藏是**布尔**。批量设 true / false 往返，

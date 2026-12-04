@@ -29,12 +29,12 @@
 //!   在**单个事务**内合并/替换 → 提交成功才删 staging；失败/取消/强杀后
 //!   现有索引保持可用（staging 由下次启动的 `cleanup_staging` 清理）。
 
-use crate::{Db, DbError, Result};
 use crate::m4::{
     ContentFlags, FolderTree, FolderTreeNode, FolderTreeRoot, ImportReport, ImportStrategy,
     IndexManifest, ManifestCounts, ManifestRoot, TreeSource,
 };
 use crate::pathutil::{base_name, compare_key, is_under, nfc};
+use crate::{Db, DbError, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
 
@@ -210,8 +210,14 @@ impl Sha256 {
     fn new() -> Self {
         Self {
             h: [
-                0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a, 0x510e_527f, 0x9b05_688c,
-                0x1f83_d9ab, 0x5be0_cd19,
+                0x6a09_e667,
+                0xbb67_ae85,
+                0x3c6e_f372,
+                0xa54f_f53a,
+                0x510e_527f,
+                0x9b05_688c,
+                0x1f83_d9ab,
+                0x5be0_cd19,
             ],
             buf: Vec::with_capacity(64),
             total: 0,
@@ -226,17 +232,70 @@ impl Sha256 {
     )]
     fn update(&mut self, mut data: &[u8]) {
         const K: [u32; 64] = [
-            0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5, 0x3956_c25b, 0x59f1_11f1,
-            0x923f_82a4, 0xab1c_5ed5, 0xd807_aa98, 0x1283_5b01, 0x2431_85be, 0x550c_7dc3,
-            0x72be_5d74, 0x80de_b1fe, 0x9bdc_06a7, 0xc19b_f174, 0xe49b_69c1, 0xefbe_4786,
-            0x0fc1_9dc6, 0x240c_a1cc, 0x2de9_2c6f, 0x4a74_84aa, 0x5cb0_a9dc, 0x76f9_88da,
-            0x983e_5152, 0xa831_c66d, 0xb003_27c8, 0xbf59_7fc7, 0xc6e0_0bf3, 0xd5a7_9147,
-            0x06ca_6351, 0x1429_2967, 0x27b7_0a85, 0x2e1b_2138, 0x4d2c_6dfc, 0x5338_0d13,
-            0x650a_7354, 0x766a_0abb, 0x81c2_c92e, 0x9272_2c85, 0xa2bf_e8a1, 0xa81a_664b,
-            0xc24b_8b70, 0xc76c_51a3, 0xd192_e819, 0xd699_0624, 0xf40e_3585, 0x106a_a070,
-            0x19a4_c116, 0x1e37_6c08, 0x2748_774c, 0x34b0_bcb5, 0x391c_0cb3, 0x4ed8_aa4a,
-            0x5b9c_ca4f, 0x682e_6ff3, 0x748f_82ee, 0x78a5_636f, 0x84c8_7814, 0x8cc7_0208,
-            0x90be_fffa, 0xa450_6ceb, 0xbef9_a3f7, 0xc671_78f2,
+            0x428a_2f98,
+            0x7137_4491,
+            0xb5c0_fbcf,
+            0xe9b5_dba5,
+            0x3956_c25b,
+            0x59f1_11f1,
+            0x923f_82a4,
+            0xab1c_5ed5,
+            0xd807_aa98,
+            0x1283_5b01,
+            0x2431_85be,
+            0x550c_7dc3,
+            0x72be_5d74,
+            0x80de_b1fe,
+            0x9bdc_06a7,
+            0xc19b_f174,
+            0xe49b_69c1,
+            0xefbe_4786,
+            0x0fc1_9dc6,
+            0x240c_a1cc,
+            0x2de9_2c6f,
+            0x4a74_84aa,
+            0x5cb0_a9dc,
+            0x76f9_88da,
+            0x983e_5152,
+            0xa831_c66d,
+            0xb003_27c8,
+            0xbf59_7fc7,
+            0xc6e0_0bf3,
+            0xd5a7_9147,
+            0x06ca_6351,
+            0x1429_2967,
+            0x27b7_0a85,
+            0x2e1b_2138,
+            0x4d2c_6dfc,
+            0x5338_0d13,
+            0x650a_7354,
+            0x766a_0abb,
+            0x81c2_c92e,
+            0x9272_2c85,
+            0xa2bf_e8a1,
+            0xa81a_664b,
+            0xc24b_8b70,
+            0xc76c_51a3,
+            0xd192_e819,
+            0xd699_0624,
+            0xf40e_3585,
+            0x106a_a070,
+            0x19a4_c116,
+            0x1e37_6c08,
+            0x2748_774c,
+            0x34b0_bcb5,
+            0x391c_0cb3,
+            0x4ed8_aa4a,
+            0x5b9c_ca4f,
+            0x682e_6ff3,
+            0x748f_82ee,
+            0x78a5_636f,
+            0x84c8_7814,
+            0x8cc7_0208,
+            0x90be_fffa,
+            0xa450_6ceb,
+            0xbef9_a3f7,
+            0xc671_78f2,
         ];
         self.total += data.len() as u64;
         // 先把上次剩下的尾巴补齐。
@@ -324,17 +383,70 @@ impl Sha256 {
         tail.extend_from_slice(&bit_len.to_be_bytes());
         // finish 阶段的块不需要增量状态，但复用 compress 必须给 K。
         const K: [u32; 64] = [
-            0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5, 0x3956_c25b, 0x59f1_11f1,
-            0x923f_82a4, 0xab1c_5ed5, 0xd807_aa98, 0x1283_5b01, 0x2431_85be, 0x550c_7dc3,
-            0x72be_5d74, 0x80de_b1fe, 0x9bdc_06a7, 0xc19b_f174, 0xe49b_69c1, 0xefbe_4786,
-            0x0fc1_9dc6, 0x240c_a1cc, 0x2de9_2c6f, 0x4a74_84aa, 0x5cb0_a9dc, 0x76f9_88da,
-            0x983e_5152, 0xa831_c66d, 0xb003_27c8, 0xbf59_7fc7, 0xc6e0_0bf3, 0xd5a7_9147,
-            0x06ca_6351, 0x1429_2967, 0x27b7_0a85, 0x2e1b_2138, 0x4d2c_6dfc, 0x5338_0d13,
-            0x650a_7354, 0x766a_0abb, 0x81c2_c92e, 0x9272_2c85, 0xa2bf_e8a1, 0xa81a_664b,
-            0xc24b_8b70, 0xc76c_51a3, 0xd192_e819, 0xd699_0624, 0xf40e_3585, 0x106a_a070,
-            0x19a4_c116, 0x1e37_6c08, 0x2748_774c, 0x34b0_bcb5, 0x391c_0cb3, 0x4ed8_aa4a,
-            0x5b9c_ca4f, 0x682e_6ff3, 0x748f_82ee, 0x78a5_636f, 0x84c8_7814, 0x8cc7_0208,
-            0x90be_fffa, 0xa450_6ceb, 0xbef9_a3f7, 0xc671_78f2,
+            0x428a_2f98,
+            0x7137_4491,
+            0xb5c0_fbcf,
+            0xe9b5_dba5,
+            0x3956_c25b,
+            0x59f1_11f1,
+            0x923f_82a4,
+            0xab1c_5ed5,
+            0xd807_aa98,
+            0x1283_5b01,
+            0x2431_85be,
+            0x550c_7dc3,
+            0x72be_5d74,
+            0x80de_b1fe,
+            0x9bdc_06a7,
+            0xc19b_f174,
+            0xe49b_69c1,
+            0xefbe_4786,
+            0x0fc1_9dc6,
+            0x240c_a1cc,
+            0x2de9_2c6f,
+            0x4a74_84aa,
+            0x5cb0_a9dc,
+            0x76f9_88da,
+            0x983e_5152,
+            0xa831_c66d,
+            0xb003_27c8,
+            0xbf59_7fc7,
+            0xc6e0_0bf3,
+            0xd5a7_9147,
+            0x06ca_6351,
+            0x1429_2967,
+            0x27b7_0a85,
+            0x2e1b_2138,
+            0x4d2c_6dfc,
+            0x5338_0d13,
+            0x650a_7354,
+            0x766a_0abb,
+            0x81c2_c92e,
+            0x9272_2c85,
+            0xa2bf_e8a1,
+            0xa81a_664b,
+            0xc24b_8b70,
+            0xc76c_51a3,
+            0xd192_e819,
+            0xd699_0624,
+            0xf40e_3585,
+            0x106a_a070,
+            0x19a4_c116,
+            0x1e37_6c08,
+            0x2748_774c,
+            0x34b0_bcb5,
+            0x391c_0cb3,
+            0x4ed8_aa4a,
+            0x5b9c_ca4f,
+            0x682e_6ff3,
+            0x748f_82ee,
+            0x78a5_636f,
+            0x84c8_7814,
+            0x8cc7_0208,
+            0x90be_fffa,
+            0xa450_6ceb,
+            0xbef9_a3f7,
+            0xc671_78f2,
         ];
         let tail_len = tail.len();
         for chunk in tail.chunks_exact(64) {
@@ -542,9 +654,21 @@ fn foreign_key_ok(conn: &Connection) -> Result<bool> {
 
 /// 索引包的必需表集合（IDX-02/05：结构完整性，不能只看 photos 一张表）。
 const REQUIRED_TABLES: &[&str] = &[
-    "photos", "folders", "roots", "exclusions", "thumbs", "captions", "tags", "albums",
-    "album_photos", "index_tasks", "index_task_failures", "schema_migrations",
-    "index_manifest", "settings", "recent_searches",
+    "photos",
+    "folders",
+    "roots",
+    "exclusions",
+    "thumbs",
+    "captions",
+    "tags",
+    "albums",
+    "album_photos",
+    "index_tasks",
+    "index_task_failures",
+    "schema_migrations",
+    "index_manifest",
+    "settings",
+    "recent_searches",
 ];
 
 /// 测试专用：就地改写一个已导出索引包的清单并重算校验和。
@@ -604,9 +728,7 @@ fn read_manifest(conn: &Connection) -> Result<IndexManifest> {
         schema_version: get("schema_version")?
             .and_then(|v| v.parse().ok())
             .unwrap_or(0),
-        created_at: get("created_at")?
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0),
+        created_at: get("created_at")?.and_then(|v| v.parse().ok()).unwrap_or(0),
         content_flags: get("content_flags")?
             .and_then(|v| serde_json::from_str::<ContentFlags>(&v).ok())
             .unwrap_or_default(),
@@ -617,8 +739,7 @@ fn read_manifest(conn: &Connection) -> Result<IndexManifest> {
             .and_then(|v| serde_json::from_str::<Vec<ManifestRoot>>(&v).ok())
             .unwrap_or_default(),
         // IDX-20：v1 包没有这一段 → None，导入端按 folders/photos 重建。
-        folder_tree: get("folder_tree")?
-            .and_then(|v| serde_json::from_str::<FolderTree>(&v).ok()),
+        folder_tree: get("folder_tree")?.and_then(|v| serde_json::from_str::<FolderTree>(&v).ok()),
         payload_checksum: get("payload_checksum")?.unwrap_or_default(),
         notes: get("notes")?.unwrap_or_default(),
     };
@@ -636,7 +757,10 @@ fn write_manifest(conn: &Connection, m: &IndexManifest) -> Result<()> {
             "content_flags",
             serde_json::to_string(&m.content_flags).unwrap_or_default(),
         ),
-        ("counts", serde_json::to_string(&m.counts).unwrap_or_default()),
+        (
+            "counts",
+            serde_json::to_string(&m.counts).unwrap_or_default(),
+        ),
         (
             "source_roots",
             serde_json::to_string(&m.source_roots).unwrap_or_default(),
@@ -689,10 +813,7 @@ pub fn export_index(
         std::fs::create_dir_all(parent)?;
     }
     // 与 target 同目录的 tmp：跨文件系统 rename 不是原子的。
-    let tmp = target.with_extension(format!(
-        "opicasaidx.{}.tmp",
-        std::process::id()
-    ));
+    let tmp = target.with_extension(format!("opicasaidx.{}.tmp", std::process::id()));
     let _ = std::fs::remove_file(&tmp);
 
     // 1) VACUUM INTO：读事务语义，产物是完整自洽的库（含 WAL 里未 checkpoint 的事务）。
@@ -764,9 +885,7 @@ pub fn export_index(
         };
         let recomputed = folder_tree_from_conn(&check)?;
         if *tree != recomputed {
-            return Err(reject(
-                "导出文件自检失败：清单里的文件夹树与包内容不一致",
-            ));
+            return Err(reject("导出文件自检失败：清单里的文件夹树与包内容不一致"));
         }
         drop(check);
 
@@ -950,16 +1069,18 @@ pub(crate) fn folder_tree_from_conn(conn: &Connection) -> Result<FolderTree> {
         let Some((root_key, rel)) = placed.get(id) else {
             continue;
         };
-        let parent_rel = parent_id.and_then(|pid| placed.get(&pid)).and_then(|(rk, pr)| {
-            // 父节点必须同根；跨根（不该发生）时按 rel 截断兜底。
-            if rk == root_key {
-                Some(pr.clone())
-            } else if rel.is_empty() {
-                None
-            } else {
-                rel.rsplit_once('/').map(|(head, _)| head.to_string())
-            }
-        });
+        let parent_rel = parent_id
+            .and_then(|pid| placed.get(&pid))
+            .and_then(|(rk, pr)| {
+                // 父节点必须同根；跨根（不该发生）时按 rel 截断兜底。
+                if rk == root_key {
+                    Some(pr.clone())
+                } else if rel.is_empty() {
+                    None
+                } else {
+                    rel.rsplit_once('/').map(|(head, _)| head.to_string())
+                }
+            });
         let depth = if rel.is_empty() {
             0
         } else {
@@ -970,15 +1091,13 @@ pub(crate) fn folder_tree_from_conn(conn: &Connection) -> Result<FolderTree> {
             rel_path: rel.clone(),
             parent_rel,
             depth,
-            name: name
-                .clone()
-                .unwrap_or_else(|| {
-                    if rel.is_empty() {
-                        base_name(path).to_string()
-                    } else {
-                        rel.rsplit('/').next().unwrap_or("").to_string()
-                    }
-                }),
+            name: name.clone().unwrap_or_else(|| {
+                if rel.is_empty() {
+                    base_name(path).to_string()
+                } else {
+                    rel.rsplit('/').next().unwrap_or("").to_string()
+                }
+            }),
             direct_count: *direct,
             total_count: *total,
             is_online: *online,
@@ -1051,9 +1170,15 @@ fn resolve_folder_tree(conn: &Connection, m: &IndexManifest) -> Result<(FolderTr
         if tree_matches_photos(conn, &tree)? {
             return Ok((tree, TreeSource::DerivedFromFolders));
         }
-        return Ok((derive_tree_from_photos(conn)?, TreeSource::DerivedFromPhotos));
+        return Ok((
+            derive_tree_from_photos(conn)?,
+            TreeSource::DerivedFromPhotos,
+        ));
     }
-    Ok((derive_tree_from_photos(conn)?, TreeSource::DerivedFromPhotos))
+    Ok((
+        derive_tree_from_photos(conn)?,
+        TreeSource::DerivedFromPhotos,
+    ))
 }
 
 /// 树里每个 `(root_key, rel_path)` 的 `direct_count` 是否等于该目录实际照片数。
@@ -1119,9 +1244,8 @@ fn derive_tree_from_photos(conn: &Connection) -> Result<FolderTree> {
 
     let mut roots: Vec<FolderTreeRoot> = Vec::new();
     if table_exists(conn, "roots")? {
-        let mut st = conn.prepare(
-            "SELECT path, path_key, case_insensitive, state FROM roots ORDER BY path",
-        )?;
+        let mut st = conn
+            .prepare("SELECT path, path_key, case_insensitive, state FROM roots ORDER BY path")?;
         let rows = st.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -1299,7 +1423,9 @@ fn stage_and_validate(
     if let Some(cur) = current_db
         && same_path(src, cur)
     {
-        return Err(reject("不能导入当前正在使用的索引库，请先用「导出索引」生成文件"));
+        return Err(reject(
+            "不能导入当前正在使用的索引库，请先用「导出索引」生成文件",
+        ));
     }
     // 带未合并 WAL / SHM 的来源：还有活动连接或崩溃残留，副本可能不自洽。
     for suffix in ["-wal", "-shm"] {
@@ -1391,7 +1517,9 @@ fn stage_and_validate(
             // 低版本：在 staging 副本上按 MIGRATIONS 顺序升级；原文件只读不改。
             let upgraded_from = if m.schema_version < crate::schema::SCHEMA_VERSION {
                 let ver: i64 = conn
-                    .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0))
+                    .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                        r.get(0)
+                    })
                     .unwrap_or(m.schema_version);
                 for mig in crate::schema::MIGRATIONS.iter().filter(|x| x.version > ver) {
                     conn.execute_batch(mig.sql).map_err(|_| {
@@ -1574,10 +1702,23 @@ pub fn execute_import(
                 // 清掉「用户数据」与派生记录，再整表搬入；顺序满足外键依赖。
                 // v9 身份骨架 / 导入来源表也一并清（否则 Replace 后残留旧标记、旧批次）。
                 for t in [
-                    "album_photos", "albums", "tags", "captions", "recent_searches",
-                    "index_task_failures", "index_tasks", "thumbs", "photos", "folders",
-                    "exclusions", "roots", "photo_identity_tags", "photo_identity_albums",
-                    "photo_identities", "import_batch_members", "import_batches",
+                    "album_photos",
+                    "albums",
+                    "tags",
+                    "captions",
+                    "recent_searches",
+                    "index_task_failures",
+                    "index_tasks",
+                    "thumbs",
+                    "photos",
+                    "folders",
+                    "exclusions",
+                    "roots",
+                    "photo_identity_tags",
+                    "photo_identity_albums",
+                    "photo_identities",
+                    "import_batch_members",
+                    "import_batches",
                     "import_sources",
                 ] {
                     clear_table(&tx, t)?;
@@ -1610,9 +1751,11 @@ pub fn execute_import(
             // 平移量：目标库各表现有最大 id（空表为 0）。
             let off = |tx: &rusqlite::Transaction<'_>, table: &str| -> Result<i64> {
                 Ok(tx
-                    .query_row(&format!("SELECT COALESCE(MAX(id),0) FROM main.{table}"), [], |r| {
-                        r.get(0)
-                    })
+                    .query_row(
+                        &format!("SELECT COALESCE(MAX(id),0) FROM main.{table}"),
+                        [],
+                        |r| r.get(0),
+                    )
                     .unwrap_or(0))
             };
             // index_tasks 的主键列名是 task_id（不是 id）；用 MAX(id) 会恒为 0，
@@ -1631,11 +1774,27 @@ pub fn execute_import(
                 folder: if merge { off(&tx, "folders")? } else { 0 },
                 photo: if merge { off(&tx, "photos")? } else { 0 },
                 album: if merge { off(&tx, "albums")? } else { 0 },
-                task: if merge { off_pk(&tx, "index_tasks", "task_id")? } else { 0 },
+                task: if merge {
+                    off_pk(&tx, "index_tasks", "task_id")?
+                } else {
+                    0
+                },
                 excl: if merge { off(&tx, "exclusions")? } else { 0 },
-                search: if merge { off(&tx, "recent_searches")? } else { 0 },
-                source: if merge { off(&tx, "import_sources")? } else { 0 },
-                batch: if merge { off(&tx, "import_batches")? } else { 0 },
+                search: if merge {
+                    off(&tx, "recent_searches")?
+                } else {
+                    0
+                },
+                source: if merge {
+                    off(&tx, "import_sources")?
+                } else {
+                    0
+                },
+                batch: if merge {
+                    off(&tx, "import_batches")?
+                } else {
+                    0
+                },
             };
 
             // 复制顺序 = 外键依赖顺序（父表先、子表后）。
@@ -2004,11 +2163,17 @@ fn apply_folder_tree(tx: &rusqlite::Transaction<'_>, tree: &FolderTree) -> Resul
         // 自引用会让 `total_count` 的递归 CTE 永远爬不完（曾导致导入卡死）。
         // 这里再挡一次：父 id 等于自己就当作没有父。
         let self_id: Option<i64> = tx
-            .query_row("SELECT id FROM folders WHERE path = ?1", params![abs], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT id FROM folders WHERE path = ?1",
+                params![abs],
+                |r| r.get(0),
+            )
             .optional()?;
-        let parent_id = if parent_id == self_id { None } else { parent_id };
+        let parent_id = if parent_id == self_id {
+            None
+        } else {
+            parent_id
+        };
         tx.execute(
             "UPDATE folders SET root_id = ?2, parent_id = ?3, name = ?4,
                     is_online = ?5
@@ -2285,10 +2450,7 @@ mod tests {
 
         let dst_db = Db::open_in_memory().unwrap();
         let prev = inspect_index(&dst_db, &out, tmp.path()).unwrap();
-        assert!(
-            !prev.thumbs.is_empty(),
-            "含缩略图包必须读出预览用的 thumbs"
-        );
+        assert!(!prev.thumbs.is_empty(), "含缩略图包必须读出预览用的 thumbs");
         let mut got: Vec<i64> = prev.thumbs.iter().map(|(id, _)| *id).collect();
         let mut want = ids.clone();
         got.sort_unstable();
@@ -2338,7 +2500,10 @@ mod tests {
             sha256_hex(&vec![b'a'; 1000]),
             "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3"
         );
-        assert_ne!(sha256_hex(b"abc"), manifest_checksum(&IndexManifest::default()));
+        assert_ne!(
+            sha256_hex(b"abc"),
+            manifest_checksum(&IndexManifest::default())
+        );
     }
 
     /// 增量喂数据必须与一次性计算**逐字节等价**：任何「缓冲没对齐」的 bug
@@ -2387,10 +2552,7 @@ mod tests {
             manifest_checksum(&v1),
             "两种算法必须真的不同，否则这条测试没有意义"
         );
-        assert!(
-            manifest_checksum_matches(&v1),
-            "v1 包必须按旧算法通过校验"
-        );
+        assert!(manifest_checksum_matches(&v1), "v1 包必须按旧算法通过校验");
 
         // v2 包：树段进校验和，旧算法不得再被接受。
         let mut v2 = IndexManifest {

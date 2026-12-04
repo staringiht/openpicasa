@@ -61,7 +61,10 @@ fn cloud_only_is_its_own_state_and_counts_separately() {
 
     // 三张全部待生成
     let before = db.folder_thumb_stats(fid).unwrap();
-    assert_eq!((before.pending, before.failed, before.cloud_only), (3, 0, 0));
+    assert_eq!(
+        (before.pending, before.failed, before.cloud_only),
+        (3, 0, 0)
+    );
 
     // 两张标成云端占位
     let n = db

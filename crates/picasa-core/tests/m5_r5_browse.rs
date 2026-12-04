@@ -111,7 +111,11 @@ fn search_matches_name_or_folder_path_and_respects_scope() {
     lib.set_search_in_current(false).unwrap();
     assert_eq!(
         names(&lib),
-        HashSet::from(["trip-1.jpg".into(), "trip-2.jpg".into(), "trip-3.jpg".into()]),
+        HashSet::from([
+            "trip-1.jpg".into(),
+            "trip-2.jpg".into(),
+            "trip-3.jpg".into()
+        ]),
         "「全」要能按文件夹路径命中"
     );
     assert_unique(&lib);
@@ -371,7 +375,10 @@ fn album_filter_uses_its_own_scope_and_only_ids_shows_the_import_title() {
     .unwrap();
     assert_eq!(lib.photos.len(), 2, "相册筛选只显示该集合成员");
     let title = lib.view_title();
-    assert!(!title.contains("本次导入"), "相册筛选不该用本次导入标题：{title}");
+    assert!(
+        !title.contains("本次导入"),
+        "相册筛选不该用本次导入标题：{title}"
+    );
     assert_eq!(title, "所有照片", "规格里相册不另立标题，回落到视图名");
 
     // 一次性导入范围 → 「本次导入 · N 张」

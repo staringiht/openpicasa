@@ -54,9 +54,7 @@ pub fn move_to_trash(path: &Path) -> Result<PathBuf> {
         Ok(()) => Ok(dest),
         // EXDEV = 18（macOS/Linux 一致）。用 errno 判断而不是 `ErrorKind::CrossesDevices`，
         // 后者在稳定版里的可用性随版本变化，而 errno 是 POSIX 常量，永远不会变。
-        Err(e) if e.raw_os_error() == Some(18) => {
-            Err(CoreError::Other(cross_volume_message(path)))
-        }
+        Err(e) if e.raw_os_error() == Some(18) => Err(CoreError::Other(cross_volume_message(path))),
         Err(e) => Err(CoreError::Other(format!(
             "移动到回收站失败：{}（{e}）",
             path.display()
@@ -153,7 +151,10 @@ mod tests {
             "说明要可读：{msg}"
         );
         if !cfg!(target_os = "macos") {
-            assert!(!msg.contains("Finder"), "非 macOS 错误信息仍写 Finder：{msg}");
+            assert!(
+                !msg.contains("Finder"),
+                "非 macOS 错误信息仍写 Finder：{msg}"
+            );
             assert!(msg.contains("文件管理器"), "{msg}");
         } else {
             assert!(msg.contains("Finder"), "{msg}");

@@ -61,10 +61,7 @@ impl RootIntake {
 /// （NFC + 小写）以免大小写差异被当成两个根——macOS 默认卷不区分大小写。
 pub fn classify(candidate: &str, existing: &[String]) -> RootIntake {
     let key = crate::paths::compare_key(candidate);
-    if existing
-        .iter()
-        .any(|r| crate::paths::compare_key(r) == key)
-    {
+    if existing.iter().any(|r| crate::paths::compare_key(r) == key) {
         // 同路径：哪怕大小写写法不同，也是同一个根。
         let hit = existing
             .iter()
@@ -231,8 +228,10 @@ mod tests {
         assert!(msg.contains("文件与文件夹"), "要指到系统设置的位置：{msg}");
 
         let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
-        assert!(unreadable_reason(&missing)
-            .expect("缺失目录也要说明")
-            .contains("没有挂载"));
+        assert!(
+            unreadable_reason(&missing)
+                .expect("缺失目录也要说明")
+                .contains("没有挂载")
+        );
     }
 }

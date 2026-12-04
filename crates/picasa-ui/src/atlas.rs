@@ -179,7 +179,10 @@ impl ThumbAtlas {
         }
 
         // 找一页有空位的
-        let page_idx = self.pages.iter().position(|p| p.used_count < SLOTS_PER_PAGE);
+        let page_idx = self
+            .pages
+            .iter()
+            .position(|p| p.used_count < SLOTS_PER_PAGE);
         let page_idx = match page_idx {
             Some(i) => i,
             None => {
@@ -416,8 +419,14 @@ mod tests {
         // 早先写成 `uv.x > prev` 的断言在跨行时必红，而那是布局定义，不是 bug。
         for slot in 0..SLOTS_PER_PAGE {
             let uv = slot_uv(slot);
-            assert!(uv[0].x >= 0.0 && uv[1].x <= 1.0, "slot {slot} 的 x 越界：{uv:?}");
-            assert!(uv[0].y >= 0.0 && uv[1].y <= 1.0, "slot {slot} 的 y 越界：{uv:?}");
+            assert!(
+                uv[0].x >= 0.0 && uv[1].x <= 1.0,
+                "slot {slot} 的 x 越界：{uv:?}"
+            );
+            assert!(
+                uv[0].y >= 0.0 && uv[1].y <= 1.0,
+                "slot {slot} 的 y 越界：{uv:?}"
+            );
             assert!(uv[0].x < uv[1].x, "slot {slot} 的宽度必须为正");
             assert!(uv[0].y < uv[1].y, "slot {slot} 的高度必须为正");
         }
@@ -471,8 +480,22 @@ mod tests {
             min_distance: u32::MAX,
             last_used_frame: 0,
         });
-        a.slots.insert(1, AtlasSlot { page: 0, slot: 0, uv: slot_uv(0) });
-        a.slots.insert(2, AtlasSlot { page: 0, slot: 1, uv: slot_uv(1) });
+        a.slots.insert(
+            1,
+            AtlasSlot {
+                page: 0,
+                slot: 0,
+                uv: slot_uv(0),
+            },
+        );
+        a.slots.insert(
+            2,
+            AtlasSlot {
+                page: 0,
+                slot: 1,
+                uv: slot_uv(1),
+            },
+        );
 
         // 帧 1：photo 1 在视口内（屏距 0），photo 2 不喂
         a.begin_frame();

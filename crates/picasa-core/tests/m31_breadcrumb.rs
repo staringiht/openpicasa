@@ -86,7 +86,11 @@ fn breadcrumb_folder_view_lists_gallery_root_and_ancestors() {
     f.lib.set_view(View::Folder(f.b)).unwrap();
     let crumbs = f.lib.view_breadcrumb();
     assert_eq!(crumbs.len(), 4, "图库 + root + a + b");
-    assert_eq!(crumbs[0], ("图库".to_string(), None), "根段是语境前缀，不可点");
+    assert_eq!(
+        crumbs[0],
+        ("图库".to_string(), None),
+        "根段是语境前缀，不可点"
+    );
     assert_eq!(crumbs[1].1, Some(f.root), "祖先段带 folder_id（可跳转）");
     assert_eq!(crumbs[2].1, Some(f.a));
     assert_eq!(crumbs[3].1, Some(f.b), "最后一段 = 当前文件夹");

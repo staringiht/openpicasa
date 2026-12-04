@@ -111,7 +111,6 @@ impl Capture {
     }
 }
 
-
 /// `OPENPICASA_SCROLL_PROBE=<帧数>`：程序化滚动栅格并统计帧时长（TC-PERF-003 探针）。
 ///
 /// 只在验收时用：每帧向 egui 注入一次指针位置 + 滚轮事件，记录 `stable_dt`，
@@ -145,7 +144,9 @@ impl ScrollProbe {
             let mut sorted = self.dts.clone();
             sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
             let pct = |p: f32| -> f32 {
-                if sorted.is_empty() { 0.0 } else {
+                if sorted.is_empty() {
+                    0.0
+                } else {
                     let idx = ((sorted.len() - 1) as f32 * p).round() as usize;
                     sorted[idx] * 1000.0
                 }
@@ -163,7 +164,8 @@ impl ScrollProbe {
         }
         // 注入在栅格上，避免滚到侧栏。
         ctx.input_mut(|i| {
-            i.events.push(egui::Event::PointerMoved(egui::pos2(900.0, 700.0)));
+            i.events
+                .push(egui::Event::PointerMoved(egui::pos2(900.0, 700.0)));
             i.events.push(egui::Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
                 delta: egui::vec2(0.0, -140.0),

@@ -29,10 +29,8 @@ pub const SUPPORTED_EXTENSIONS: &[&str] = &[
     // 已有 / A 级：真正能解码
     "jpg", "jpeg", "jpe", "jfif", "png", "gif", "bmp", "dib", "tif", "tiff", "webp",
     // A+ 级：SVG（矢量，按档位栅格化）
-    "svg", "svgz",
-    // B 级：HEIC / AVIF
-    "heic", "heif", "hif", "avif",
-    // C 级：RAW（只取内嵌预览）
+    "svg", "svgz", // B 级：HEIC / AVIF
+    "heic", "heif", "hif", "avif", // C 级：RAW（只取内嵌预览）
     "dng", "cr2", "cr3", "nef", "arw", "raf", "rwl", "rw2",
 ];
 
@@ -113,7 +111,9 @@ mod tests {
 
     #[test]
     fn raw_names_are_detected_for_the_embedded_preview_hint() {
-        for name in ["a.cr2", "b.CR3", "c.nef", "d.ARW", "e.dng", "f.raf", "g.rwl", "h.rw2"] {
+        for name in [
+            "a.cr2", "b.CR3", "c.nef", "d.ARW", "e.dng", "f.raf", "g.rwl", "h.rw2",
+        ] {
             assert!(is_raw(name), "应识别为 RAW：{name}");
         }
         // HEIC 走全解码，不是内嵌预览；普通格式更不是。
@@ -147,7 +147,10 @@ mod tests {
             "a.heic", "a.heif", "a.hif", "a.avif", // B
             "a.dng", "a.cr2", "a.cr3", "a.nef", "a.arw", "a.raf", "a.rwl", "a.rw2", // C
         ] {
-            assert!(is_supported_image(&PathBuf::from(ext)), "{ext} 应当在清单里");
+            assert!(
+                is_supported_image(&PathBuf::from(ext)),
+                "{ext} 应当在清单里"
+            );
         }
     }
 

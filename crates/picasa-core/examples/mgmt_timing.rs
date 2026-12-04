@@ -17,7 +17,10 @@ fn main() {
     let root_ids: Vec<i64> = {
         let t = Instant::now();
         let r = db.root_stats().unwrap();
-        println!("root_stats               {:>8.3}s", t.elapsed().as_secs_f64());
+        println!(
+            "root_stats               {:>8.3}s",
+            t.elapsed().as_secs_f64()
+        );
         r.iter().map(|x| x.id).collect()
     };
     let live = Vec::new();

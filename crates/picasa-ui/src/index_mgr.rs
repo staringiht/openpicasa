@@ -80,7 +80,9 @@ pub enum MgrAction {
     ToggleFrameStats(bool),
     // ---- M4「导入 / 导出」标签（docs/12 S2～S7）
     /// 打开系统保存对话框 → 导出（携带是否含缩略图）
-    ExportIndex { with_thumbs: bool },
+    ExportIndex {
+        with_thumbs: bool,
+    },
     /// IDX-06：在系统文件管理器中显示最近一次成功备份文件的位置。
     RevealBackup,
     /// 打开系统文件对话框 → 选择索引文件并校验/预览
@@ -98,7 +100,10 @@ pub enum MgrAction {
     /// M4.3 §3A ⑦：用户确认「上次导入提交前中断已回滚」提示，清掉持久标记。
     DismissInterruptedImport,
     /// 导入后重新匹配某个来源根目录：(根路径, 用户选的本机目录)
-    RemapRoot { from: String, to: String },
+    RemapRoot {
+        from: String,
+        to: String,
+    },
     /// IDX-19：浏览某次导入带进来的照片（临时 scope「本次导入 · N 张」）。
     BrowseImportedPhotos(i64),
     /// IDX-21：把「仅从分组隐藏」的来源恢复显示。
@@ -206,11 +211,9 @@ impl Confirm {
                 count_or_pending(*photos),
                 marker_or_pending(*markers),
             ),
-            Self::ClearThumbs => {
-                "范围：全库。将清除全部缩略图，下次浏览时重新生成。\n\
+            Self::ClearThumbs => "范围：全库。将清除全部缩略图，下次浏览时重新生成。\n\
                  原图不受影响，照片文件不受影响，用户标记全部保留。"
-                    .to_string()
-            }
+                .to_string(),
             Self::ClearRunLog => {
                 "范围：运行日志文件（~/Library/Logs/app.openpicasa/openpicasa.log）。\n\
                  将清空这个文件的全部内容，之后的新日志继续往同一个文件里写。\n\n\
@@ -721,9 +724,7 @@ pub fn visible_tasks(snap: &MgmtSnapshot) -> Vec<&TaskView> {
 fn delete_index_button(ui: &mut Ui, id: i64, actions: &mut Vec<MgrAction>) {
     if ui
         .button("删除索引")
-        .on_hover_text(
-            "彻底删除该根的索引与缩略图，并从索引管理里移除这一行（原图不动、不能撤销）",
-        )
+        .on_hover_text("彻底删除该根的索引与缩略图，并从索引管理里移除这一行（原图不动、不能撤销）")
         .clicked()
     {
         actions.push(MgrAction::DeleteIndexRoot(id));
@@ -898,10 +899,10 @@ pub fn show(
     } else {
         egui::Theme::Light
     }))
-        .fill(theme.menu_bg)
-        .stroke(egui::Stroke::new(1.0, theme.hairline))
-        .corner_radius(theme.radius_card)
-        .inner_margin(egui::Margin::same(18));
+    .fill(theme.menu_bg)
+    .stroke(egui::Stroke::new(1.0, theme.hairline))
+    .corner_radius(theme.radius_card)
+    .inner_margin(egui::Margin::same(18));
     egui::Window::new("索引管理")
         // ⚠️ 非模态（`04` §2.1）：关闭**不影响后台任务**——这不是"取消"，
         // 只是把窗口收起来。用户关掉页面后索引必须继续跑。
@@ -1190,7 +1191,11 @@ fn folders_tab(
                     theme.ok
                 };
                 ui.vertical(|ui| {
-                    ui.label(RichText::new(r.status_text()).size(12.0).color(status_color));
+                    ui.label(
+                        RichText::new(r.status_text())
+                            .size(12.0)
+                            .color(status_color),
+                    );
                     if r.index_removed {
                         ui.label(
                             RichText::new("可在下方「⋯」里重新索引恢复；原图与磁盘文件从未被动过")
@@ -1380,7 +1385,9 @@ fn storage_tab(
         }
         if ui
             .button("清空运行日志")
-            .on_hover_text("清空 ~/Library/Logs/app.openpicasa/openpicasa.log（不影响索引库与任务历史）")
+            .on_hover_text(
+                "清空 ~/Library/Logs/app.openpicasa/openpicasa.log（不影响索引库与任务历史）",
+            )
             .clicked()
         {
             *confirm = Confirm::ClearRunLog;
@@ -1449,13 +1456,7 @@ fn confirm_dialog(ctx: &Context, state: &mut IndexMgrUi, actions: &mut Vec<MgrAc
 /// 总览摘要区（docs/11 §2.1.1、docs/12 §2）：标签栏之上常驻。
 ///
 /// 数据源**只有** `MgmtSnapshot` 一份，不自行维护任何计数；异常常驻且可点击定位。
-fn overview_summary(
-    ui: &mut Ui,
-    theme: &Theme,
-    snap: &MgmtSnapshot,
-    failed_tasks: u64,
-    now: i64,
-) {
+fn overview_summary(ui: &mut Ui, theme: &Theme, snap: &MgmtSnapshot, failed_tasks: u64, now: i64) {
     egui::Frame::new()
         .fill(ui.visuals().extreme_bg_color)
         .corner_radius(6.0)
@@ -1470,7 +1471,11 @@ fn overview_summary(
                     ui.vertical(|ui| {
                         for r in &snap.roots {
                             let s = root_summary_line(r);
-                            let color = if r.offline { theme.warn } else { theme.text_primary };
+                            let color = if r.offline {
+                                theme.warn
+                            } else {
+                                theme.text_primary
+                            };
                             ui.label(RichText::new(s).color(color).size(11.5));
                         }
                     });
@@ -1711,8 +1716,18 @@ fn import_step_validate(ui: &mut Ui, theme: &Theme, io: &IoUi) {
     ui.label(RichText::new("✓ 完整性校验通过 · 版本兼容").color(theme.ok));
     section(ui, theme, "索引信息");
     row(ui, theme, "生成应用", &p.manifest.app_version);
-    row(ui, theme, "格式版本", &format!("v{}", p.manifest.format_version));
-    row(ui, theme, "数据库版本", &format!("v{}", p.manifest.schema_version));
+    row(
+        ui,
+        theme,
+        "格式版本",
+        &format!("v{}", p.manifest.format_version),
+    );
+    row(
+        ui,
+        theme,
+        "数据库版本",
+        &format!("v{}", p.manifest.schema_version),
+    );
     let c = &p.manifest.counts;
     row(
         ui,
@@ -1728,8 +1743,18 @@ fn import_step_validate(ui: &mut Ui, theme: &Theme, io: &IoUi) {
     preview_thumbs_row(ui, theme, io);
     ui.separator();
     section(ui, theme, "冲突与路径匹配");
-    row(ui, theme, "重复记录", &format!("{} 条（按身份键处理）", p.duplicates));
-    row(ui, theme, "路径无法匹配", &format!("{} 个根", p.unmatched_roots));
+    row(
+        ui,
+        theme,
+        "重复记录",
+        &format!("{} 条（按身份键处理）", p.duplicates),
+    );
+    row(
+        ui,
+        theme,
+        "路径无法匹配",
+        &format!("{} 个根", p.unmatched_roots),
+    );
     // M4.3 IDX-20：文件夹树的来源与规模。推导出来的树必须明确告知用户
     // （P-M43-08：v1 包 / 缺 folders 时按照片路径推导，不能让用户以为结构与源机一致）。
     let tree = &p.tree;
@@ -1737,7 +1762,11 @@ fn import_step_validate(ui: &mut Ui, theme: &Theme, io: &IoUi) {
         ui,
         theme,
         "文件夹树",
-        &format!("{} 个根 · {} 个文件夹", tree.roots.len(), tree.folders.len()),
+        &format!(
+            "{} 个根 · {} 个文件夹",
+            tree.roots.len(),
+            tree.folders.len()
+        ),
     );
     row(ui, theme, "树来源", p.tree_source.label());
     if p.tree_source.needs_notice() {
@@ -1788,7 +1817,9 @@ fn preview_thumbs_row(ui: &mut Ui, theme: &Theme, io: &IoUi) {
         };
         if thumbs.is_empty() {
             ui.label(
-                RichText::new("░ 无预览").color(theme.text_secondary).size(11.0),
+                RichText::new("░ 无预览")
+                    .color(theme.text_secondary)
+                    .size(11.0),
             );
         } else {
             for (photo_id, bytes) in thumbs.iter().take(PREVIEW_THUMB_MAX) {
@@ -1799,7 +1830,8 @@ fn preview_thumbs_row(ui: &mut Ui, theme: &Theme, io: &IoUi) {
                     .show(ui, |ui| {
                         if let Some(img) = decode_preview_thumb(bytes) {
                             // Id 由 photo_id + 字节长度哈希：同一张照片稳定命中缓存。
-                            let id = egui::Id::unique(("m42_preview_thumb", *photo_id, bytes.len()));
+                            let id =
+                                egui::Id::unique(("m42_preview_thumb", *photo_id, bytes.len()));
                             let tex = ui.ctx().load_texture_cached(
                                 format!("m42-preview-{photo_id}"),
                                 id,
@@ -1808,7 +1840,10 @@ fn preview_thumbs_row(ui: &mut Ui, theme: &Theme, io: &IoUi) {
                             );
                             ui.add(
                                 egui::Image::from_texture(&tex)
-                                    .fit_to_exact_size(egui::vec2(PREVIEW_THUMB_SIZE, PREVIEW_THUMB_SIZE))
+                                    .fit_to_exact_size(egui::vec2(
+                                        PREVIEW_THUMB_SIZE,
+                                        PREVIEW_THUMB_SIZE,
+                                    ))
                                     .corner_radius(4.0),
                             );
                         } else {
@@ -1816,7 +1851,9 @@ fn preview_thumbs_row(ui: &mut Ui, theme: &Theme, io: &IoUi) {
                             ui.add_sized(
                                 [PREVIEW_THUMB_SIZE, PREVIEW_THUMB_SIZE],
                                 egui::Label::new(
-                                    RichText::new("░\n无预览").color(theme.text_secondary).size(10.0),
+                                    RichText::new("░\n无预览")
+                                        .color(theme.text_secondary)
+                                        .size(10.0),
                                 ),
                             );
                         }
@@ -1867,7 +1904,10 @@ fn import_step_strategy(ui: &mut Ui, theme: &Theme, io: &mut IoUi, actions: &mut
     ui.checkbox(&mut io.understood, "我已了解上述影响范围");
     ui.horizontal(|ui| {
         let enabled = io.understood && io.state != IoState::Running;
-        if ui.add_enabled(enabled, egui::Button::new("开始导入")).clicked() {
+        if ui
+            .add_enabled(enabled, egui::Button::new("开始导入"))
+            .clicked()
+        {
             actions.push(MgrAction::StartImport);
             io.import_step = ImportStep::Execute;
         }
@@ -1991,7 +2031,9 @@ fn import_step_result(ui: &mut Ui, theme: &Theme, io: &mut IoUi, actions: &mut V
             if *matched {
                 ui.label(RichText::new(format!("✓ {}", path)).color(theme.ok));
             } else {
-                ui.label(RichText::new(format!("⚠ {} · 路径不存在（离线）", path)).color(theme.warn));
+                ui.label(
+                    RichText::new(format!("⚠ {} · 路径不存在（离线）", path)).color(theme.warn),
+                );
                 if ui.button("选择本机目录…").clicked() {
                     // 路径注入由 app 层用 rfd 完成；这里先发一个带原路径的动作
                     remap = Some((path.clone(), String::new()));
@@ -2025,7 +2067,11 @@ pub fn io_state_label(state: IoState) -> &'static str {
 fn io_state_area(ui: &mut Ui, theme: &Theme, io: &IoUi) {
     section(ui, theme, "操作状态");
     let (label, color, body): (&str, Color32, String) = match io.state {
-        IoState::Idle => (io_state_label(io.state), theme.text_secondary, io.last_result.clone()),
+        IoState::Idle => (
+            io_state_label(io.state),
+            theme.text_secondary,
+            io.last_result.clone(),
+        ),
         IoState::Preparing => (
             io_state_label(io.state),
             theme.progress,
@@ -2035,10 +2081,18 @@ fn io_state_area(ui: &mut Ui, theme: &Theme, io: &IoUi) {
                 io.progress.clone()
             },
         ),
-        IoState::Running => (io_state_label(io.state), theme.progress, io.progress.clone()),
+        IoState::Running => (
+            io_state_label(io.state),
+            theme.progress,
+            io.progress.clone(),
+        ),
         IoState::Success => (io_state_label(io.state), theme.ok, io.message.clone()),
         IoState::Failed => (io_state_label(io.state), theme.danger, io.message.clone()),
-        IoState::Cancelled => (io_state_label(io.state), theme.warn, "已取消 · 现有索引未改动".into()),
+        IoState::Cancelled => (
+            io_state_label(io.state),
+            theme.warn,
+            "已取消 · 现有索引未改动".into(),
+        ),
     };
     ui.horizontal(|ui| {
         ui.label(RichText::new(label).color(color).strong());
@@ -2059,9 +2113,12 @@ fn io_state_area(ui: &mut Ui, theme: &Theme, io: &IoUi) {
         && r.failed > 0
     {
         ui.label(
-            RichText::new(format!("部分失败：{} 项错误，请在「导入结果」查看详情", r.failed))
-                .color(theme.warn)
-                .size(10.5),
+            RichText::new(format!(
+                "部分失败：{} 项错误，请在「导入结果」查看详情",
+                r.failed
+            ))
+            .color(theme.warn)
+            .size(10.5),
         );
     }
     // IDX-18 ③：运行态把单调百分比也带进状态区（与状态栏全局指示器一致）。
@@ -2070,9 +2127,13 @@ fn io_state_area(ui: &mut Ui, theme: &Theme, io: &IoUi) {
         && let Some(p) = snap.percent()
     {
         ui.label(
-            RichText::new(format!("已完成 {}% · 已处理 {} 项", io.percent.max(p), snap.done))
-                .color(theme.text_secondary)
-                .size(10.5),
+            RichText::new(format!(
+                "已完成 {}% · 已处理 {} 项",
+                io.percent.max(p),
+                snap.done
+            ))
+            .color(theme.text_secondary)
+            .size(10.5),
         );
     }
 }
@@ -2150,8 +2211,7 @@ mod tests {
         let backup = BackupInfo {
             path: "/Users/me/Desktop/index.opicasaidx".into(),
             created_at: 1_793_536_496,
-            sha256: "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3"
-                .into(),
+            sha256: "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3".into(),
             timezone: "Asia/Shanghai".into(),
         };
         {
@@ -2234,7 +2294,10 @@ mod tests {
     #[test]
     fn restart_banner_actions_are_distinct() {
         assert_ne!(MgrAction::ReplayExport, MgrAction::DismissInterruptedExport);
-        assert_ne!(MgrAction::DismissInterruptedExport, MgrAction::DismissInterruptedImport);
+        assert_ne!(
+            MgrAction::DismissInterruptedExport,
+            MgrAction::DismissInterruptedImport
+        );
         assert_ne!(MgrAction::ReplayExport, MgrAction::CancelImport);
     }
 
@@ -2421,7 +2484,10 @@ mod tests {
             cancel_reason: None,
         };
         let s = task_end_summary(&t);
-        assert!(s.contains("完成 7") && s.contains("跳过 1") && s.contains("失败 2"), "{s}");
+        assert!(
+            s.contains("完成 7") && s.contains("跳过 1") && s.contains("失败 2"),
+            "{s}"
+        );
         assert!(!s.contains("取消"), "未取消的行不该出现取消字样");
         assert!(!s.contains("预计") && !s.contains("剩余"), "ETA 是永久禁令");
 
@@ -2469,7 +2535,10 @@ mod tests {
         let b = c.body();
         assert!(b.contains("4321"), "照片数必须出现在文案里：{b}");
         assert!(b.contains("17"), "标记数必须出现在文案里：{b}");
-        assert!(b.contains("/Users/me/Pictures"), "路径必须出现在文案里：{b}");
+        assert!(
+            b.contains("/Users/me/Pictures"),
+            "路径必须出现在文案里：{b}"
+        );
         assert!(b.contains("照片文件不受影响"), "{b}");
         assert!(b.contains("缩略图"), "{b}");
         // 「不先清再建」的承诺也要写进去（§4.2 M22-IDX-06）
@@ -2483,8 +2552,8 @@ mod tests {
         let c = Confirm::DeleteIndex {
             id: 7,
             path: "/media/2020".into(),
-            photos: None,   // 统计失败/未知
-            markers: None,  // 统计失败/未知
+            photos: None,  // 统计失败/未知
+            markers: None, // 统计失败/未知
         };
         let b = c.body();
         assert!(b.contains("范围"), "必须写明作用范围：{b}");
@@ -2521,7 +2590,10 @@ mod tests {
         assert!(b.contains('7'), "必须显示标记数：{b}");
         assert!(b.contains("彻底删除"), "{b}");
         // 用户抱怨的正是「删了还在」，所以文案必须承诺「这一行也消失」。
-        assert!(b.contains("这一行"), "必须说明索引管理里那一行也会消失：{b}");
+        assert!(
+            b.contains("这一行"),
+            "必须说明索引管理里那一行也会消失：{b}"
+        );
         assert!(b.contains("不能撤销"), "不可逆必须写明：{b}");
         assert!(b.contains("缩略图"), "必须说明缩略图一起删：{b}");
         assert!(b.contains("原图"), "必须说明原图不动：{b}");
@@ -2563,7 +2635,10 @@ mod tests {
             offline: true,
             ..base.clone()
         };
-        assert!(delete_index_available(&offline), "离线根必须能彻底删除（只动自有 DB，不读原图）");
+        assert!(
+            delete_index_available(&offline),
+            "离线根必须能彻底删除（只动自有 DB，不读原图）"
+        );
 
         let removed = RootView {
             index_removed: true,
@@ -2596,7 +2671,10 @@ mod tests {
             src.contains("MgrAction::DeleteIndexRoot(r.id)"),
             "删除索引必须由菜单项真的派发 DeleteIndexRoot"
         );
-        assert!(src.contains("if delete_index_available(r)"), "删除项受可用性保护");
+        assert!(
+            src.contains("if delete_index_available(r)"),
+            "删除项受可用性保护"
+        );
         let removed = RootView {
             id: 1,
             path: "/a".into(),
@@ -2895,7 +2973,10 @@ mod m5r6_tests {
         );
         // 两处都必须把 failed_tasks 传进去。
         assert!(src.contains("snap.badge_tooltip(failed_tasks)"));
-        assert!(src.contains("badge_tooltip(failed_tasks).join"), "总览异常行也要传 failed_tasks");
+        assert!(
+            src.contains("badge_tooltip(failed_tasks).join"),
+            "总览异常行也要传 failed_tasks"
+        );
     }
 
     // ---- AC-IDX-FAIL
@@ -2996,21 +3077,21 @@ mod m5r6_tests {
     fn ac_idx_pause_running_row_reports_processed_count_only() {
         let snap = MgmtSnapshot {
             tasks: vec![TaskView {
-            task_id: 0,
-            running: true,
-            scope: "/a".into(),
-            kind: "首次索引".into(),
-            status: "生成缩略图中".into(),
-            discovered: 500,
-            completed: 120,
-            failed: 3,
-            stage: "生成缩略图".into(),
-            batch: Some(1),
-            started_at: Some(0),
-            elapsed_text: "02:34".into(),
-            outcome: None,
-            root_id: None,
-            user_paused: false,
+                task_id: 0,
+                running: true,
+                scope: "/a".into(),
+                kind: "首次索引".into(),
+                status: "生成缩略图中".into(),
+                discovered: 500,
+                completed: 120,
+                failed: 3,
+                stage: "生成缩略图".into(),
+                batch: Some(1),
+                started_at: Some(0),
+                elapsed_text: "02:34".into(),
+                outcome: None,
+                root_id: None,
+                user_paused: false,
                 skipped: 0,
                 cancel_reason: None,
             }],
@@ -3021,7 +3102,10 @@ mod m5r6_tests {
         for banned in ["%", "％", "500", "预计", "剩余", "ETA", "/"] {
             assert!(!text.contains(banned), "任务行不许出现 {banned}：{text}");
         }
-        assert_eq!(snap.tasks[0].task_id, 0, "会话内任务没有 id → 不画暂停/取消");
+        assert_eq!(
+            snap.tasks[0].task_id, 0,
+            "会话内任务没有 id → 不画暂停/取消"
+        );
     }
 
     // ---- AC-IDX-ROOTS
@@ -3133,10 +3217,19 @@ mod m5r6_tests {
                 );
             }
         }
-        assert!(root_button_action("删除索引", 7).is_none(), "删除索引走确认框");
+        assert!(
+            root_button_action("删除索引", 7).is_none(),
+            "删除索引走确认框"
+        );
         // 动作带的是这一行的 root id，不会串到别的根。
-        assert_eq!(root_button_action("刷新", 7), Some(MgrAction::RefreshRoot(7)));
-        assert_ne!(root_button_action("刷新", 7), Some(MgrAction::RefreshRoot(8)));
+        assert_eq!(
+            root_button_action("刷新", 7),
+            Some(MgrAction::RefreshRoot(7))
+        );
+        assert_ne!(
+            root_button_action("刷新", 7),
+            Some(MgrAction::RefreshRoot(8))
+        );
         // 全量重建只是「请求确认」，不是执行动作（`IDX-A-CONFIRM`）。
         assert_eq!(
             root_button_action("全量重建", 7),
@@ -3154,8 +3247,14 @@ mod m5r6_tests {
     #[test]
     fn ac_idx_roots_removed_row_is_recoverable_and_says_so() {
         let src = prod_src();
-        assert!(src.contains("可在下方「⋯」里重新索引恢复"), "正文要给恢复入口");
-        assert!(src.contains("原图与磁盘文件从未被动过"), "正文要说明原图未动");
+        assert!(
+            src.contains("可在下方「⋯」里重新索引恢复"),
+            "正文要给恢复入口"
+        );
+        assert!(
+            src.contains("原图与磁盘文件从未被动过"),
+            "正文要说明原图未动"
+        );
         let removed = RootView {
             id: 1,
             path: "/a".into(),
@@ -3206,10 +3305,12 @@ mod m5r6_tests {
             "修复建议要说清软件不改系统设置"
         );
         // 监视降级不进悬停三句（只在关注文件夹顶部与行内说明）。
-        assert!(!MgmtSnapshot::default()
-            .badge_tooltip(0)
-            .iter()
-            .any(|t| t.contains("监视")));
+        assert!(
+            !MgmtSnapshot::default()
+                .badge_tooltip(0)
+                .iter()
+                .any(|t| t.contains("监视"))
+        );
     }
 
     // ---- AC-IDX-EXCL
@@ -3223,7 +3324,10 @@ mod m5r6_tests {
         assert_eq!(exclusion_bulk_state(&empty), (false, false));
 
         let valid = plain_exclusion();
-        assert_eq!(exclusion_bulk_state(std::slice::from_ref(&valid)), (true, false));
+        assert_eq!(
+            exclusion_bulk_state(std::slice::from_ref(&valid)),
+            (true, false)
+        );
         let stale = stale_exclusion();
         assert_eq!(
             exclusion_bulk_state(&[valid.clone(), stale.clone()]),
@@ -3295,10 +3399,7 @@ mod m5r6_tests {
             window.contains("MgrAction::Vacuum"),
             "VACUUM 点一次就执行：{window}"
         );
-        assert!(
-            !window.contains("Confirm::"),
-            "VACUUM 不需要确认：{window}"
-        );
+        assert!(!window.contains("Confirm::"), "VACUUM 不需要确认：{window}");
 
         // 帧时间直方图勾选仍然可见但未接通（XX-02）。
         assert!(src.contains("显示帧时间直方图"), "复选框要能画出来");
@@ -3360,12 +3461,8 @@ mod m5r6_tests {
     #[test]
     fn ac_idx_io_four_steps_and_no_pause_import() {
         let src = prod_src();
-        for step in [
-            "① 校验与预览",
-            "② 策略与范围",
-            "③ 执行",
-            "④ 结果与匹配",
-        ] {
+        for step in ["① 校验与预览", "② 策略与范围", "③ 执行", "④ 结果与匹配"]
+        {
             assert!(src.contains(step), "四步标签缺 {step}");
         }
         let checkboxes = src
@@ -3470,13 +3567,16 @@ mod m5r6_tests {
     /// 不写 0；全库删除的确认钮是「删除索引」而不是「确认」。
     #[test]
     fn idx_a_confirm_titles_and_pending_counts() {
-        assert_eq!(Confirm::RebuildRoot {
-            id: 1,
-            path: "/a".into(),
-            photos: None,
-            markers: None
-        }
-        .title(), "确认全量重建");
+        assert_eq!(
+            Confirm::RebuildRoot {
+                id: 1,
+                path: "/a".into(),
+                photos: None,
+                markers: None
+            }
+            .title(),
+            "确认全量重建"
+        );
         assert_eq!(Confirm::ClearThumbs.title(), "确认清理缩略图");
         assert_eq!(Confirm::ClearRunLog.title(), "确认清空运行日志");
         assert_eq!(Confirm::ClearTaskHistory.title(), "确认清空任务历史");
@@ -3499,7 +3599,10 @@ mod m5r6_tests {
         }
         .body();
         assert!(pending.contains("待计算"), "{pending}");
-        assert!(!pending.contains("照片数：0"), "未知数量不许填 0：{pending}");
+        assert!(
+            !pending.contains("照片数：0"),
+            "未知数量不许填 0：{pending}"
+        );
 
         assert_eq!(crate::copy_text::PURGE_ALL_BUTTON, "删除索引");
         assert_eq!(crate::copy_text::PURGE_ROOT_BUTTON, "确认");
@@ -3520,7 +3623,9 @@ mod m5r6_tests {
         assert!(body.contains("request_focus()"), "默认焦点在取消");
         assert!(body.contains("Key::Escape"), "Escape 等价于取消");
         // 「取消」在前：先画取消再画确认。
-        let cancel_pos = body.find("let cancel_btn = ui.button(\"取消\")").expect("取消按钮");
+        let cancel_pos = body
+            .find("let cancel_btn = ui.button(\"取消\")")
+            .expect("取消按钮");
         let confirm_pos = body.find("if ui.button(confirm_label)").expect("确认按钮");
         assert!(cancel_pos < confirm_pos, "取消在左、确认在右");
     }
@@ -3532,7 +3637,10 @@ mod m5r6_tests {
     #[test]
     fn idx_a_io_banner_only_appears_with_a_persisted_record() {
         let io = IoUi::default();
-        assert!(io.interrupted_export.is_none(), "正常会话不该冒「上次导出未完成」");
+        assert!(
+            io.interrupted_export.is_none(),
+            "正常会话不该冒「上次导出未完成」"
+        );
         assert!(!io.interrupted_import);
         assert!(io.last_import.is_none());
         assert!(io.hidden_sources.is_empty());
@@ -3674,7 +3782,10 @@ mod m5r6_tests {
         // 不做「张/秒」吞吐展示，也不做「暂停过渡态」按钮。
         for banned in ["张/秒", "张 / 秒", "暂停中…", "正在暂停"] {
             assert!(!mgr.contains(banned), "IDX-A-DONT 规划项不做：{banned}");
-            assert!(!import_tab.contains(banned), "IDX-A-DONT 规划项不做：{banned}");
+            assert!(
+                !import_tab.contains(banned),
+                "IDX-A-DONT 规划项不做：{banned}"
+            );
         }
         // 不做按根各 12 张的预览（只有全包最多 12 张）。
         assert!(!mgr.contains("每个根 12 张"));
@@ -3748,7 +3859,10 @@ mod m5r6_tests {
             "索引进度空态仍要能添加（`IDX-A-ADD`）"
         );
         // 添加文件夹不是索引选项：五标签里没有「含子文件夹」勾选。
-        assert!(!src.contains("含子文件夹"), "索引管理里没有「含子文件夹」选项");
+        assert!(
+            !src.contains("含子文件夹"),
+            "索引管理里没有「含子文件夹」选项"
+        );
     }
 
     /// `IDX-A-SIDE`：左栏分组顺序固定，且没有「设置」组 / 「索引管理」子项。
@@ -3761,7 +3875,10 @@ mod m5r6_tests {
         let rest = &src[start..];
         let end = rest.find(']').expect("array end");
         let groups = &rest[..=end];
-        assert!(!groups.contains("设置"), "左栏分组里不许有「设置」：{groups}");
+        assert!(
+            !groups.contains("设置"),
+            "左栏分组里不许有「设置」：{groups}"
+        );
         assert!(!groups.contains("索引管理"), "{groups}");
     }
 }

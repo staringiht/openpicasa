@@ -36,7 +36,10 @@ fn tc_m3_zoom_001_dragging_is_monotonic_and_snaps_to_marks() {
         let want = CELL_MIN_PX + i as f32 * 0.5;
         z.drag_to(want, t(i as u64 * 5));
         let cur = z.cell_px();
-        assert!(cur >= prev, "拖动过程中格尺寸必须单调不减（{prev} → {cur}）");
+        assert!(
+            cur >= prev,
+            "拖动过程中格尺寸必须单调不减（{prev} → {cur}）"
+        );
         // 「无跳变」：单步变化不得超过吸附范围（6 px）+ 半个步长
         assert!(
             cur - prev <= 6.5,
@@ -194,7 +197,11 @@ fn dragging_past_the_last_snap_point_is_possible() {
     let mut z = ZoomState::new(256.0);
     z.begin_drag(Some(1));
     z.drag_to(400.0, t(0));
-    assert_eq!(z.cell_px(), 400.0, "400 距任何刻度点都超过 6 px，不该被吸附");
+    assert_eq!(
+        z.cell_px(),
+        400.0,
+        "400 距任何刻度点都超过 6 px，不该被吸附"
+    );
     z.drag_to(512.0, t(10));
     assert_eq!(z.cell_px(), 512.0, "能真的拖到上限");
     // 吸附仍然只在小范围内生效

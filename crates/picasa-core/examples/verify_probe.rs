@@ -28,9 +28,8 @@ fn main() {
     }
     println!("[verify-probe] 活跃根 {} 个", paths.len());
 
-    let mut runner = picasa_core::verify::VerifyRunner::new(
-        picasa_core::VerifyPlan::from_root_paths(paths),
-    );
+    let mut runner =
+        picasa_core::verify::VerifyRunner::new(picasa_core::VerifyPlan::from_root_paths(paths));
     // 基准模式：不等首屏延迟、不限速，量的是纯 IO 成本（产品路径仍是 2s/50ms）
     runner.set_delay_ms(0);
     runner.set_dir_interval_ms(0);
@@ -51,13 +50,20 @@ fn main() {
     let p = runner.progress();
     let changed = runner.take_changed();
     let new_dirs = runner.take_new_dirs();
-    println!("[verify-probe] 检查 {} 个目录 · 耗时 {:.2}s", p.dirs_checked, secs);
+    println!(
+        "[verify-probe] 检查 {} 个目录 · 耗时 {:.2}s",
+        p.dirs_checked, secs
+    );
     println!(
         "[verify-probe] 有变化 {} 个目录 · 新建目录 {} 个",
         changed.len(),
         new_dirs.len()
     );
-    println!("[verify-probe] tick {} 次 · 总耗时 {:.2}s", ticks, t0.elapsed().as_secs_f64());
+    println!(
+        "[verify-probe] tick {} 次 · 总耗时 {:.2}s",
+        ticks,
+        t0.elapsed().as_secs_f64()
+    );
     if p.dirs_checked == 0 {
         eprintln!("[verify-probe] 一个目录都没检查——负载没造成，GUARD 断言无意义");
         std::process::exit(3);

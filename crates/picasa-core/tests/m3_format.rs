@@ -140,7 +140,10 @@ fn tc_m3_format_007_dimension_probe_is_cheap_and_offline() {
     // FORMAT-007：非 JPEG 没有 DCT 缩放，走「全解码 → 一次下采样」。
     // 「一次解码」的前提是**尺寸从文件头就能拿到**（不用先解一遍量尺寸）。
     for (w, h) in [(100u32, 200u32), (3840, 2160), (8000, 6000)] {
-        assert_eq!(sniff_dimensions(&png_head(w, h)), Some((w as u64, h as u64)));
+        assert_eq!(
+            sniff_dimensions(&png_head(w, h)),
+            Some((w as u64, h as u64))
+        );
     }
     // GIF 的尺寸在逻辑屏幕描述符
     let gif = b"GIF89a\x40\x01\xF0\x00".to_vec();

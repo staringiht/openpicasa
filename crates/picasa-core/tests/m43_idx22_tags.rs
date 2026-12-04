@@ -108,7 +108,9 @@ fn count_sort_and_show_zero_toggle_round_trip_through_prefs() {
     assert_eq!(lib.tags_sort(), TagsSort::Count);
     let tags = map(&lib);
     assert_eq!(
-        tags.iter().map(|(l, n)| (l.as_str(), *n)).collect::<Vec<_>>(),
+        tags.iter()
+            .map(|(l, n)| (l.as_str(), *n))
+            .collect::<Vec<_>>(),
         vec![("旅行", 3), ("京都", 1)],
         "按数量降序"
     );
@@ -208,7 +210,9 @@ fn clearing_a_hidden_root_drops_its_tag_counts() {
     lib.reload_photos().unwrap();
     let tags = map(&lib);
     assert_eq!(
-        tags.iter().map(|(l, n)| (l.as_str(), *n)).collect::<Vec<_>>(),
+        tags.iter()
+            .map(|(l, n)| (l.as_str(), *n))
+            .collect::<Vec<_>>(),
         vec![("京都", 1), ("旅行", 1)],
         "③ 已从索引移除的范围不计入左栏计数"
     );
@@ -278,7 +282,13 @@ fn view_scope_tag_counts_follow_the_grid() {
     // 关闭 /a 的根之后，本视图口径里它整支都不算——与栅格一致。
     {
         let db = lib.db().unwrap();
-        let root_id = db.roots(false).unwrap().iter().find(|r| r.path == "/a").unwrap().id;
+        let root_id = db
+            .roots(false)
+            .unwrap()
+            .iter()
+            .find(|r| r.path == "/a")
+            .unwrap()
+            .id;
         db.set_root_closed(root_id, true).unwrap();
     }
     lib.set_view(View::Folder(a_fid)).unwrap();

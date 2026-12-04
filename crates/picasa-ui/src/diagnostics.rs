@@ -41,7 +41,10 @@ const PROBE_FRAME_CAP: usize = 8192;
 
 /// 展示用的三行锁死常量文案（`show()` 直接渲染）。
 const LOCKED_CONST_LINES: [(&str, &str); 3] = [
-    ("TEX_UPLOAD_PER_FRAME", "4 初始 / 8 上限（按帧时长自适应 2..8）"),
+    (
+        "TEX_UPLOAD_PER_FRAME",
+        "4 初始 / 8 上限（按帧时长自适应 2..8）",
+    ),
     ("TEX_CACHE_CAP", "120（纹理缓存张数上限）"),
     ("SCROLLBAR", "8.0（细滚动条宽度）"),
 ];
@@ -339,9 +342,7 @@ pub fn show(
                             *confirm_rebuild = false;
                         }
                         if ui
-                            .button(
-                                RichText::new("确认重建？").color(theme.danger),
-                            )
+                            .button(RichText::new("确认重建？").color(theme.danger))
                             .on_hover_text(rebuild_reason())
                             .clicked()
                         {
@@ -477,12 +478,7 @@ fn render_perf_section(ui: &mut Ui, perf: &PerfSnapshot, theme: &Theme) {
     let sampled = perf.frame_samples > 0;
 
     // 1) 首屏出图时间
-    grid_row(
-        ui,
-        theme,
-        "首屏出图时间",
-        &opt_ms(perf.first_screen_ms),
-    );
+    grid_row(ui, theme, "首屏出图时间", &opt_ms(perf.first_screen_ms));
     // 2) 可见区首张出图延迟
     grid_row(
         ui,
@@ -502,12 +498,7 @@ fn render_perf_section(ui: &mut Ui, perf: &PerfSnapshot, theme: &Theme) {
                 perf.frame_p50_ms, perf.frame_p95_ms, perf.frame_p99_ms
             ),
         );
-        grid_row(
-            ui,
-            theme,
-            "帧样本数",
-            &format!("{} 帧", perf.frame_samples),
-        );
+        grid_row(ui, theme, "帧样本数", &format!("{} 帧", perf.frame_samples));
     } else {
         grid_row(ui, theme, "滚动帧耗时 p50 / p95 / p99", "—（未采样）");
         grid_row(ui, theme, "帧样本数", "—（未采样）");
@@ -526,7 +517,12 @@ fn render_perf_section(ui: &mut Ui, perf: &PerfSnapshot, theme: &Theme) {
     };
     grid_row(ui, theme, "实测单帧上传峰值", &measured);
     // 5) 空白格率
-    grid_row(ui, theme, "空白格率", &rate_or_unsampled(perf.blank_cell_rate, sampled));
+    grid_row(
+        ui,
+        theme,
+        "空白格率",
+        &rate_or_unsampled(perf.blank_cell_rate, sampled),
+    );
     // 6) 掉帧率（frame_ms > 25.0）
     grid_row(
         ui,
@@ -684,13 +680,33 @@ mod tests {
         assert_eq!(s.frame_samples, 10);
         // 分位数（FrameStats 线性插值）：sorted=[8×9, 30]，n=10。
         // p50 = 8；p95 = 8 + 0.55*(30-8) ≈ 20.1；p99 = 8 + 0.91*(30-8) ≈ 28.02。
-        assert!((s.frame_p50_ms - 8.0).abs() < 0.01, "p50={}", s.frame_p50_ms);
-        assert!((s.frame_p95_ms - 20.1).abs() < 0.5, "p95={}", s.frame_p95_ms);
-        assert!((s.frame_p99_ms - 28.02).abs() < 0.5, "p99={}", s.frame_p99_ms);
+        assert!(
+            (s.frame_p50_ms - 8.0).abs() < 0.01,
+            "p50={}",
+            s.frame_p50_ms
+        );
+        assert!(
+            (s.frame_p95_ms - 20.1).abs() < 0.5,
+            "p95={}",
+            s.frame_p95_ms
+        );
+        assert!(
+            (s.frame_p99_ms - 28.02).abs() < 0.5,
+            "p99={}",
+            s.frame_p99_ms
+        );
         // 掉帧率：仅 30ms 那帧 > 25.0 → 1/10 = 0.1。
-        assert!((s.dropped_frame_rate - 0.1).abs() < 1e-6, "drop={}", s.dropped_frame_rate);
+        assert!(
+            (s.dropped_frame_rate - 0.1).abs() < 1e-6,
+            "drop={}",
+            s.dropped_frame_rate
+        );
         // 空白格率：3/10 = 0.3。
-        assert!((s.blank_cell_rate - 0.3).abs() < 1e-6, "blank={}", s.blank_cell_rate);
+        assert!(
+            (s.blank_cell_rate - 0.3).abs() < 1e-6,
+            "blank={}",
+            s.blank_cell_rate
+        );
         // 实测峰值 3，且上限锁死为 3，绝不越过。
         assert_eq!(s.measured_max_uploads, Some(3));
         assert_eq!(s.uploads_per_frame, TEX_UPLOAD_MAX);
@@ -705,7 +721,11 @@ mod tests {
         p.note_frame(25.0, 1, 0, 1);
         p.note_frame(25.001, 1, 0, 1);
         let s = p.snapshot();
-        assert!((s.dropped_frame_rate - 0.5).abs() < 1e-6, "drop={}", s.dropped_frame_rate);
+        assert!(
+            (s.dropped_frame_rate - 0.5).abs() < 1e-6,
+            "drop={}",
+            s.dropped_frame_rate
+        );
     }
 
     #[test]

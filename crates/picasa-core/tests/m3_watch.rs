@@ -69,9 +69,7 @@ fn tc_m3_watch_001_new_file_produces_a_refresh_within_the_settle_window() {
     let state = decide_state(true, 1, tmp.path(), &probe, 300);
     assert!(state.is_active(), "本地临时目录应当能实时监视");
 
-    let Some(handle) =
-        picasa_core::watcher::WatchHandle::install(tmp.path(), state, 8192)
-    else {
+    let Some(handle) = picasa_core::watcher::WatchHandle::install(tmp.path(), state, 8192) else {
         return; // 环境不支持（极少数 CI），跳过
     };
 
@@ -132,7 +130,10 @@ fn tc_m3_watch_002_copying_many_files_respects_the_debounce_upper_bound() {
         "去抖后投递数必须显著少于事件数，实际 {deliveries}"
     );
     // 但不能一次都不投（max_defer 兜底）：
-    assert!(deliveries >= 1, "持续拷贝期间必须至少投递一次（max_defer 兜底）");
+    assert!(
+        deliveries >= 1,
+        "持续拷贝期间必须至少投递一次（max_defer 兜底）"
+    );
 }
 
 #[test]
@@ -275,10 +276,7 @@ fn tc_m3_watch_011_storm_collapses_to_a_single_root_refresh() {
     assert_eq!(d.pending_len(), 0);
     // 而且下一轮能正常恢复（不是永久卡在风暴态）
     d.push_at(PathBuf::from("/p/one"), t(2000), |_| false);
-    assert!(matches!(
-        d.drain_due(t(3000)),
-        Some(DebounceOut::Dirs(_))
-    ));
+    assert!(matches!(d.drain_due(t(3000)), Some(DebounceOut::Dirs(_))));
 }
 
 // ---------------------------------------------------------------- WATCH-005

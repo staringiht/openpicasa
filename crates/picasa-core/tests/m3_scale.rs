@@ -57,7 +57,14 @@ fn fixture(
 }
 
 fn source(db: &Arc<Mutex<Db>>, fid: i64, counts: &CountSnapshot) -> DataSource {
-    DataSource::new(db.clone(), Scope::Folder(fid), SortSpec::default(), 1, counts).unwrap()
+    DataSource::new(
+        db.clone(),
+        Scope::Folder(fid),
+        SortSpec::default(),
+        1,
+        counts,
+    )
+    .unwrap()
 }
 
 #[test]
@@ -102,7 +109,11 @@ fn tc_m3_scale_002_group_bounds_cover_every_row_without_gaps() {
     assert_eq!(groups[0].start, 0, "第一组从 0 开始");
     let mut expect = 0usize;
     for g in &groups {
-        assert_eq!(g.start, expect, "组起点必须接上一组的终点（组 {}）", g.label);
+        assert_eq!(
+            g.start, expect,
+            "组起点必须接上一组的终点（组 {}）",
+            g.label
+        );
         assert!(g.len > 0, "空组不该出现");
         expect += g.len;
     }
@@ -148,7 +159,9 @@ fn tc_m3_scale_003_keyset_plan_uses_an_index() {
             sort.key
         );
         assert!(
-            !plan.iter().any(|l| l.contains("USE TEMP B-TREE FOR ORDER BY")),
+            !plan
+                .iter()
+                .any(|l| l.contains("USE TEMP B-TREE FOR ORDER BY")),
             "★ 排序没能走索引（sort={:?}）：{text}",
             sort.key
         );
@@ -174,7 +187,12 @@ fn tc_m3_scale_003b_paging_does_not_skip_photos_in_the_same_second() {
     }
     seen.sort_unstable();
     seen.dedup();
-    assert_eq!(seen.len(), 500, "翻页必须不重不漏（实际 {} 张）", seen.len());
+    assert_eq!(
+        seen.len(),
+        500,
+        "翻页必须不重不漏（实际 {} 张）",
+        seen.len()
+    );
 }
 
 /// 键集游标的**平局决胜键**必须与 `ORDER BY` 一致。
@@ -272,7 +290,10 @@ fn tc_m3_scale_004_window_stays_bounded_while_dragging_the_scrollbar() {
     );
     // 拖动的目标是「驻留行数不随拖动次数增长」，不是「每次必 miss」——
     // 相邻位置偶尔落在同一窗口里是好事（说明缓存有用）。
-    assert!(ds.misses > 0, "这个场景必然有 miss，否则说明缓存范围大得可疑");
+    assert!(
+        ds.misses > 0,
+        "这个场景必然有 miss，否则说明缓存范围大得可疑"
+    );
 }
 
 #[test]
@@ -329,8 +350,7 @@ fn group_helpers_agree_with_the_bounds() {
 fn subtree_scope_lists_its_ordered_folders() {
     // RECURSE 的 `ordered_folders` 是 DFS 序的数组（07-A §3.3）。
     // 这里验接口形状：按文件夹分组的组边界要能直接由它拼出来。
-    let ordered: Arc<[i64]> =
-        Arc::from(vec![10i64, 11, 12].into_boxed_slice());
+    let ordered: Arc<[i64]> = Arc::from(vec![10i64, 11, 12].into_boxed_slice());
     let scope = Scope::Subtree {
         root_folder: 10,
         ordered_folders: ordered.clone(),
@@ -393,7 +413,14 @@ fn keyset_tiebreak_matches_the_order_by_clause() {
     let counts = db.count_snapshot().unwrap();
     let db = Arc::new(Mutex::new(db));
 
-    let mut ds = DataSource::new(db.clone(), Scope::Folder(fid), SortSpec::default(), 1, &counts).unwrap();
+    let mut ds = DataSource::new(
+        db.clone(),
+        Scope::Folder(fid),
+        SortSpec::default(),
+        1,
+        &counts,
+    )
+    .unwrap();
     let mut seen = Vec::new();
     let mut start = 0;
     while start < ds.len() {

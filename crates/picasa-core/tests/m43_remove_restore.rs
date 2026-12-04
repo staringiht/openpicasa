@@ -69,9 +69,12 @@ fn remove_root_deletes_whole_subtree_and_restores_all_markers_on_readd() {
         let fid_a = db.upsert_folder(&scope_a, &scope_a, None).unwrap();
         let fid_sub = db.upsert_folder(&sub_a, &sub_a, None).unwrap();
         let fid_b = db.upsert_folder(&scope_b, &scope_b, None).unwrap();
-        db.apply_scan(fid_a, &scope_a, &[input("top.jpg")], 0).unwrap();
-        db.apply_scan(fid_sub, &sub_a, &[input("deep.jpg")], 0).unwrap();
-        db.apply_scan(fid_b, &scope_b, &[input("keep.jpg")], 0).unwrap();
+        db.apply_scan(fid_a, &scope_a, &[input("top.jpg")], 0)
+            .unwrap();
+        db.apply_scan(fid_sub, &sub_a, &[input("deep.jpg")], 0)
+            .unwrap();
+        db.apply_scan(fid_b, &scope_b, &[input("keep.jpg")], 0)
+            .unwrap();
         assert_eq!(db.count_photos(None).unwrap(), 3);
 
         // 给**子目录**的 deep.jpg 打满四类标记。旧实现只快照根夹，这张必丢。
@@ -105,7 +108,10 @@ fn remove_root_deletes_whole_subtree_and_restores_all_markers_on_readd() {
         );
         let roots = db.roots(true).unwrap();
         let ra = roots.iter().find(|r| r.path == scope_a).unwrap();
-        assert!(!ra.is_active(), "roots 行保留且 state=closed，便于重加复用 id");
+        assert!(
+            !ra.is_active(),
+            "roots 行保留且 state=closed，便于重加复用 id"
+        );
         assert!(
             !lib_root_paths_contains(&lib, &scope_a),
             "树里不应再显示已移除的 A"
@@ -119,8 +125,10 @@ fn remove_root_deletes_whole_subtree_and_restores_all_markers_on_readd() {
         let db = lib.db().unwrap();
         let fid_a2 = db.upsert_folder(&scope_a, &scope_a, None).unwrap();
         let fid_sub2 = db.upsert_folder(&sub_a, &sub_a, None).unwrap();
-        db.apply_scan(fid_a2, &scope_a, &[input("top.jpg")], 0).unwrap();
-        db.apply_scan(fid_sub2, &sub_a, &[input("deep.jpg")], 0).unwrap();
+        db.apply_scan(fid_a2, &scope_a, &[input("top.jpg")], 0)
+            .unwrap();
+        db.apply_scan(fid_sub2, &sub_a, &[input("deep.jpg")], 0)
+            .unwrap();
         assert_eq!(db.count_photos(None).unwrap(), 3);
 
         let rows = db.photos(None, SortSpec::default(), 10).unwrap();
@@ -140,7 +148,10 @@ fn remove_root_deletes_whole_subtree_and_restores_all_markers_on_readd() {
             "说明必须按身份挂回新 id"
         );
         assert!(
-            db.albums_of(deep2.id).unwrap().iter().any(|a| a.name == "精选"),
+            db.albums_of(deep2.id)
+                .unwrap()
+                .iter()
+                .any(|a| a.name == "精选"),
             "相册必须按身份挂回新 id"
         );
         // 标记不能串到同目录/根夹的其它照片。
@@ -195,10 +206,18 @@ fn clear_index_for_root_invalidates_pending_task_even_without_folders() {
 
     // 一条「刚入队、还没扫」的活任务行。
     let id = db
-        .begin_index_task(Some(root_id), &scope, TaskKind::FirstScan, TaskScopeKind::Root)
+        .begin_index_task(
+            Some(root_id),
+            &scope,
+            TaskKind::FirstScan,
+            TaskScopeKind::Root,
+        )
         .unwrap();
     assert!(
-        db.resumable_index_tasks().unwrap().iter().any(|t| t.task_id == id),
+        db.resumable_index_tasks()
+            .unwrap()
+            .iter()
+            .any(|t| t.task_id == id),
         "前置条件：任务处于可续跑状态"
     );
 
@@ -215,7 +234,10 @@ fn clear_index_for_root_invalidates_pending_task_even_without_folders() {
     assert_eq!(t.status, TaskStatus::Completed.code());
     assert!(t.generation >= 1, "作废必须抬升 generation（IDX-11）");
     assert!(
-        db.unfinished_index_tasks().unwrap().iter().all(|r| r.task_id != id),
+        db.unfinished_index_tasks()
+            .unwrap()
+            .iter()
+            .all(|r| r.task_id != id),
         "已作废任务不得留在未完成/可续跑队列里（重启不复活）"
     );
     // roots 行仍在（作用域删除不删根）。

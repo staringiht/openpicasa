@@ -35,7 +35,9 @@ fn main() {
     let db_path = args
         .next()
         .expect("参数1：library.sqlite 的**副本**路径（可写，必须放在应用容器里）");
-    let photo_root = args.next().expect("参数2：照片根目录（只读！GUARD 的断言对象）");
+    let photo_root = args
+        .next()
+        .expect("参数2：照片根目录（只读！GUARD 的断言对象）");
     let limit: usize = args.next().and_then(|s| s.parse().ok()).unwrap_or(2000);
 
     let t0 = Instant::now();
@@ -97,36 +99,38 @@ fn main() {
     let failed = Arc::new(AtomicUsize::new(0));
     let d_ok = Arc::clone(&decoded);
     let d_err = Arc::clone(&failed);
-    let decode = Box::new(move |photo_id: i64, _tier: usize| -> Option<(Vec<u8>, u32, u32)> {
-        let path = decode_jobs
-            .iter()
-            .find(|(id, _, _)| *id == photo_id)
-            .map(|(_, _, p)| p.clone());
-        let Some(path) = path else {
-            d_err.fetch_add(1, Ordering::Relaxed);
-            return None;
-        };
-        // ⚠️ 唯一接触照片目录的地方：**只读** open + read，绝不写
-        let bytes = match std::fs::read(&path) {
-            Ok(b) => b,
-            Err(e) => {
+    let decode = Box::new(
+        move |photo_id: i64, _tier: usize| -> Option<(Vec<u8>, u32, u32)> {
+            let path = decode_jobs
+                .iter()
+                .find(|(id, _, _)| *id == photo_id)
+                .map(|(_, _, p)| p.clone());
+            let Some(path) = path else {
                 d_err.fetch_add(1, Ordering::Relaxed);
-                tracing::debug!(path = %path.display(), error = %e, "读取失败");
                 return None;
+            };
+            // ⚠️ 唯一接触照片目录的地方：**只读** open + read，绝不写
+            let bytes = match std::fs::read(&path) {
+                Ok(b) => b,
+                Err(e) => {
+                    d_err.fetch_add(1, Ordering::Relaxed);
+                    tracing::debug!(path = %path.display(), error = %e, "读取失败");
+                    return None;
+                }
+            };
+            match picasa_imaging::thumb_from_bytes(&bytes, MAX_EDGE) {
+                Ok((out, w, h)) => {
+                    d_ok.fetch_add(1, Ordering::Relaxed);
+                    Some((out, w, h))
+                }
+                Err(e) => {
+                    d_err.fetch_add(1, Ordering::Relaxed);
+                    tracing::debug!(path = %path.display(), error = %e, "解码失败");
+                    None
+                }
             }
-        };
-        match picasa_imaging::thumb_from_bytes(&bytes, MAX_EDGE) {
-            Ok((out, w, h)) => {
-                d_ok.fetch_add(1, Ordering::Relaxed);
-                Some((out, w, h))
-            }
-            Err(e) => {
-                d_err.fetch_add(1, Ordering::Relaxed);
-                tracing::debug!(path = %path.display(), error = %e, "解码失败");
-                None
-            }
-        }
-    });
+        },
+    );
 
     // ---- ③ 落库段：批量写**容器库**，不碰照片目录
     let stored_n = Arc::new(AtomicUsize::new(0));

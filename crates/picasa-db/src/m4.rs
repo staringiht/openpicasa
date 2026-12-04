@@ -250,9 +250,11 @@ impl Db {
         }
         let exists: Option<i64> = self
             .conn
-            .query_row("SELECT id FROM albums WHERE name = ?1", params![name], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT id FROM albums WHERE name = ?1",
+                params![name],
+                |r| r.get(0),
+            )
             .optional()?;
         if exists.is_some() {
             return Err(DbError::Other("同名相册已存在，请换一个名称".into()));
@@ -313,16 +315,18 @@ impl Db {
                 photo_count: r.get(3)?,
             })
         })?;
-        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Into::into)
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
     }
 
     /// 相册成员 id（升序，稳定）。
     pub fn album_photo_ids(&self, album_id: i64) -> Result<Vec<i64>> {
-        let mut st = self.conn.prepare(
-            "SELECT photo_id FROM album_photos WHERE album_id = ?1 ORDER BY photo_id",
-        )?;
+        let mut st = self
+            .conn
+            .prepare("SELECT photo_id FROM album_photos WHERE album_id = ?1 ORDER BY photo_id")?;
         let rows = st.query_map(params![album_id], |r| r.get(0))?;
-        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Into::into)
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
     }
 
     /// 一张照片所属的相册（多对多，`M4-ORG-09`）。
@@ -341,7 +345,8 @@ impl Db {
                 photo_count: r.get(3)?,
             })
         })?;
-        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Into::into)
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
     }
 
     /// 批量加入相册；重复去重（`M4-ORG-02/08`）。
@@ -366,9 +371,8 @@ impl Db {
         let tx = self.conn.unchecked_transaction()?;
         let mut n = 0;
         {
-            let mut st = tx.prepare(
-                "DELETE FROM album_photos WHERE album_id = ?1 AND photo_id = ?2",
-            )?;
+            let mut st =
+                tx.prepare("DELETE FROM album_photos WHERE album_id = ?1 AND photo_id = ?2")?;
             for id in photo_ids {
                 n += st.execute(params![album_id, id])?;
             }
@@ -404,7 +408,10 @@ impl Db {
             )?;
             tx.execute("DELETE FROM tags WHERE label = ?1", params![old])?
         } else {
-            tx.execute("UPDATE tags SET label = ?2 WHERE label = ?1", params![old, new])?
+            tx.execute(
+                "UPDATE tags SET label = ?2 WHERE label = ?1",
+                params![old, new],
+            )?
         };
         tx.commit()?;
         Ok(n)
@@ -509,11 +516,12 @@ impl Db {
 
     /// 待回填 EXIF 的照片 id（`exif_status = 0`），分批返回。
     pub fn photos_pending_exif(&self, limit: usize) -> Result<Vec<i64>> {
-        let mut st = self.conn.prepare(
-            "SELECT id FROM photos WHERE exif_status = 0 ORDER BY id LIMIT ?1",
-        )?;
+        let mut st = self
+            .conn
+            .prepare("SELECT id FROM photos WHERE exif_status = 0 ORDER BY id LIMIT ?1")?;
         let rows = st.query_map(params![limit as i64], |r| r.get(0))?;
-        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Into::into)
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
     }
 
     /// 供「相机 / 镜头」筛选面板列出可选项（`M4-SEARCH-01`）。
@@ -524,7 +532,8 @@ impl Db {
              ORDER BY 1, 2",
         )?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Into::into)
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
     }
 
     pub fn lens_options(&self) -> Result<Vec<String>> {
@@ -533,7 +542,8 @@ impl Db {
              WHERE lens_model IS NOT NULL AND lens_model <> '' ORDER BY 1",
         )?;
         let rows = st.query_map([], |r| r.get(0))?;
-        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Into::into)
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
     }
 
     // ------------------------------------------------------------ 近期搜索
@@ -570,7 +580,8 @@ impl Db {
                 created_at: r.get(2)?,
             })
         })?;
-        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Into::into)
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
     }
 
     pub fn clear_recent_searches(&self) -> Result<()> {
@@ -602,9 +613,7 @@ impl Db {
 
     /// 导出前统计各类记录数（`M4-IDX-20` 预计内容）。
     pub fn manifest_counts(&self, with_thumbs: bool) -> Result<ManifestCounts> {
-        let scalar = |sql: &str| -> Result<i64> {
-            Ok(self.conn.query_row(sql, [], |r| r.get(0))?)
-        };
+        let scalar = |sql: &str| -> Result<i64> { Ok(self.conn.query_row(sql, [], |r| r.get(0))?) };
         Ok(ManifestCounts {
             photos: scalar("SELECT COUNT(*) FROM photos")?,
             roots: scalar("SELECT COUNT(*) FROM roots")?,
@@ -635,6 +644,7 @@ impl Db {
                 is_online: r.get::<_, i64>(4)? != 0,
             })
         })?;
-        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Into::into)
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
     }
 }

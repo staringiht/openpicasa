@@ -244,10 +244,10 @@ impl GridLayout {
         let cols = (((usable + gap) / (cell + gap)).floor() as usize).max(1);
 
         let mut groups = Vec::new();
-        let mut y = pad;
+        let mut y = Metrics::GRID_TOP;
 
         let raw_groups: Vec<(String, usize, usize)> = if has_headers {
-            library::group_by_day(photos)
+            library::group_by_month(photos)
         } else {
             vec![(String::new(), 0, photos.len())]
         };
@@ -273,7 +273,7 @@ impl GridLayout {
             y += header + rows as f32 * (cell_h + gap_y) + gap_y;
         }
 
-        let total_h = y + pad;
+        let total_h = y + Metrics::GRID_BOTTOM;
         Self {
             cell,
             img_slot_h: img_h,
@@ -497,7 +497,7 @@ impl GridLayout {
             return;
         }
         let anchor = from - 1;
-        let raw = library::group_by_day(&photos[anchor..]);
+        let raw = library::group_by_month(&photos[anchor..]);
         for (i, (title, start, end)) in raw.into_iter().enumerate() {
             let abs_first = anchor + start;
             let abs_end = anchor + end;
@@ -525,13 +525,13 @@ impl GridLayout {
     /// 追加与「列数变了但分组没变」都走这里。纯算术，无分配。
     fn recompute_y(&mut self) {
         let header = self.header();
-        let mut y = Metrics::GRID_PAD;
+        let mut y = Metrics::GRID_TOP;
         for g in &mut self.groups {
             g.y = y;
             let rows = g.count.div_ceil(self.cols);
             y += header + rows as f32 * (self.cell_h + Metrics::CELL_GAP_Y) + Metrics::CELL_GAP_Y;
         }
-        self.total_h = y + Metrics::GRID_PAD;
+        self.total_h = y + Metrics::GRID_BOTTOM;
     }
 
     /// 索引区间覆盖到的分组下标范围（左闭右开），用于画**普通位置**的分组头。
@@ -1091,7 +1091,7 @@ pub fn show(
         add_folder: false,
         blank_cells: 0,
         uploads_this_frame: 0,
-            rating_click: None,
+        rating_click: None,
     };
 
     // 原型：`div.card` 里是 `div.content`（滚动区）+ `div.status`（底栏 32）。
@@ -1104,37 +1104,9 @@ pub fn show(
             (card.bottom() - status_inset.max(0.0)).max(card.top() + 1.0),
         ),
     );
-    // M5：主内容井 = 主题卡片（亮：浅灰窗体上的白井；暗：`#1c1c1c` 卡片里的暗房）。
-    // 外圈卡片与内井同色时（亮色）只看到一道发丝边；暗色两层色阶分明。
-    ui.painter()
-        .rect_filled(card, theme.radius_card, theme.well_bg);
-    // 暗色卡片里还有一层 `.inner`（原型 `css/app.css:159`）：底色 #151515、
-    // 圆角 16、1px `#ffffff0a` 描边、四周内缩 6。亮色没有这层。
-    let inner = card.shrink(if theme.dark { 6.0 } else { 0.0 });
-    if inner.width() > 8.0 && inner.height() > 8.0 {
-        let inner_radius = if theme.dark {
-            Theme::CARD_INNER_RADIUS
-        } else {
-            (theme.radius_card - 4.0).max(2.0)
-        };
-        ui.painter().rect_filled(inner, inner_radius, theme.grid_bg);
-        if theme.dark {
-            ui.painter().rect_stroke(
-                inner,
-                inner_radius,
-                Stroke::new(1.0, theme.card_inner_border()),
-                StrokeKind::Inside,
-            );
-        }
-    }
-    // 卡片外框描边：亮色是 `0 0 0 1px rgba(0,0,0,.035)` 的极淡黑边（不是 190 灰的
-    // hairline——那会让四个圆角看起来「脏、被切过」）；暗色是 `#ffffff0d`。
-    ui.painter().rect_stroke(
-        card,
-        theme.radius_card,
-        Stroke::new(1.0, theme.card_border()),
-        StrokeKind::Outside,
-    );
+    // 原型 S1：`div.content{background:var(--well)}` —— 通栏白井，无卡片、无圆角、
+    // 无描边。状态栏在视口底部单独占 32px，由调用方在其上绘制。
+    ui.painter().rect_filled(card, 0.0, theme.grid_bg);
 
     // ---- M4.1 `M41-UI-09/10`：框选拖拽状态（egui IdTypeMap 跨帧）----
     // 起手在照片上或留白均可；移动 < DRAG_THRESHOLD 仍按普通单击处理。
@@ -1440,18 +1412,14 @@ pub fn show(
                 }
                 // 首组就在卡片顶部：直角会把卡片的左上/右上圆弧切掉一截，
                 // 这一组必须跟着卡片圆角上圆下平。
-                let radius = if bar.top() <= card.top() + 1.0 {
-                    let r = theme.radius_card.round() as u8;
-                    egui::CornerRadius {
-                        nw: r,
-                        ne: r,
-                        sw: 0,
-                        se: 0,
-                    }
-                } else {
-                    egui::CornerRadius::ZERO
-                };
-                draw_group_header(&painter, bar, &g.title, g.count, theme, radius);
+                draw_group_header(
+                    &painter,
+                    bar,
+                    &g.title,
+                    g.count,
+                    theme,
+                    egui::CornerRadius::ZERO,
+                );
             }
         }
 
@@ -1806,7 +1774,6 @@ pub fn show(
             // 吸顶头贴**卡片顶**（而不是 `clip.top()`）：卡片有 26px 圆角，
             // 贴 clip 会让直角切进左上/右上两段圆弧；顶端对齐卡片、圆角取
             // `radius_card` 后，两者弧线重合，滚动时圆角始终完整。
-            let r = theme.radius_card.round() as u8;
             let bar = Rect::from_min_max(
                 pos2(
                     clip.left().max(card.left()),
@@ -1823,12 +1790,7 @@ pub fn show(
                 &g.title,
                 g.count,
                 theme,
-                egui::CornerRadius {
-                    nw: r,
-                    ne: r,
-                    sw: 0,
-                    se: 0,
-                },
+                egui::CornerRadius::ZERO,
             );
         }
 
@@ -1880,7 +1842,7 @@ pub fn show(
     // 自绘竖直滚动条：落在卡片右内侧、上下让开圆角。拖动时把目标偏移写回内存，
     // 下一帧由 `vertical_scroll_offset` 生效。
     if !horizontal {
-        let track = scroll_bar_track_rect(full, theme.radius_card);
+        let track = scroll_bar_track_rect(full, 0.0);
         let view_h = area_out.inner_rect.height();
         let content_h = area_out.content_size.y;
         // 原型用浏览器 **overlay** 滚动条：不滚动、不悬停时完全不可见
@@ -1952,7 +1914,6 @@ pub fn show(
     // 并且横跨整个视口高度，所以它一定会盖住卡片右上/右下那两段圆弧。这里在滚动区
     // 结束之后把四个「圆角缺口」（弧线之外、卡片矩形之内的一小块）用窗体底色补回去：
     // 滚动条与照片都会被这道遮罩按弧线裁掉，圆角就完整露出来了。
-    paint_corner_notches(ui.painter(), card, theme.radius_card, theme.chrome_bg);
 
     // M4.2 `M42-PERF-00`：本帧贴图上传数 = 预算初值 − 剩余预算。图集档走
     // `tick_atlas` 单独上传（不消耗这里的每帧 3 张预算），故图集档记为 0，
@@ -2009,10 +1970,8 @@ fn draw_group_header(
     // （用户 2026-11-27：不要背景的灰色）。圆角由调用方给：贴卡片顶的那一组
     // 必须与卡片圆角重合，否则直角会切掉左上/右上圆弧。
     painter.rect_filled(bar, radius, theme.header_bg);
-    let font = FontId::new(
-        if theme.dark { 11.0 } else { 13.0 },
-        egui::FontFamily::Proportional,
-    );
+    // 原型 `.ghead .gt`：11.5px / 600 / 次级灰。
+    let font = crate::theme::semibold(11.5);
     let left = bar.left() + Metrics::GRID_PAD;
     // 日期与人（张数）字号不同（13/11 与 12），各自按中心对齐会让较细的那段
     // 浮起；这里让两段共用**基线**（galley 底边含 descent，不能拿来对齐）。
@@ -2025,11 +1984,12 @@ fn draw_group_header(
         Align2::LEFT_TOP,
         title,
         font.clone(),
-        theme.header_text,
+        theme.text_secondary,
     );
     // 张数跟在日期右侧的固定小间距处，颜色弱于日期；字号是原型写死的 12px
     // （`.ghead .cnt{font-size:12px}`），与日期的 13/11 分开取。
-    let cnt_font = FontId::new(12.0, egui::FontFamily::Proportional);
+    // 原型 `.ghead .gc`：10.5px，颜色再弱一级。
+    let cnt_font = FontId::new(10.5, egui::FontFamily::Proportional);
     painter.text(
         pos2(
             date.right() + 8.0,
@@ -2038,7 +1998,7 @@ fn draw_group_header(
         Align2::LEFT_TOP,
         format!("{count} 张"),
         cnt_font,
-        theme.text_secondary,
+        theme.text_secondary.gamma_multiply(0.78),
     );
 }
 
@@ -2174,10 +2134,7 @@ fn rating_stars_rect(frame: Rect) -> Rect {
     let total = 5.0 * (r * 2.0) + 4.0 * gap;
     let right = frame.right() - 4.0;
     let cy = frame.top() + 4.0 + r;
-    Rect::from_min_max(
-        pos2(right - total, cy - r - 2.0),
-        pos2(right, cy + r + 2.0),
-    )
+    Rect::from_min_max(pos2(right - total, cy - r - 2.0), pos2(right, cy + r + 2.0))
 }
 
 /// 点在星串上命中第几颗（1–5）。
@@ -2208,7 +2165,12 @@ fn draw_rating_stars(painter: &egui::Painter, frame: Rect, rating: i64, theme: &
     for i in 0..5i64 {
         let cx = right - total + r + i as f32 * (r * 2.0 + gap);
         let filled = i < rating;
-        icons::draw_star(painter, pos2(cx, cy), r, if filled { theme.star } else { empty });
+        icons::draw_star(
+            painter,
+            pos2(cx, cy),
+            r,
+            if filled { theme.star } else { empty },
+        );
     }
     // 让出「星串 + 与星标的间隙」。
     total + 6.0
@@ -2913,8 +2875,8 @@ mod tests {
             "自带滚动条必须隐藏，否则会和自绘的叠在一起"
         );
         assert!(
-            body.contains("scroll_bar_track_rect(full, theme.radius_card)"),
-            "自绘条必须贴卡片内侧"
+            body.contains("scroll_bar_track_rect(full, 0.0)"),
+            "通栏内容没有卡片圆角，滚动条内缩为 0"
         );
         assert!(
             body.contains("scroll_thumb_rect(track, out.scroll_y"),
@@ -3053,23 +3015,15 @@ mod tests {
         let mut cache = TextureCache::default();
         for height in [600.0_f32, 820.0] {
             let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    vec2(1200.0, height),
-                )),
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1200.0, height))),
                 max_texture_side: Some(2048),
                 ..Default::default()
             };
             let mut clicked = false;
             let out = ctx.run_ui(input, |ui| {
                 let full = ui.available_rect_before_wrap();
-                let (clear_filters, _) = draw_empty_state(
-                    ui,
-                    full,
-                    &theme,
-                    &mut cache,
-                    EmptyReason::NoMatches,
-                );
+                let (clear_filters, _) =
+                    draw_empty_state(ui, full, &theme, &mut cache, EmptyReason::NoMatches);
                 clicked = clear_filters;
                 // 按钮矩形必须在主区之内（用同一算式复核）
                 let size = vec2(112.0, 26.0);
@@ -3101,7 +3055,14 @@ mod tests {
         };
         let out = ctx.run_ui(input, |ui| {
             let bar = Rect::from_min_size(ui.max_rect().min, vec2(600.0, Metrics::GROUP_HEADER_H));
-            draw_group_header(ui.painter(), bar, "2020年9月14日", 37, &theme, egui::CornerRadius::ZERO);
+            draw_group_header(
+                ui.painter(),
+                bar,
+                "2020年9月14日",
+                37,
+                &theme,
+                egui::CornerRadius::ZERO,
+            );
         });
         let mut texts: Vec<(String, egui::Pos2)> = Vec::new();
         fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
@@ -3147,19 +3108,31 @@ mod tests {
     fn m5_cell_placeholders_keep_three_distinct_states() {
         use picasa_db::ThumbState;
         // 待生成
-        assert_eq!(placeholder_for(0, true, false), Some(CellPlaceholder::Pending));
+        assert_eq!(
+            placeholder_for(0, true, false),
+            Some(CellPlaceholder::Pending)
+        );
         // 0 但文件夹不在索引中 → 不是「待生成」，走纹理缓存判定
         assert_eq!(placeholder_for(0, false, false), None);
         // 失败 / 损坏
-        assert_eq!(placeholder_for(2, true, false), Some(CellPlaceholder::Failed));
-        assert_eq!(placeholder_for(3, false, false), Some(CellPlaceholder::Failed));
+        assert_eq!(
+            placeholder_for(2, true, false),
+            Some(CellPlaceholder::Failed)
+        );
+        assert_eq!(
+            placeholder_for(3, false, false),
+            Some(CellPlaceholder::Failed)
+        );
         // 云端未下载：无 BLOB → 静默灰格
         assert_eq!(
             placeholder_for(ThumbState::CloudOnly as i64, true, false),
             Some(CellPlaceholder::CloudOnly)
         );
         // 云端未下载但库里有缩略图（导入的索引包）→ 不许退化成占位
-        assert_eq!(placeholder_for(ThumbState::CloudOnly as i64, true, true), None);
+        assert_eq!(
+            placeholder_for(ThumbState::CloudOnly as i64, true, true),
+            None
+        );
         // 已有缩略图 → 不占位
         assert_eq!(placeholder_for(ThumbState::Ok as i64, true, true), None);
     }
@@ -3199,11 +3172,17 @@ mod tests {
         assert!(hint.contains("顶栏"), "{hint}");
         assert!(hint.contains("「导入」"), "{hint}");
         assert!(!hint.contains("「…」"), "不许再指更多菜单：{hint}");
-        assert!(!hint.contains("添加文件夹"), "不许再写「添加文件夹…」：{hint}");
+        assert!(
+            !hint.contains("添加文件夹"),
+            "不许再写「添加文件夹…」：{hint}"
+        );
         assert!(!hint.contains("点上方"));
         // 只描述选目录这个动作，**不许**再带「只读 / 不会修改你的文件」承诺。
         for banned in ["只读", "不会修改", "不改原文件"] {
-            assert!(!hint.contains(banned), "空库文案不许再承诺「{banned}」：{hint}");
+            assert!(
+                !hint.contains(banned),
+                "空库文案不许再承诺「{banned}」：{hint}"
+            );
         }
     }
 
@@ -3280,6 +3259,27 @@ mod tests {
         assert!(big.cols < small.cols, "cell 越大列数越少");
     }
 
+    /// 原型 `.ghead` 按月分组：跨月才分新组，同月内跨日不分。
+    #[test]
+    fn groups_follow_local_year_month() {
+        use chrono::{Local, TimeZone};
+        let ts = |mo: u32, d: u32| {
+            Local
+                .with_ymd_and_hms(2026, mo, d, 12, 0, 0)
+                .single()
+                .unwrap()
+                .timestamp()
+        };
+        // 降序：4 月 2 日、3 月 31 日、3 月 1 日
+        let photos = vec![photo(3, ts(4, 2)), photo(2, ts(3, 31)), photo(1, ts(3, 1))];
+        let layout = GridLayout::build(&photos, 1000.0, 128.0, true, ViewMode::Grid);
+        assert_eq!(layout.groups.len(), 2, "跨月才分新组");
+        assert_eq!(layout.groups[0].title, "2026 年 4 月");
+        assert_eq!(layout.groups[0].count, 1);
+        assert_eq!(layout.groups[1].title, "2026 年 3 月");
+        assert_eq!(layout.groups[1].count, 2, "同月两天的照片并进一组");
+    }
+
     #[test]
     fn first_cell_sits_after_padding_and_header() {
         let photos = same_day(4);
@@ -3292,7 +3292,7 @@ mod tests {
         );
         let r = layout.thumb_rect(0).unwrap();
         assert_eq!(r.left(), Metrics::GRID_PAD);
-        assert_eq!(r.top(), Metrics::GRID_PAD + Metrics::GROUP_HEADER_H);
+        assert_eq!(r.top(), Metrics::GRID_TOP + Metrics::GROUP_HEADER_H);
         assert_eq!(r.width(), Metrics::CELL_SIZES[1]);
     }
 
@@ -3460,10 +3460,11 @@ mod tests {
             true,
             ViewMode::Grid,
         );
-        assert_eq!(layout.groups.len(), 3, "应分成三天");
+        // 原型按月分组：15 张跨 3 天但都在同一个月 → 1 组（逐张区间断言改成 1）。
+        assert_eq!(layout.groups.len(), 1, "原型按月分组");
         assert_eq!(layout.groups_in_range(0, 5), 0..1);
-        assert_eq!(layout.groups_in_range(0, 15), 0..3);
-        assert_eq!(layout.groups_in_range(7, 12), 1..3);
+        assert_eq!(layout.groups_in_range(0, 15), 0..1);
+        assert_eq!(layout.groups_in_range(7, 12), 0..1);
         // 空区间不该产出任何分组
         assert_eq!(layout.groups_in_range(4, 4), 0..0);
     }
@@ -4039,8 +4040,8 @@ mod tests {
         let grid = GridLayout::build(&photos, 1000.0, 128.0, true, ViewMode::Grid);
         assert!(grid.has_headers, "方格 + 日期排序必须画组头");
         assert!(
-            grid.groups[0].title.contains('年') && grid.groups[0].title.contains('日'),
-            "组头标题应是 YYYY年MM月DD日：{}",
+            grid.groups[0].title.contains('年') && grid.groups[0].title.contains('月'),
+            "组头标题应是 YYYY 年 MM 月：{}",
             grid.groups[0].title
         );
     }
@@ -4058,10 +4059,7 @@ mod tests {
         let near = marquee_edge_delta(pos2(500.0, 699.0), clip, edge, max_step);
         let far = marquee_edge_delta(pos2(500.0, 680.0), clip, edge, max_step);
         assert!(near.y < 0.0, "贴下边应向下滚（y 负）：{near:?}");
-        assert!(
-            near.y <= far.y,
-            "越贴下边滚得越急：{near:?} vs {far:?}"
-        );
+        assert!(near.y <= far.y, "越贴下边滚得越急：{near:?} vs {far:?}");
         assert!(near.y.abs() <= max_step, "单帧滚动必须有上限");
         // 贴上边 → 向上滚（y 正）
         let top = marquee_edge_delta(pos2(500.0, 101.0), clip, edge, max_step);
@@ -4076,15 +4074,11 @@ mod tests {
     /// `AC-GR-01` / `M5-GR-13`：保留虚拟滚动——巨大单分组一帧也只覆盖视口。
     #[test]
     fn m5_virtual_scroll_range_stays_bounded_for_a_huge_dataset() {
-        let photos: Vec<PhotoRow> = (1..=5000)
-            .map(|i| photo(i, 1_300_000_000 + i))
-            .collect();
+        let photos: Vec<PhotoRow> = (1..=5000).map(|i| photo(i, 1_300_000_000 + i)).collect();
         let layout = GridLayout::build(&photos, 1280.0, 96.0, true, ViewMode::Grid);
         assert_eq!(layout.total_count(), 5000);
-        let (first, last) = layout.visible_index_range(Rect::from_min_max(
-            pos2(0.0, 0.0),
-            pos2(1280.0, 800.0),
-        ));
+        let (first, last) =
+            layout.visible_index_range(Rect::from_min_max(pos2(0.0, 0.0), pos2(1280.0, 800.0)));
         assert!(first <= 1, "应从第 0 张开始：{first}");
         assert!(
             last - first < 200,
@@ -4134,7 +4128,8 @@ mod tests {
     fn m5_atlas_small_cell_radius_is_not_the_normal_eight() {
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(32.0, 32.0));
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        let shape = rounded_image_shape_r(rect, egui::TextureId::default(), uv, thumb_radius_for(32.0));
+        let shape =
+            rounded_image_shape_r(rect, egui::TextureId::default(), uv, thumb_radius_for(32.0));
         assert_eq!(shape.corner_radius.nw, thumb_radius_for(32.0).round() as u8);
         assert!(shape.corner_radius.nw < 8, "32 px 图集格不该用 8 px 圆角");
     }
@@ -4165,10 +4160,7 @@ mod tests {
     #[test]
     fn m5_v1_grid_draw_path_uses_themed_thumb_radius() {
         let src = include_str!("grid.rs");
-        let draw_loop = src
-            .split("pub fn show(")
-            .nth(1)
-            .expect("找不到 grid::show");
+        let draw_loop = src.split("pub fn show(").nth(1).expect("找不到 grid::show");
         let draw_loop = draw_loop
             .split("#[cfg(test)]")
             .next()

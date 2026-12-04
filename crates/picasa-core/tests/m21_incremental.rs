@@ -88,11 +88,7 @@ fn startup_scan_only_thumbs_what_is_new_and_leaves_the_backlog_alone() {
             .set_thumb_state(*id, ThumbState::Pending)
             .unwrap();
     }
-    assert_eq!(
-        states(&lib).pending,
-        3,
-        "前置条件：3 张都应为待生成"
-    );
+    assert_eq!(states(&lib).pending, 3, "前置条件：3 张都应为待生成");
 
     // ---- 第二次扫描：目录里只多了一张新照片 ----
     touch_jpeg(&media, "brand-new.jpg");
@@ -123,8 +119,5 @@ fn startup_scan_only_thumbs_what_is_new_and_leaves_the_backlog_alone() {
     wait_idle(&board, Duration::from_secs(60));
 
     let retried = states(&lib);
-    assert_eq!(
-        retried.pending, 0,
-        "显式重试应当把那 3 张历史欠账都过一遍"
-    );
+    assert_eq!(retried.pending, 0, "显式重试应当把那 3 张历史欠账都过一遍");
 }
