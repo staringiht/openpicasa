@@ -96,6 +96,13 @@ pub enum CoreEvent {
         w: u32,
         h: u32,
         rgba: Vec<u8>,
+        /// 原图尺寸（摆正后、缩放前）。`w/h` 是已缩到 ≤2560 的纹理尺寸，
+        /// 两者之比就是 `tex_scale`——放大到 100% 时界面据此显示「已降采样」。
+        orig_w: u32,
+        orig_h: u32,
+        /// 直方图（M7-PERF-05：由 worker 在 512 px 预览上算好，UI 线程不再算）。
+        /// `None` 的老发送方仍能编译，UI 侧退回本地计算。
+        hist: Option<picasa_imaging::Histogram>,
     },
     /// 文件系统有变化（已去抖）
     FsChanged {

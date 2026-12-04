@@ -363,8 +363,39 @@ fn bench_dir(dir: &std::path::Path, n: usize) {
         failed
     );
     println!(
-        "| 查看器 → 1400 | p50 {:.1} ms / p95 {:.1} ms | 全解 + 缩放，未命中预取时的代价 |",
+        "| 查看器 → 1400（旧：全解 + 缩放） | p50 {:.1} ms / p95 {:.1} ms | 未命中预取时的旧代价 |",
         percentile(&mut view, 0.50),
         percentile(&mut view, 0.95)
     );
+
+    // M7-PERF-05：后台「解码 + 缩到 2560」一次做完，UI 线程只上传。
+    let mut scaled = Vec::new();
+    for path in files.iter().take(6) {
+        let t = Instant::now();
+        if let Ok(img) = picasa_imaging::decode_oriented(path) {
+            let small = picasa_imaging::resize_to_fit(&img, 2560);
+            assert!(small.width().max(small.height()) <= 2560);
+            scaled.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+    println!(
+        "| 查看器后台路径 → 2560（新） | p50 {:.1} ms / p95 {:.1} ms | 解码 + 缩放在 worker 里，UI 只上传 |",
+        percentile(&mut scaled, 0.50),
+        percentile(&mut scaled, 0.95)
+    );
+
+    // 拆开看「解码」与「缩放」各占多少（决定查看器纹理边长取 2048 还是 2560）。
+    if let Some(path) = files.first()
+        && let Ok(img) = picasa_imaging::decode_oriented(path)
+    {
+        let t = Instant::now();
+        let _ = picasa_imaging::resize_to_fit(&img, 2048);
+        let r2048 = t.elapsed().as_secs_f64() * 1000.0;
+        let t = Instant::now();
+        let _ = picasa_imaging::resize_to_fit(&img, 2560);
+        let r2560 = t.elapsed().as_secs_f64() * 1000.0;
+        println!(
+            "| 单张缩放 25 MP → 2048 / 2560 | {r2048:.0} / {r2560:.0} ms | 只算 resize；解码另计 |"
+        );
+    }
 }

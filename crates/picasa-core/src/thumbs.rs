@@ -6,6 +6,9 @@
 
 use crate::scanner::CoreEvent;
 use picasa_imaging::{THUMB_T0, THUMB_T1};
+
+/// 查看器后台解码的目标长边（M7-PERF-05）。与 UI 的 2560 纹理预算一致。
+pub const VIEWER_MAX_EDGE: u32 = 2560;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
@@ -90,12 +93,21 @@ impl ThumbService {
                         }
                     })
                 }
+                // M7-PERF-05：后台解码后**立刻缩到 2560**再交给 UI。
+                // UI 线程不再对 25 MP 原图做 resize（旧路径实测 56–95 ms/张，
+                // 每翻一页卡一次）。解码本身不变，省的是 UI 线程那一段。
                 JobKind::Viewer => picasa_imaging::decode_oriented(&job.path).map(|img| {
+                    let (orig_w, orig_h) = (img.width(), img.height());
+                    let small = picasa_imaging::resize_to_fit(&img, VIEWER_MAX_EDGE);
+                    let hist_src = picasa_imaging::resize_to_fit(&small, 512);
                     CoreEvent::FullImageReady {
                         photo_id: job.photo_id,
-                        w: img.width(),
-                        h: img.height(),
-                        rgba: img.into_raw(),
+                        w: small.width(),
+                        h: small.height(),
+                        rgba: small.into_raw(),
+                        orig_w,
+                        orig_h,
+                        hist: Some(picasa_imaging::histogram(&hist_src)),
                     }
                 }),
             };

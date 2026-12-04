@@ -316,7 +316,7 @@ pub struct OpenPicasaApp {
     ///
     /// 只在这一张被 `jump_to` 命中时**同步**上传，做到「翻页不黑屏」。
     /// 上限 `PREFETCH_CAP` 张，超出的直接丢弃（不缓存），控制内存。
-    viewer_prefetch: Vec<(i64, u32, u32, Vec<u8>)>,
+    viewer_prefetch: Vec<(i64, u32, u32, Vec<u8>, (u32, u32))>,
     /// 已经发出预取请求、还没回来的照片 id（避免重复排队）。
     viewer_prefetch_pending: std::collections::HashSet<i64>,
     /// 流式扫描期间累积的「目录 → 张数」。树在 `Done` 时才建，
@@ -2859,6 +2859,9 @@ impl OpenPicasaApp {
                     w,
                     h,
                     rgba,
+                    orig_w,
+                    orig_h,
+                    hist,
                 } => {
                     // 并排比较图先于主图判定（同一 JobKind::Viewer 通道）
                     if let Some(v) = self.viewer.as_mut()
@@ -2883,12 +2886,12 @@ impl OpenPicasaApp {
                     // M6 P0-1：预取回来的图不是当前这张 → 进缓存，等翻到它时零延迟上传。
                     if self.viewer.as_ref().and_then(|v| v.requested_id) != Some(photo_id) {
                         if self.viewer_prefetch_pending.remove(&photo_id) {
-                            self.push_prefetch(photo_id, w, h, rgba);
+                            self.push_prefetch(photo_id, w, h, rgba, (orig_w, orig_h));
                         }
                         continue;
                     }
                     self.viewer_prefetch_pending.remove(&photo_id);
-                    self.upload_viewer_texture(ctx, photo_id, w, h, rgba);
+                    self.upload_viewer_texture(ctx, photo_id, w, h, rgba, (orig_w, orig_h), hist);
                 }
                 // 终态事件（扫描跑完 / 索引被删）必须**立刻落屏**，不等 150 ms 节流：
                 // 这是用户判断"到底索引成没成"的那一眼，晚一帧他就去点别的了。
@@ -3384,11 +3387,12 @@ impl OpenPicasaApp {
         if let Some(pos) = self
             .viewer_prefetch
             .iter()
-            .position(|(id, _, _, _)| *id == row.id)
+            .position(|(id, _, _, _, _)| *id == row.id)
         {
-            let (id, w, h, rgba) = self.viewer_prefetch.remove(pos);
+            let (id, w, h, rgba, orig) = self.viewer_prefetch.remove(pos);
             self.viewer_prefetch_pending.remove(&id);
-            self.upload_viewer_texture(ctx, id, w, h, rgba);
+            // 预取缓存只存像素；直方图退回本地算（纹理已 ≤2560，512 预览只需 1–2 ms）。
+            self.upload_viewer_texture(ctx, id, w, h, rgba, orig, None);
         } else {
             let exif = self.exif_for(row.id);
             let direct = self.lib.direct_root.is_some();
@@ -3396,9 +3400,10 @@ impl OpenPicasaApp {
                 viewer::ensure_loaded(v, &row, &self.service, exif.as_ref(), direct);
             }
         }
-        // 预取左右邻居（各一张）。只预取、不等待；结果进缓存或被丢弃。
+        // M7-PERF-05：预取左右各 3 张（原来各 1 张）。按 2560 解码后单张
+        // ≈26 MB，6 张并发峰值约 156 MB，仍在 700 MB 预算内；命中率显著高于 ±1。
         let index = self.viewer.as_ref().map(|v| v.index).unwrap_or(0);
-        for off in [1isize, -1isize] {
+        for off in [1isize, 2isize, 3isize, -1isize, -2isize, -3isize] {
             let n = index as isize + off;
             if n < 0 || n >= self.lib.photos.len() as isize {
                 continue;
@@ -3406,7 +3411,7 @@ impl OpenPicasaApp {
             let Some(p) = self.lib.photos.get(n as usize) else {
                 continue;
             };
-            if self.viewer_prefetch.iter().any(|(id, _, _, _)| *id == p.id)
+            if self.viewer_prefetch.iter().any(|(id, _, _, _, _)| *id == p.id)
                 || self.viewer_prefetch_pending.contains(&p.id)
             {
                 continue;
@@ -3424,14 +3429,15 @@ impl OpenPicasaApp {
     ///
     /// 24 MP 的 RGBA 是 96 MB，两张就是 192 MB——再多就不值当，
     /// 宁可翻到这个邻居时重新解一次（不黑屏，只是慢半拍）。
-    fn push_prefetch(&mut self, photo_id: i64, w: u32, h: u32, rgba: Vec<u8>) {
+    fn push_prefetch(&mut self, photo_id: i64, w: u32, h: u32, rgba: Vec<u8>, orig: (u32, u32)) {
         const PREFETCH_CAP: usize = 2;
         const PREFETCH_MAX_PIXELS: u64 = 24 * 1024 * 1024;
         if w as u64 * h as u64 > PREFETCH_MAX_PIXELS {
             return;
         }
-        self.viewer_prefetch.retain(|(id, _, _, _)| *id != photo_id);
-        self.viewer_prefetch.push((photo_id, w, h, rgba));
+        self.viewer_prefetch
+            .retain(|(id, _, _, _, _)| *id != photo_id);
+        self.viewer_prefetch.push((photo_id, w, h, rgba, orig));
         while self.viewer_prefetch.len() > PREFETCH_CAP {
             self.viewer_prefetch.remove(0);
         }
@@ -3445,6 +3451,8 @@ impl OpenPicasaApp {
         w: u32,
         h: u32,
         rgba: Vec<u8>,
+        orig: (u32, u32),
+        hist: Option<picasa_imaging::Histogram>,
     ) {
         let Some(v) = self.viewer.as_mut() else {
             return;
@@ -3473,10 +3481,17 @@ impl OpenPicasaApp {
                 egui::ColorImage::from_rgba_unmultiplied(size, tex_img.as_raw()),
                 egui::TextureOptions::LINEAR,
             ));
-            v.tex_scale = scale;
-            v.original_size = (w, h);
-            let hist_src = picasa_imaging::resize_to_fit(&tex_img, 512);
-            v.histogram = Some(picasa_imaging::histogram(&hist_src));
+            // 纹理是 worker 缩到 ≤2560 的；`scale` 用于 100% 缩放的「已降采样」提示。
+            v.tex_scale = (scale * (w as f32 / orig.0.max(1) as f32))
+                .min(scale * (h as f32 / orig.1.max(1) as f32));
+            v.original_size = orig;
+            v.histogram = Some(match hist {
+                Some(h) => h,
+                None => {
+                    let hist_src = picasa_imaging::resize_to_fit(&tex_img, 512);
+                    picasa_imaging::histogram(&hist_src)
+                }
+            });
             v.loaded_id = Some(photo_id);
             if !v.user_zoomed {
                 v.fit_pending = true;
@@ -3651,7 +3666,7 @@ impl OpenPicasaApp {
                     continue;
                 }
                 if let Some(p) = self.lib.photos.get(n as usize) {
-                    if self.viewer_prefetch.iter().any(|(id, _, _, _)| *id == p.id)
+                    if self.viewer_prefetch.iter().any(|(id, _, _, _, _)| *id == p.id)
                         || self.viewer_prefetch_pending.contains(&p.id)
                     {
                         continue;
