@@ -2204,13 +2204,25 @@ impl OpenPicasaApp {
         self.mgmt_next_refresh = std::time::Instant::now();
     }
 
+    /// 关闭根目录 = 标 closed + 取消该根下在跑的索引任务（M7-IDX-P0-2）。
+    ///
+    /// 只关不取消的话，正在扫的 worker 会继续往这个根写照片——用户刚关掉的库
+    /// 自己又长出来，状态栏还写着「扫描中」。
+    fn close_root_and_cancel(&mut self, p: &std::path::Path) {
+        self.lib.close_root(p);
+        let n = self.index.cancel_tasks_under(p);
+        if n > 0 {
+            tracing::info!(n, path = %p.display(), "关闭根目录：已取消在跑任务");
+        }
+    }
+
     fn set_root_closed(&mut self, id: i64, closed: bool) {
         let Some(path) = self.mgmt.root_by_id(id).map(|r| r.path.clone()) else {
             return;
         };
         let p = std::path::Path::new(&path);
         if closed {
-            self.lib.close_root(p);
+            self.close_root_and_cancel(p);
         } else {
             self.lib.add_root(p);
         }
@@ -5418,7 +5430,7 @@ impl OpenPicasaApp {
                                     )
                                     .clicked()
                                 {
-                                    self.lib.close_root(std::path::Path::new(&path));
+                                    self.close_root_and_cancel(std::path::Path::new(&path));
                                     self.board.forget(&path);
                                     self.viewer = None;
                                     self.restore_scroll = Some(0.0);

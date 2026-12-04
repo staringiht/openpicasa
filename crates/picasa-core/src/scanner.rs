@@ -384,6 +384,36 @@ impl IndexService {
             .unwrap_or(0)
     }
 
+    /// 关闭某个根目录时调用（M7-IDX-P0-2）：把这个根下**还在跑**的任务落
+    /// `Cancelled` 终态，并把面板上的任务快照清掉。
+    ///
+    /// 旧行为只把根标成 closed，正在扫的 worker 仍会继续写入照片——用户刚关掉的
+    /// 根目录会「自己又长出图来」，而且状态栏还显示「扫描中」。返回取消的任务数。
+    pub fn cancel_tasks_under(&self, root: &std::path::Path) -> usize {
+        let root = std::path::PathBuf::from(crate::paths::canonical_string(root));
+        let Ok(db) = self.inner.db.lock() else {
+            return 0;
+        };
+        let Ok(intents) = db.unfinished_index_tasks() else {
+            return 0;
+        };
+        let mut n = 0;
+        for intent in intents {
+            let scope = std::path::Path::new(&intent.scope_path);
+            if !(scope == root.as_path() || scope.starts_with(&root)) {
+                continue;
+            }
+            if db
+                .cancel_index_task(intent.task_id, "根目录已关闭")
+                .unwrap_or(false)
+            {
+                self.inner.board.forget(&intent.scope_path);
+                n += 1;
+            }
+        }
+        n
+    }
+
     /// 删除索引数据（照片 / 缩略图 / 目录 / 任务记录），保留关注文件夹与排除规则。
     ///
     /// 在**后台线程**执行：删完可能是几十万行 + 需要下一轮 VACUUM 才有意义，
