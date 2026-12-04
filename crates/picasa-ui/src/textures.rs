@@ -22,6 +22,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::theme::Metrics;
 use picasa_core::perf::{FrameBudget, UPLOAD_SLOTS_INIT};
+
+/// 未解码 JPEG 的内存上限（M7-PERF-08）。一张 256 px 缩略图 JPEG 约 10–20 KB，
+/// 48 MB 能存 3000 张上下——远超一屏，又不会在快速翻页时无限涨。
+pub const L2_CAP_BYTES: usize = 48 * 1024 * 1024;
 use picasa_core::texbudget::TextureBudget;
 
 /// [`TextureCache::missing_state`] 的判定结果（见那里的文档）。
@@ -60,8 +64,12 @@ pub struct TextureCache {
     textures: HashMap<i64, TextureHandle>,
     /// 每张纹理的像素尺寸（egui 没有反查接口，只能自己记）
     sizes: HashMap<i64, egui::Vec2>,
-    /// 已到达但还没解码的 JPEG（省掉「一到达就解码」的 CPU 尖峰）
+    /// 已到达但还没解码的 JPEG（省掉「一到达就解码」的 CPU 尖峰）。
+    /// M7-PERF-08：有字节上限，超了按到达顺序丢最老的——否则快速翻几屏
+    /// 就会把整库 JPEG 全攒在内存里。
     bytes: HashMap<i64, Vec<u8>>,
+    l2_bytes: usize,
+    l2_order: VecDeque<i64>,
     lru: VecDeque<i64>,
     requested: HashSet<i64>,
     failed: HashSet<i64>,
@@ -90,6 +98,8 @@ impl TextureCache {
             textures: HashMap::new(),
             sizes: HashMap::new(),
             bytes: HashMap::new(),
+            l2_bytes: 0,
+            l2_order: VecDeque::new(),
             lru: VecDeque::new(),
             requested: HashSet::new(),
             failed: HashSet::new(),
@@ -120,6 +130,8 @@ impl TextureCache {
         self.textures.clear();
         self.sizes.clear();
         self.bytes.clear();
+        self.l2_bytes = 0;
+        self.l2_order.clear();
         self.lru.clear();
         self.requested.clear();
         self.failed.clear();
@@ -128,13 +140,30 @@ impl TextureCache {
     /// 后台生成的缩略图到了。
     pub fn insert_jpeg(&mut self, photo_id: i64, jpeg: Vec<u8>) {
         self.failed.remove(&photo_id);
-        self.bytes.insert(photo_id, jpeg);
+        let new_len = jpeg.len();
+        if let Some(old) = self.bytes.insert(photo_id, jpeg) {
+            self.l2_bytes = self.l2_bytes.saturating_sub(old.len());
+        } else {
+            self.l2_order.push_back(photo_id);
+        }
+        self.l2_bytes += new_len;
+        // 到达顺序淘汰：先进先出的够用了——解码总是拿「正要显示」的那张。
+        while self.l2_bytes > L2_CAP_BYTES {
+            let Some(front) = self.l2_order.pop_front() else {
+                break;
+            };
+            if let Some(b) = self.bytes.remove(&front) {
+                self.l2_bytes = self.l2_bytes.saturating_sub(b.len());
+            }
+        }
         self.requested.remove(&photo_id);
     }
 
     pub fn mark_failed(&mut self, photo_id: i64) {
         self.failed.insert(photo_id);
-        self.bytes.remove(&photo_id);
+        if let Some(b) = self.bytes.remove(&photo_id) {
+            self.l2_bytes = self.l2_bytes.saturating_sub(b.len());
+        }
         self.requested.remove(&photo_id);
         if let Some(t) = self.textures.remove(&photo_id) {
             drop(t);
@@ -206,6 +235,7 @@ impl TextureCache {
 
         // ① 内存里已有 JPEG：解码 + 上传
         if let Some(bytes) = self.bytes.remove(&row.id) {
+            self.l2_bytes = self.l2_bytes.saturating_sub(bytes.len());
             match decode_jpeg(&bytes) {
                 Some(img) => {
                     self.upload(ctx, row.id, img);
@@ -449,5 +479,19 @@ mod tests {
             get_thumb < early_return,
             "在读完 BLOB 之前就返回 CloudOnly，会把导入包里已有的缩略图挡掉"
         );
+    }
+
+    /// M7-PERF-08：L2（未解码 JPEG）有字节上限，最老的先丢。
+    #[test]
+    fn l2_cache_drops_oldest_bytes_over_cap() {
+        let mut cache = TextureCache::with_budget(TextureBudget::from_physical_memory(4096));
+        let one_mb = vec![0u8; 1024 * 1024];
+        for i in 0..80 {
+            cache.insert_jpeg(i, one_mb.clone());
+        }
+        assert!(cache.l2_bytes <= L2_CAP_BYTES, "字节账不能超上限");
+        assert!(cache.bytes.len() < 80, "超上限时必须真的丢图");
+        assert!(cache.bytes.contains_key(&79), "最新到达的那张不能先丢");
+        assert!(!cache.bytes.contains_key(&0), "最早到达的那张应当被淘汰");
     }
 }
