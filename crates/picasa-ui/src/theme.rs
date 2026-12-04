@@ -440,7 +440,9 @@ impl Theme {
             } else {
                 rgb(s.ink)
             },
-            sidebar_section_text: rgb(s.faint),
+            // M7-UI-06：分组标题从 faint 提到 muted——亮色下 faint(#A1A1AA) 对 #F5F5F5
+            // 只有 ≈2.2:1，读起来像被禁用；muted(#71717A) ≈4.9:1，过 WCAG AA 正文线。
+            sidebar_section_text: rgb(s.muted),
             seg_active_orange: accent_soft,
             thumb_shadow: egui::Shadow {
                 offset: [0, 1],

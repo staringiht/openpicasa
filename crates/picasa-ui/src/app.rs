@@ -7464,6 +7464,11 @@ impl eframe::App for OpenPicasaApp {
         {
             self.open_viewer(idx);
         }
+        if let Some(cap) = &mut self.capture
+            && cap.take_settings_request()
+        {
+            self.settings_open = true;
+        }
         if let Some(cap) = &mut self.capture {
             cap.tick(&ctx);
         }

@@ -1449,6 +1449,9 @@ pub fn show(
             }
         }
 
+        // M7-UI-02：文件名只在「悬停或选中」时显示（定稿原型 §S1）。旧实现常显，
+        // 一屏几十行文件名把照片本身压成次要信息；布局仍预留文件名带，避免悬停跳行。
+        let mut name_hover: Option<usize> = None;
         for index in first..last {
             let Some(row) = photos.get(index) else {
                 continue;
@@ -1462,6 +1465,9 @@ pub fn show(
             }
             let is_sel = selection.contains(&row.id);
             let is_current = current_index == Some(index);
+            if ui.rect_contains_pointer(rect) {
+                name_hover = Some(index);
+            }
             // ---- 悬停放大（用户 2026-11-25：悬停不再画蓝框，改成图片轻微放大）----
             // 必须在画图**之前**拿到，才能把放大施加到贴图矩形上。
             // 选中态不放大：这样「变大」只表示悬停，「有环 + 徽标 + 投影」只表示选中，
@@ -1747,7 +1753,9 @@ pub fn show(
             }
 
             // ---- 文件名（像素校准：定稿效果图 = 居中、近黑、比旧值大一号）----
-            if let Some(fr) = layout.filename_rect(index) {
+            // M7-UI-02：常显 → 悬停 / 选中才显示。
+            let name_visible = selection.contains(&row.id) || name_hover == Some(index);
+            if let Some(fr) = layout.filename_rect(index).filter(|_| name_visible) {
                 let fr = fr.translate(origin.to_vec2());
                 let font = FontId::new(Metrics::FILENAME_FONT_SIZE, egui::FontFamily::Proportional);
                 // 宽度不能按「字符数 × 平均字宽」估：中文一个字约 11px、拉丁约 6px，

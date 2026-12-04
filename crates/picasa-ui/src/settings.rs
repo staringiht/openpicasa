@@ -82,10 +82,10 @@ pub fn show(
         .open(open)
         .collapsible(false)
         .resizable(false)
-        .default_width(440.0)
+        .default_width(560.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ctx, |ui| {
-            ui.set_width(440.0);
+            ui.set_width(560.0);
             ui.add_space(4.0);
 
             // ---- 外观（亮色 / 暗色 / 跟随系统）----
@@ -150,15 +150,22 @@ pub fn show(
             }
             ui.add_space(8.0);
 
-            // §11 #10：设置页其余段落待确认，本轮不放占位段落（不留空标题）。
+            // M7-UI-01：把「待确认」占位换成真实的关于段——界面上不许出现
+            // 开发期草稿文案，版本号是编译期常量，不会撒谎。
             ui.separator();
+            section(ui, theme, "关于");
             ui.label(
-                RichText::new("更多设置项待确认（帮助等在后续版本补齐）。")
-                    .size(11.0)
-                    .color(theme.text_disabled),
+                RichText::new(format!("OpenPicasa {}", env!("CARGO_PKG_VERSION")))
+                    .size(12.5)
+                    .color(theme.text_primary),
+            );
+            ui.label(
+                RichText::new("本地优先的照片索引与查看器 · MIT / Apache-2.0 双许可")
+                    .size(11.5)
+                    .color(theme.text_secondary),
             );
             // 末行离弹窗下沿只有 ~4px（实测截图），补一点底部留白，避免看起来被裁掉。
-            ui.add_space(6.0);
+            ui.add_space(10.0);
         });
     action
 }

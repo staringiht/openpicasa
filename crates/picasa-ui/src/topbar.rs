@@ -279,8 +279,9 @@ pub fn show(
     // （在 245 窗体上得 230，实测原型 y=83 整行 230，连侧栏上方那一段也有）。
     // 第十三轮曾把这条线整条删掉——那是因为当时画的是 190 灰的 `toolbar_border`，
     // 与原型这条极淡的界不是一回事；这里按原型的淡线还原。
+    // M7-UI-06：暗色下 `BLACK` 画在黑顶上等于没画——分隔线必须比底色亮。
     let line_color = if theme.dark {
-        Color32::BLACK
+        Color32::from_rgba_unmultiplied(255, 255, 255, 22)
     } else {
         Color32::from_rgba_unmultiplied(0, 0, 0, 15)
     };

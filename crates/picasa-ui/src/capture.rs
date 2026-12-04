@@ -34,6 +34,9 @@ pub struct Capture {
     /// `OPENPICASA_SCREENSHOT_VIEWER=<index>`：截图前先打开查看器（验收 A-5 用）。
     viewer: Option<usize>,
     viewer_opened: bool,
+    /// `OPENPICASA_SCREENSHOT_SETTINGS=1`：截图前打开设置弹窗（UI-01 验收用）。
+    settings: bool,
+    settings_opened: bool,
 }
 
 impl Capture {
@@ -47,6 +50,9 @@ impl Capture {
         let viewer = std::env::var("OPENPICASA_SCREENSHOT_VIEWER")
             .ok()
             .and_then(|s| s.parse::<usize>().ok());
+        let settings = std::env::var("OPENPICASA_SCREENSHOT_SETTINGS")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
         Some(Self {
             path: PathBuf::from(path),
             warmup,
@@ -54,6 +60,8 @@ impl Capture {
             requested: false,
             viewer,
             viewer_opened: false,
+            settings,
+            settings_opened: false,
         })
     }
 
@@ -66,6 +74,15 @@ impl Capture {
             return Some(i);
         }
         None
+    }
+
+    /// 截图模式是否要先打开设置弹窗（只返回一次）。
+    pub fn take_settings_request(&mut self) -> bool {
+        if self.settings && !self.settings_opened {
+            self.settings_opened = true;
+            return true;
+        }
+        false
     }
 
     /// 每帧调用一次。返回 `true` 表示「还没到位，需要继续出帧」。

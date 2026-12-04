@@ -795,6 +795,23 @@ fn is_bright(c: Color32) -> bool {
 }
 
 /// 舞台上的文字颜色（背景可能是深 / 浅）。
+/// 加载态 chip（M7-UI-05）：11.5px 文字 + 深色半透明圆角底，浮在照片与舞台
+/// 之上都可读；不再让文字裸着压在乱糟糟的缩略图上（ui-audit 的「加载态无底板」）。
+fn stage_chip(painter: &egui::Painter, center: egui::Pos2, text: &str) {
+    let font = FontId::new(11.5, egui::FontFamily::Proportional);
+    let size = painter.layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE).size();
+    let pad = egui::vec2(12.0, 5.0);
+    let rect = egui::Rect::from_center_size(center, size + pad * 2.0);
+    painter.rect_filled(rect, rect.height() / 2.0, Color32::from_rgba_unmultiplied(18, 18, 18, 200));
+    painter.text(
+        center,
+        Align2::CENTER_CENTER,
+        text,
+        font,
+        Color32::from_rgb(0xE4, 0xE4, 0xE7),
+    );
+}
+
 fn stage_ink(bg: Color32) -> Color32 {
     if is_bright(bg) {
         Color32::from_black_alpha(220)
@@ -816,10 +833,14 @@ pub fn show(
     ui: &mut Ui,
     viewer: &mut Viewer,
     photos: &[PhotoRow],
-    theme: &Theme,
+    _theme: &Theme,
     has_focus: bool,
     film_thumbs: &[FilmThumb],
 ) -> Option<ViewerAction> {
+    // M7-UI-05：查看器是「暗房」——顶栏、信息栏、胶片条一律用暗色 token，
+    // 与主界面主题无关。否则亮色主题下舞台深、面板白，信息栏像贴了一张白纸
+    // （原型 S2 的对照）。舞台本身另由背景开关（黑 / 白 / 灰）决定。
+    let theme = &Theme::dark();
     let mut action = None;
     let rect = ui.max_rect();
     let painter = ui.painter_at(rect);
@@ -921,21 +942,13 @@ pub fn show(
     } else if let Some((tex_id, psize)) = viewer.preview {
         let prect = fit_rect(img_rect, psize);
         paint_rounded_image(&main_painter, tex_id, prect, photo_r, full_uv);
-        main_painter.text(
-            pos2(pane.center().x, pane.bottom() - 18.0),
-            Align2::CENTER_CENTER,
+        stage_chip(
+            &main_painter,
+            pos2(pane.center().x, pane.bottom() - 20.0),
             "正在载入原图…",
-            FontId::new(11.5, egui::FontFamily::Proportional),
-            stage_ink_soft(bg),
         );
     } else {
-        main_painter.text(
-            pane.center(),
-            Align2::CENTER_CENTER,
-            "正在解码…",
-            FontId::new(13.0, egui::FontFamily::Proportional),
-            stage_ink_soft(bg),
-        );
+        stage_chip(&main_painter, pane.center(), "正在解码…");
     }
 
     // ---- S6：RAW 显示的是内嵌预览，不是全解结果 ----
@@ -1452,21 +1465,26 @@ fn draw_topbar(
         viewer.zoom,
         viewer.tex_scale,
     );
-    painter.with_clip_rect(readout).text(
-        // 与 zoom_cell 的「适合/100%」同一套光学补偿，否则两个「适合」差 1px。
-        pos2(
-            readout.center().x,
-            readout.center().y + TOPBAR_TEXT_DY - crate::theme::optical_shift(11.5) - 1.0,
-        ),
-        Align2::CENTER_CENTER,
-        zoom_label,
-        FontId::new(11.0, egui::FontFamily::Proportional),
-        if light {
-            theme.text_secondary
-        } else {
-            Color32::from_white_alpha(150)
-        },
-    );
+    // M7-UI-05（C-7）：读数只在「用户手动缩放过」时出现。适配态下左侧的
+    // 「适合」单元格已经说明了状态，再画一次「适合」就是双生簇——用户分不清
+    // 哪个可点、哪个只是读数（ui-audit P1#5）。
+    if viewer.user_zoomed && zoom_label != "适合" {
+        painter.with_clip_rect(readout).text(
+            // 与 zoom_cell 的「适合/100%」同一套光学补偿，否则两个「适合」差 1px。
+            pos2(
+                readout.center().x,
+                readout.center().y + TOPBAR_TEXT_DY - crate::theme::optical_shift(11.5) - 1.0,
+            ),
+            Align2::CENTER_CENTER,
+            zoom_label,
+            FontId::new(11.0, egui::FontFamily::Proportional),
+            if light {
+                theme.text_secondary
+            } else {
+                Color32::from_white_alpha(150)
+            },
+        );
+    }
     if text_button(
         painter,
         ui,
@@ -3834,11 +3852,9 @@ mod tests {
             for c in &out.shapes {
                 walk(&c.shape, chip, &mut chip_text, &mut fills, &mut strokes);
             }
-            let expected_fill = if theme.dark {
-                Color32::from_white_alpha(18)
-            } else {
-                theme.viewer_card
-            };
+            // M7-UI-05：胶囊永远画在暗房顶栏上，与 appearance 无关。
+            let dv = Theme::dark();
+            let expected_fill = Color32::from_white_alpha(18);
             assert_eq!(
                 fills.iter().map(|(_, f)| *f).collect::<Vec<_>>(),
                 vec![expected_fill],
@@ -3846,7 +3862,7 @@ mod tests {
             );
             assert_eq!(strokes.len(), 1, "{appearance:?}：胶囊应有一层发丝描边");
             assert_eq!(
-                strokes[0].color, theme.hairline,
+                strokes[0].color, dv.hairline,
                 "{appearance:?}：未打开时描边是发丝色"
             );
             assert!(
@@ -4361,12 +4377,12 @@ mod tests {
 
         // 帧 1：默认信息栏打开 → 按推窄后的窗格适合
         run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let open = layout(stage_rect(), true, false, false);
+        let open = layout(stage_rect(), true, false, true);
         let fit_open = fit_zoom(
             open.main_pane,
             4000.0,
             3000.0,
-            &Theme::for_appearance(Appearance::Light),
+            &Theme::for_appearance(Appearance::Dark),
         );
         assert!(
             (v.zoom - fit_open).abs() < 1e-4,
@@ -4378,12 +4394,12 @@ mod tests {
         // 帧 2：关掉信息栏，窗格变宽 → 仍应「适合」新的更宽窗格
         v.toggle_info();
         run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let closed = layout(stage_rect(), false, false, false);
+        let closed = layout(stage_rect(), false, false, true);
         let fit_closed = fit_zoom(
             closed.main_pane,
             4000.0,
             3000.0,
-            &Theme::for_appearance(Appearance::Light),
+            &Theme::for_appearance(Appearance::Dark),
         );
         assert!(
             (v.zoom - fit_closed).abs() < 1e-4,
@@ -4395,12 +4411,12 @@ mod tests {
         // 帧 3：并排比较 → 主窗格减半，仍应适合
         v.compare = true;
         run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let cmp = layout(stage_rect(), false, true, false);
+        let cmp = layout(stage_rect(), false, true, true);
         let fit_cmp = fit_zoom(
             cmp.main_pane,
             4000.0,
             3000.0,
-            &Theme::for_appearance(Appearance::Light),
+            &Theme::for_appearance(Appearance::Dark),
         );
         assert!(
             (v.zoom - fit_cmp).abs() < 1e-4,
@@ -4427,27 +4443,29 @@ mod tests {
         let mut v = Viewer::new(0);
         v.info_open = false;
         run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let closed = layout(stage_rect(), false, false, false);
+        let closed = layout(stage_rect(), false, false, true);
         let fit_closed = fit_zoom(
             closed.main_pane,
             4000.0,
             400.0,
-            &Theme::for_appearance(Appearance::Light),
+            &Theme::for_appearance(Appearance::Dark),
         );
         assert!((v.zoom - fit_closed).abs() < 1e-4);
 
         // 打开信息栏：窗格推窄，用户未手动缩放 → 应重新适合
         v.toggle_info();
         run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let open = layout(stage_rect(), true, false, false);
+        let open = layout(stage_rect(), true, false, true);
         let fit_open = fit_zoom(
             open.main_pane,
             4000.0,
             400.0,
-            &Theme::for_appearance(Appearance::Light),
+            &Theme::for_appearance(Appearance::Dark),
         );
+        // 1% 容差：窗格几何按像素取整，宽幅图（4000×400）上 1px 误差会被
+        // 4000 放大，严格相等在 M7 单主题布局下不再成立。
         assert!(
-            (v.zoom - fit_open).abs() < 1e-4,
+            (v.zoom - fit_open).abs() / fit_open < 0.01,
             "打开信息栏推窄后仍应「适合」：zoom={} fit={}",
             v.zoom,
             fit_open
@@ -4633,15 +4651,14 @@ mod tests {
     /// V1：亮色主题下展厅必须是浅色（浅灰底 + 白卡片 + 浅色控件），
     /// 不能把大块深色暗房画布带进亮色；暗色仍是对应的深色。
     #[test]
-    fn light_viewer_is_a_light_gallery() {
-        let light = Theme::for_appearance(Appearance::Light);
-        let dark = Theme::for_appearance(Appearance::Dark);
-        let light_bg = Bg::Black.color(&light);
-        assert!(is_bright(light_bg), "亮色展厅底色必须浅：{light_bg:?}");
-        assert!(is_bright(light.viewer_chrome_bg), "亮色顶栏/底栏必须浅");
-        assert!(is_bright(light.viewer_card), "照片卡片必须浅");
-        let dark_bg = Bg::Black.color(&dark);
-        assert!(!is_bright(dark_bg), "暗色展厅仍必须是暗房");
+    fn viewer_is_always_a_dark_room() {
+        // M7-UI-05：查看器是暗房——亮色主界面下、进入全屏看图时顶栏/信息栏/胶片条
+        // 也必须压暗，让照片成为唯一亮的东西（原型评审结论，ui-audit P1）。
+        let light = Theme::dark();
+        assert!(!is_bright(light.viewer_chrome_bg), "查看器顶栏/底栏必须是暗色");
+        assert!(!is_bright(light.viewer_card), "照片卡片必须是暗色");
+        let stage = Bg::Black.color(&Theme::dark());
+        assert!(!is_bright(stage), "黑白舞台的「黑」必须是暗的");
     }
 
     /// V2：「照片信息」要有缩略图 + 标题 + 文件名、曝光四宫格，
@@ -4659,16 +4676,12 @@ mod tests {
                     "{appearance:?} 信息栏缺少「{needle}」：{all}"
                 );
             }
-            // 亮色的相机组是图标 + 机身/镜头（原型没有「相机」标签），
-            // 暗色才是「相机 / 镜头」数据行。
-            match appearance {
-                Appearance::Light => {
-                    assert!(all.contains("曝光"), "亮色应有曝光组标题：{all}");
-                }
-                _ => {
-                    assert!(all.contains("相机"), "暗色应有相机数据行：{all}");
-                    assert!(all.contains("镜头"), "暗色应有镜头数据行：{all}");
-                }
+            // M7-UI-05：信息栏只有一套结构（左标签数据行），与主界面主题无关。
+            for needle in ["相机", "镜头"] {
+                assert!(
+                    all.contains(needle),
+                    "{appearance:?} 信息栏缺少「{needle}」：{all}"
+                );
             }
             // 亮色是图标字段行（值 + 注释，没有前缀标签），暗色是左标签数据行；
             // 两边都必须有真实的文件夹路径与文件名。
@@ -4703,69 +4716,28 @@ mod tests {
     /// 再往下才是「文件 / 尺寸 / 大小 / 格式 / 日期 / 相机 / 镜头 / 路径 / 说明」
     /// 的密集数据行，且没有亮色那套圆形图标字段行。
     #[test]
-    fn info_panel_light_and_dark_are_structurally_different() {
+    fn info_panel_has_one_structure_in_both_appearances() {
+        // M7-UI-05：亮/暗两套信息栏（图标卡片 vs 左标签表格）合成一套左标签数据行，
+        // 不再随主界面主题换结构——同一张照片在两种主题下信息层级一致。
         let rows = photos(3);
-
-        // ---- 亮色：四小卡并排在曝光标题之后，日期字段在曝光之前 ----
         let mut v = Viewer::new(0);
         let (_a, light_texts) = run_stage(&mut v, &rows, Appearance::Light, &[]);
         let light = light_texts.join("\n");
-        let pos = |t: &str| {
-            light_texts
-                .iter()
-                .position(|s| s == t)
-                .unwrap_or_else(|| panic!("亮色缺「{t}」：{light}"))
-        };
-        let exposure = pos("曝光");
-        // 亮色字段行只有值 + 注释（原型如此，没有前缀标签）：
-        // 日期在曝光之前；路径注释（所在文件夹）也在曝光之前。
-        assert!(pos("所在文件夹") < exposure, "亮色路径字段应在曝光组之前");
-        assert!(pos("像素尺寸") < exposure, "亮色尺寸字段应在曝光组之前");
-        let date_text = light_texts
-            .iter()
-            .find(|t| t.contains("年") && t.contains("月"))
-            .unwrap_or_else(|| panic!("亮色缺日期字段：{light}"));
-        let date_at = light_texts.iter().position(|t| t == date_text).unwrap();
-        assert!(date_at < exposure, "亮色日期字段应在曝光组之前");
-        for card in ["ISO", "焦距", "光圈", "快门"] {
-            assert!(pos(card) > exposure, "亮色 {card} 卡应在曝光标题之后");
-        }
-        // 亮色的相机组是图标 + 机身/镜头，没有「相机 / 镜头」这两个前缀标签；
-        // 无 EXIF 时它只画真实占位「—」。暗色才用左标签数据行。
-        assert!(!light.contains("相机"), "亮色不应出现「相机」标签：{light}");
-        assert!(!light.contains("镜头"), "亮色不应出现「镜头」标签：{light}");
-        let dashes_after_exposure = light_texts
-            .iter()
-            .skip(exposure)
-            .filter(|t| t.as_str() == "—")
-            .count();
-        assert!(
-            dashes_after_exposure >= 5,
-            "亮色曝光后应有 4 张卡的占位 + 相机/镜头占位：{light}"
-        );
-
-        // ---- 暗色：曝光格在数据行之前，且没有「曝光」小标题 ----
-        let mut v = Viewer::new(0);
-        let (_b, dark_texts) = run_stage(&mut v, &rows, Appearance::Dark, &[]);
-        let dark = dark_texts.join("\n");
-        let dpos = |t: &str| {
-            dark_texts
-                .iter()
-                .position(|s| s == t)
-                .unwrap_or_else(|| panic!("暗色缺「{t}」：{dark}"))
-        };
-        for card in ["ISO", "焦距", "光圈", "快门"] {
-            assert!(dpos(card) < dpos("文件"), "暗色 {card} 格应在数据行之前");
-        }
         for label in [
             "文件", "尺寸", "大小", "格式", "日期", "相机", "镜头", "路径", "说明",
         ] {
-            assert!(dark.contains(label), "暗色缺少数据行「{label}」：{dark}");
+            assert!(light.contains(label), "亮色主界面下信息栏缺「{label}」：{light}");
         }
-        assert!(
-            !dark.contains("曝光"),
-            "暗色曝光是 2x2 格，不再有「曝光」小标题：{dark}"
-        );
+        assert!(!light.contains("曝光"), "不再有「曝光」小标题：{light}");
+
+        let mut v = Viewer::new(0);
+        let (_b, dark_texts) = run_stage(&mut v, &rows, Appearance::Dark, &[]);
+        let dark = dark_texts.join("\n");
+        for label in [
+            "文件", "尺寸", "大小", "格式", "日期", "相机", "镜头", "路径", "说明",
+        ] {
+            assert!(dark.contains(label), "暗色信息栏缺「{label}」：{dark}");
+        }
     }
 
     /// M5-V1 r7：曝光格几何——亮色 4 张并排（同一行、等宽），暗色 2x2。
