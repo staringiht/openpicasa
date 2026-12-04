@@ -56,7 +56,8 @@ fn main() {
     }
 
     let dir = tempfile::tempdir().expect("tempdir");
-    let files = make_jpegs(dir.path(), photos);
+    // 纹理段要 36 张；不足时多造几张，不影响前面几段的数字（那段只用前 photos 张）。
+    let files = make_jpegs(dir.path(), photos.max(36));
 
     println!("| 指标 | 值 | 说明 |");
     println!("| --- | --- | --- |");
@@ -153,6 +154,80 @@ fn main() {
         "| 编辑台预览（5 条指令 → 1400） | p50 {:.0} ms | 每次改滑杆都要付一次 |",
         percentile(&mut tprev, 0.50)
     );
+
+    // ---- 7. UI 线程纹理填充（M7-PERF-01）----
+    //
+    // 栅格每帧最多解 3 张（TEX_UPLOAD_PER_FRAME）。这里不建窗口，只用
+    // `egui::Context` + `TextureCache` 复现「一帧里那 3 次 get() 的 UI 线程代价」：
+    // 它是滚动/首屏卡顿的直接来源（docs/30 §3.1 A-3）。
+    {
+        let n = files.len().min(36);
+        if n > 0 {
+            let thumbs: Vec<(i64, picasa_db::ThumbBuf)> = rowsv
+                .iter()
+                .take(n)
+                .zip(files.iter())
+                .map(|(row, path)| {
+                    let (data, w, h) = picasa_imaging::thumb_from_file(path, 256).expect("thumb");
+                    (
+                        row.id,
+                        picasa_db::ThumbBuf {
+                            w: w as i64,
+                            h: h as i64,
+                            format: 0,
+                            data,
+                        },
+                    )
+                })
+                .collect();
+            for (id, buf) in &thumbs {
+                db.put_thumb(*id, 0, buf).expect("put thumb");
+            }
+
+            let ctx = eframe::egui::Context::default();
+            let (tx, _rx) = std::sync::mpsc::channel();
+            let service = picasa_core::ThumbService::new(tx);
+            let mut cache = picasa_ui::textures::TextureCache::new();
+
+            // 冷填充：每帧 3 张，复现 TEX_UPLOAD_PER_FRAME=3 的节奏。
+            let mut frame_ms: Vec<f64> = Vec::new();
+            let mut one_ms: Vec<f64> = Vec::new();
+            let mut served = 0usize;
+            while served < n {
+                let t = Instant::now();
+                let mut budget = 3usize;
+                for _ in 0..3 {
+                    if served >= n {
+                        break;
+                    }
+                    let row = &rowsv[served];
+                    let t1 = Instant::now();
+                    let _ = cache.get(&ctx, &db, &service, row, &mut budget);
+                    one_ms.push(t1.elapsed().as_secs_f64() * 1000.0);
+                    served += 1;
+                }
+                frame_ms.push(t.elapsed().as_secs_f64() * 1000.0);
+            }
+
+            // 命中路径：同一帧里再看 36 张全命中的代价。
+            let t = Instant::now();
+            for row in rowsv.iter().take(n) {
+                let mut budget = 999usize;
+                let _ = cache.get(&ctx, &db, &service, row, &mut budget);
+            }
+            let warm_ms = t.elapsed().as_secs_f64() * 1000.0;
+
+            println!(
+                "| UI 线程冷填充（每帧 3 张解码+上传） | p50 {:.1} ms / p95 {:.1} ms | n={n} 张，单张 p50 {:.1} ms |",
+                percentile(&mut frame_ms, 0.50),
+                percentile(&mut frame_ms, 0.95),
+                percentile(&mut one_ms, 0.50)
+            );
+            println!(
+                "| UI 线程命中 36 张（同帧） | {warm_ms:.2} ms | 缓存全命中时每帧的查表代价 |"
+            );
+        }
+    }
 
     drop(db);
     std::fs::remove_dir_all(dir.path()).ok();
