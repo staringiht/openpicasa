@@ -845,6 +845,16 @@ impl OpenPicasaApp {
                 app.index_mgr.io.last_import = Some(summary);
             }
         }
+        // M7-IDX-11：先收尾上一次进程留下的一次性任务幽灵行（kind=4/5 不自动续跑），
+        // 再数可续跑任务。否则回填/校验被中断时那一行会永远停在 Running，
+        // 诊断页上成为一条谁也结束不了的「进行中」。
+        if let Ok(db) = app.lib.db() {
+            match db.reconcile_stale_one_shot_tasks() {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(n, "已把上次进程留下的一次性任务标为中断"),
+                Err(e) => tracing::warn!(error = %e, "收尾一次性任务失败（不阻塞启动）"),
+            }
+        }
         // ⚠️ 诊断开关：`OPENPICASA_NO_STARTUP_SCAN=1` 时**启动不扫盘**。
         //
         // 存在的理由：25.9 万张 / 4330 目录 / exFAT USB 的库上，启动扫描要跑十几分钟，
@@ -7437,7 +7447,7 @@ impl eframe::App for OpenPicasaApp {
         self.lib.save_prefs();
     }
 
-    fn on_exit(&mut self) {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.index.stop();
         // M22-PERF-04：退出前把 ANALYZE 结果落进 sqlite_stat1，下次启动不必重跑。
         // 失败无所谓——只是少一点查询计划优化，不能因此拦住退出。

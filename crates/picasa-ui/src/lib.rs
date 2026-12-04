@@ -73,6 +73,8 @@ pub fn run() -> eframe::Result {
 
     let native_options = eframe::NativeOptions {
         viewport: viewport_builder(),
+        // M7-PERF-02：换 glow 渲染后端，窗口初始化从 ~400 ms 降到 ~170 ms 量级。
+        renderer: eframe::Renderer::Glow,
         // 02 §5.2.2 方案 ①：把 eframe 的 UI 状态指到 Preferences 侧，
         // 不和索引库混在同一个目录语义里。
         persistence_path: Some(paths.ui_state_file()),

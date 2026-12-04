@@ -267,6 +267,28 @@ impl Db {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
+    /// M7-IDX-11：启动时收尾「一次性任务」的幽灵行。
+    ///
+    /// `kind = 4/5`（宽高回填 / 启动校验）是会话内一次性批次：它们不在
+    /// `resumable_index_tasks()` 的续跑范围内，进程被杀或被盘不在打断后，
+    /// 也没有任何路径把 `index_tasks` 行写进终态——实测真实库留下过一条
+    /// `kind=4, status=1, processed=0, started_at=2026-11-13` 的行，永远不会结束。
+    ///
+    /// 这里统一标成 `Unreachable` + `error_code = "interrupted"`：下次回填服务
+    /// 会按「未完成」逻辑复用并重开一轮，界面与诊断页不再看到假「进行中」。
+    /// 只动 `kind NOT IN (0,1,2,3)`，那四类由 `resumable_index_tasks()` 真正续跑。
+    pub fn reconcile_stale_one_shot_tasks(&self) -> Result<usize> {
+        let n = self.conn.execute(
+            "UPDATE index_tasks
+             SET status = ?1, error_code = 'interrupted', finished_at = strftime('%s','now')
+             WHERE status IN (0,1,2,5)
+               AND cancel_reason IS NULL
+               AND kind NOT IN (0,1,2,3)",
+            params![TaskStatus::Unreachable.code()],
+        )?;
+        Ok(n)
+    }
+
     /// 面板快照用的「全部未完成单根任务」：暂停的 + 可续跑的，但不含已取消。
     pub fn unfinished_index_tasks(&self) -> Result<Vec<TaskIntent>> {
         let mut st = self.conn.prepare(&format!(

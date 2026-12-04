@@ -458,3 +458,55 @@ fn startup_resume_count_excludes_user_paused_and_cancelled_tasks() {
         "两个口径必须能区分，否则启动 toast 会多报"
     );
 }
+
+/// M7-IDX-11：一次性任务（kind=4/5：回填尺寸 / 启动校验）被中断后不能留下
+/// 永远「进行中」的幽灵行；可续跑的四类（0..3）原样保留，等续跑逻辑接手。
+#[test]
+fn reconcile_closes_ghost_one_shot_rows_and_keeps_resumable_ones() {
+    let (_tmp, db) = fresh_db();
+
+    // 真实库的那条：kind=4、root 为空、scope "/"、起跑后再没人结束它。
+    let ghost = db.create_task(None, "/", TaskKind::DimsBackfill).unwrap();
+    db.set_task_status(ghost, TaskStatus::Scanning, None).unwrap();
+
+    let live = db
+        .begin_index_task(None, "/photos", TaskKind::FirstScan, TaskScopeKind::Root)
+        .unwrap();
+    db.set_task_status(live, TaskStatus::Scanning, None).unwrap();
+
+    assert_eq!(
+        db.reconcile_stale_one_shot_tasks().unwrap(),
+        1,
+        "只收尾一次性任务，不碰可续跑的四类"
+    );
+    assert_eq!(
+        db.reconcile_stale_one_shot_tasks().unwrap(),
+        0,
+        "已终态的行不会再被改一次（幂等）"
+    );
+
+    let intents = db.task_intents_for_scope("/").unwrap();
+    assert_eq!(intents.len(), 1, "scope=/ 只有那条回填任务");
+    assert_eq!(
+        intents[0].status,
+        TaskStatus::Unreachable.code(),
+        "幽灵行要落到终态，界面才不会一直显示进行中"
+    );
+
+    assert_eq!(
+        db.resumable_index_tasks()
+            .unwrap()
+            .iter()
+            .map(|t| t.task_id)
+            .collect::<Vec<_>>(),
+        vec![live],
+        "可续跑任务不受影响"
+    );
+    assert!(
+        db.unfinished_tasks()
+            .unwrap()
+            .iter()
+            .all(|t| t.task_id != ghost),
+        "幽灵行不再被回填服务当作「未完成」复用"
+    );
+}
