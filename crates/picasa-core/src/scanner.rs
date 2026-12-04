@@ -1357,7 +1357,7 @@ fn walk_and_store(
     //
     // 为什么在扫描侧做、而不是只在树里隐藏：只在树里隐藏的话，下一次任何扫描
     // 都会把被排除的目录原样加回来，用户会看到「关了又自己出现」——这是最招骂的一类 bug。
-    let exclusion = load_exclusion_set(inner, root);
+    let mut exclusion = load_exclusion_set(inner, root);
 
     // 0) 根目录先落库：即使它一张照片都没有，也要在左栏可见、可点，
     //    并且任务统计有个稳定的根 id（子树口径，见 `Db::subtree_thumb_stats`）。
@@ -1400,6 +1400,7 @@ fn walk_and_store(
     let mut unreadable = 0u64;
     let mut sample: Vec<String> = Vec::new();
     let mut last_report = Instant::now();
+    let mut last_exclusion_refresh = Instant::now();
 
     for (idx, dir) in dirs.iter().enumerate() {
         if idx < start {
@@ -1418,6 +1419,17 @@ fn walk_and_store(
             }
             TaskRunIntent::Cancelled => return Ok(None),
             TaskRunIntent::Run => {}
+        }
+        // M7-IDX-P1-1：用户扫描中「关闭此子文件夹」时，新加的排除项要能立即生效。
+        // 每秒重读一次排除集（单条查询），比整轮扫描都无视新规则便宜得多。
+        if last_exclusion_refresh.elapsed() >= Duration::from_secs(1) {
+            exclusion = load_exclusion_set(inner, root);
+            last_exclusion_refresh = Instant::now();
+        }
+        if let Some(ex) = exclusion.as_ref()
+            && ex.hits(dir)
+        {
+            continue;
         }
         // 索引被删了（世代变了）→ 剩下的目录没有意义，收工
         if inner.epoch.load(Ordering::SeqCst) != epoch {
