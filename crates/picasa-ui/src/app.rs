@@ -4239,6 +4239,9 @@ impl OpenPicasaApp {
                 // `M5-SH-05` / `AC-SH-01`：空态里的「清除全部筛选」。
                 // 与筛选面板的 Clear 走同一个 `set_filter(None)`，且**不换视图**
                 // （`M5-SF-11`：不退出文件夹）。
+                if out.add_folder {
+                    self.add_folder();
+                }
                 if out.clear_filters {
                     if let Err(e) = self.lib.set_filter(None) {
                         tracing::warn!(error = %e, "清除筛选失败");

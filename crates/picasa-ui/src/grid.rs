@@ -959,6 +959,9 @@ pub struct GridOutput {
     /// `M5-SH-05` / `AC-SH-01`：搜索或筛选没有结果时，空态里那枚
     /// 「清除全部筛选」被点了。栅格不碰筛选状态，只如实上报给 App。
     pub clear_filters: bool,
+    /// M7-UI-04：空库空态里那枚主按钮「添加照片文件夹…」被点了。
+    /// 与顶栏「导入」、设置页「添加关注文件夹…」是同一条 `app.add_folder`。
+    pub add_folder: bool,
     /// M4.2 `M42-PERF-00`：本帧可见格里「未出图（占位）」的格数，供诊断探针
     /// 算空白格率；纯统计，不进任何绘制决策。
     pub blank_cells: usize,
@@ -1085,6 +1088,7 @@ pub fn show(
         marquee: None,
         clear_selection: false,
         clear_filters: false,
+        add_folder: false,
         blank_cells: 0,
         uploads_this_frame: 0,
             rating_click: None,
@@ -1216,7 +1220,9 @@ pub fn show(
                 m.data.insert_temp(drag_id, d);
             }
         });
-        out.clear_filters = draw_empty_state(ui, full, theme, cache, empty);
+        let (clear_filters, add_folder) = draw_empty_state(ui, full, theme, cache, empty);
+        out.clear_filters = clear_filters;
+        out.add_folder = add_folder;
         return out;
     }
 
@@ -2511,24 +2517,27 @@ fn draw_empty_state(
     theme: &Theme,
     cache: &mut TextureCache,
     reason: EmptyReason,
-) -> bool {
+) -> (bool, bool) {
     let _ = cache;
     let (title, hint) = empty_grid_lines(reason);
-    let painter = ui.painter_at(full);
-    painter.text(
-        pos2(full.center().x, full.center().y - 18.0),
-        Align2::CENTER_CENTER,
-        title,
-        FontId::new(15.0, egui::FontFamily::Proportional),
-        theme.text_secondary,
-    );
-    painter.text(
-        pos2(full.center().x, full.center().y + 6.0),
-        Align2::CENTER_CENTER,
-        hint,
-        FontId::new(12.0, egui::FontFamily::Proportional),
-        theme.text_secondary.gamma_multiply(0.85),
-    );
+    // 空库走下面的「图标 + 按钮」版式，标题/提示在那里按图标基线重画。
+    if reason != EmptyReason::Library {
+        let painter = ui.painter_at(full);
+        painter.text(
+            pos2(full.center().x, full.center().y - 18.0),
+            Align2::CENTER_CENTER,
+            title,
+            FontId::new(15.0, egui::FontFamily::Proportional),
+            theme.text_secondary,
+        );
+        painter.text(
+            pos2(full.center().x, full.center().y + 6.0),
+            Align2::CENTER_CENTER,
+            hint,
+            FontId::new(12.0, egui::FontFamily::Proportional),
+            theme.text_secondary.gamma_multiply(0.85),
+        );
+    }
     // `M5-SH-05`：无结果时给一条出路。只在这里出现——空库（Library）不画，
     // 那时该做的是「导入」，不是「清除筛选」。
     if reason == EmptyReason::NoMatches {
@@ -2548,9 +2557,61 @@ fn draw_empty_state(
             .stroke(egui::Stroke::new(1.0, theme.hairline))
             .corner_radius(theme.radius_btn),
         );
-        return resp.clicked();
+        return (resp.clicked(), false);
     }
-    false
+    // M7-UI-04：空库是首次启动的唯一画面，不能只有一句话——给图标、
+    // 一句「原文件不会被修改」的承诺、和一枚直接可点的主按钮。
+    if reason == EmptyReason::Library {
+        let icon_r = 96.0;
+        let cy = full.center().y - 40.0;
+        let icon_rect = Rect::from_center_size(pos2(full.center().x, cy), vec2(icon_r, icon_r));
+        let p = ui.painter();
+        p.rect_filled(icon_rect, icon_r / 2.0, theme.placeholder_bg);
+        icons::draw(
+            p,
+            icons::Icon::AddFolder,
+            icon_rect.shrink(icon_r * 0.30),
+            theme.text_secondary,
+            2.0,
+        );
+        p.text(
+            pos2(icon_rect.center().x, icon_rect.bottom() + 22.0),
+            Align2::CENTER_CENTER,
+            title,
+            FontId::new(15.0, egui::FontFamily::Proportional),
+            theme.text_secondary,
+        );
+        p.text(
+            pos2(full.center().x, icon_rect.bottom() + 44.0),
+            Align2::CENTER_CENTER,
+            hint,
+            FontId::new(12.0, egui::FontFamily::Proportional),
+            theme.text_secondary.gamma_multiply(0.85),
+        );
+        let note = "支持 JPEG、HEIC、PNG、TIFF、RAW  ·  原文件不会被修改";
+        p.text(
+            pos2(full.center().x, icon_rect.bottom() + 64.0),
+            Align2::CENTER_CENTER,
+            note,
+            FontId::new(11.5, egui::FontFamily::Proportional),
+            theme.text_disabled,
+        );
+        let size = vec2(172.0, 30.0);
+        let y = (icon_rect.bottom() + 96.0).min(full.bottom() - size.y / 2.0 - 12.0);
+        let btn = Rect::from_center_size(pos2(full.center().x, y), size);
+        let resp = ui.put(
+            btn,
+            egui::Button::new(
+                egui::RichText::new("添加照片文件夹…")
+                    .size(12.5)
+                    .color(Color32::WHITE),
+            )
+            .fill(theme.selected)
+            .corner_radius(theme.radius_btn),
+        );
+        return (false, resp.clicked());
+    }
+    (false, false)
 }
 
 /// 等比放进正方形（U-25：长边贴合，短边留白，不裁切不拉伸）。
