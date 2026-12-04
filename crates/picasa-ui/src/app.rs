@@ -7444,7 +7444,14 @@ impl eframe::App for OpenPicasaApp {
         self.draw_overlays(ui);
         self.maybe_autosave(&ctx);
 
-        // 截图模式：预热到位后请求一帧，写在回调里，然后关窗
+        // 截图模式：预热到位后请求一帧，写在回调里，然后关窗。
+        // `OPENPICASA_SCREENSHOT_VIEWER=<index>` 时先打开查看器，再等预热帧。
+        if let Some(cap) = &mut self.capture
+            && !self.lib.photos.is_empty()
+            && let Some(idx) = cap.take_viewer_request()
+        {
+            self.open_viewer(idx);
+        }
         if let Some(cap) = &mut self.capture {
             cap.tick(&ctx);
         }

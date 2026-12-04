@@ -31,6 +31,9 @@ pub struct Capture {
     warmup: u32,
     frames: u32,
     requested: bool,
+    /// `OPENPICASA_SCREENSHOT_VIEWER=<index>`：截图前先打开查看器（验收 A-5 用）。
+    viewer: Option<usize>,
+    viewer_opened: bool,
 }
 
 impl Capture {
@@ -41,12 +44,28 @@ impl Capture {
             .ok()
             .and_then(|s| s.parse::<u32>().ok())
             .unwrap_or(DEFAULT_WARMUP);
+        let viewer = std::env::var("OPENPICASA_SCREENSHOT_VIEWER")
+            .ok()
+            .and_then(|s| s.parse::<usize>().ok());
         Some(Self {
             path: PathBuf::from(path),
             warmup,
             frames: 0,
             requested: false,
+            viewer,
+            viewer_opened: false,
         })
+    }
+
+    /// 截图模式要打开的查看器下标（只返回一次）。
+    pub fn take_viewer_request(&mut self) -> Option<usize> {
+        if let Some(i) = self.viewer
+            && !self.viewer_opened
+        {
+            self.viewer_opened = true;
+            return Some(i);
+        }
+        None
     }
 
     /// 每帧调用一次。返回 `true` 表示「还没到位，需要继续出帧」。

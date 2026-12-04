@@ -17,6 +17,8 @@ use std::sync::{Arc, Mutex};
 /// 工作线程数。图像解码是 CPU 密集但短任务，取核数一半：
 /// 留一半给 UI 与系统，避免「滚动时风扇狂转」。
 pub const THUMB_WORKERS: usize = 4;
+/// 查看器/预取专用线程数：够同时跑「当前页 + 两侧预取」，又不至于抢光 CPU。
+pub const VIEWER_WORKERS: usize = 2;
 
 /// 一份工作：要么补缩略图，要么取查看器大图。
 #[derive(Clone, Debug)]
@@ -37,7 +39,10 @@ pub enum JobKind {
 /// 后台图片服务。
 pub struct ThumbService {
     tx: Sender<CoreEvent>,
+    /// 缩略图/补小图的主力池。
     pool: rayon::ThreadPool,
+    /// 查看器大图与预取专用池（M7-PERF-05）：查看器任务不能排在几百个缩略图后面。
+    viewer_pool: rayon::ThreadPool,
     inflight: Arc<Mutex<HashSet<(i64, u8)>>>,
 }
 
@@ -48,9 +53,15 @@ impl ThumbService {
             .thread_name(|i| format!("op-img-{i}"))
             .build()
             .expect("无法创建图片线程池");
+        let viewer_pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(VIEWER_WORKERS)
+            .thread_name(|i| format!("op-view-{i}"))
+            .build()
+            .expect("无法创建查看器线程池");
         Self {
             tx,
             pool,
+            viewer_pool,
             inflight: Arc::new(Mutex::new(HashSet::new())),
         }
     }
@@ -68,7 +79,12 @@ impl ThumbService {
         }
         let tx = self.tx.clone();
         let inflight = self.inflight.clone();
-        self.pool.spawn(move || {
+        let target = if job.kind == JobKind::Viewer {
+            &self.viewer_pool
+        } else {
+            &self.pool
+        };
+        target.spawn(move || {
             // 云端占位文件：本机没有字节，读它只会 ETIMEDOUT（实测 0.7～27 s）。
             // 直接判「本机没内容」，不占着 worker 干等——否则几张占位图就能把
             // 4 个缩略图线程全堵死，正常的照片跟着一起不显示。
