@@ -899,6 +899,117 @@ fn finish_intent(
     }
 }
 
+/// 一个待读头的文件（M7-PERF-06）：只收集 `stat` 的便宜信息，读盘留给并行阶段。
+struct ProbeSlot {
+    name: String,
+    name_key: String,
+    size_bytes: i64,
+    mtime_ns: i64,
+    path: PathBuf,
+    ext: String,
+}
+
+/// 并行探测的单个结果（`reject` = 解码前守门拦下，只入库、不解析 EXIF）。
+#[derive(Clone, Copy)]
+struct ProbeOut {
+    reject: bool,
+    format: i64,
+    width: Option<i64>,
+    height: Option<i64>,
+    orientation: i64,
+    taken_at: Option<i64>,
+}
+
+impl Default for ProbeOut {
+    fn default() -> Self {
+        Self {
+            reject: false,
+            format: 0,
+            width: None,
+            height: None,
+            orientation: 1,
+            taken_at: None,
+        }
+    }
+}
+
+fn probe_threads() -> usize {
+    std::env::var("OPENPICASA_PROBE_THREADS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|n| *n > 0 && *n <= 16)
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map(|n| (n.get() / 2).clamp(2, 6))
+                .unwrap_or(2)
+        })
+}
+
+fn probe_one(slot: &ProbeSlot) -> ProbeOut {
+    // 读 32 字节文件头：判**实际**格式（不看扩展名），并做尺寸预检。
+    // 这一步是唯一能挡住「30000×30000 的 PNG」的地方。
+    let head = read_head(&slot.path, picasa_imaging::HEAD_SNIFF_BYTES);
+    let (admitted, sniffed) = picasa_imaging::format::global_guard().admit(&slot.ext, &head);
+    let format = format_code(&slot.ext, sniffed);
+    if let picasa_imaging::Admit::Reject(reason) = &admitted {
+        // 不解析 EXIF 了（那要读整个文件），但仍要入库。
+        tracing::debug!(
+            path = %slot.path.display(),
+            reason = %reason.label(),
+            "解码前守门拦下，进可见失败队列"
+        );
+        return ProbeOut {
+            reject: true,
+            format,
+            ..ProbeOut::default()
+        };
+    }
+    let probe = picasa_imaging::probe(&slot.path).unwrap_or_default();
+    ProbeOut {
+        reject: false,
+        format,
+        width: Some(probe.width as i64).filter(|w| *w > 0),
+        height: Some(probe.height as i64).filter(|h| *h > 0),
+        orientation: probe.orientation as i64,
+        taken_at: probe.exif_taken_at,
+    }
+}
+
+/// 并行探测一组文件头，结果顺序与输入一致（`fibers` 人肉线程池，不引依赖）。
+fn probe_slots(slots: &[ProbeSlot]) -> Vec<ProbeOut> {
+    let n = slots.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let threads = probe_threads().min(n).max(1);
+    let chunk = n.div_ceil(threads);
+    let results: Vec<(usize, ProbeOut)> = std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for (t, group) in slots.chunks(chunk).enumerate() {
+            let base = t * chunk;
+            handles.push(scope.spawn(move || {
+                group
+                    .iter()
+                    .enumerate()
+                    .map(|(i, slot)| (base + i, probe_one(slot)))
+                    .collect::<Vec<_>>()
+            }));
+        }
+        let mut all = Vec::with_capacity(n);
+        for h in handles {
+            if let Ok(part) = h.join() {
+                all.extend(part);
+            }
+        }
+        all
+    });
+    let mut outs = vec![ProbeOut::default(); n];
+    for (i, out) in results {
+        outs[i] = out;
+    }
+    outs
+}
+
 fn worker_loop(rx: Receiver<Job>, inner: Arc<Inner>) {
     loop {
         if inner.cancel.load(Ordering::Relaxed) {
@@ -1346,6 +1457,12 @@ fn walk_and_store(
         // 实测单张 0.7～27 s）。所以既不探 EXIF、也不进缩略图队列，只在这里记一笔，
         // 落库后标成 `ThumbState::CloudOnly`：界面上说明「云端未下载」，不计入失败数。
         let mut cloud_only: Vec<String> = Vec::new();
+        // M7-PERF-06：缓存未命中的文件先收集，再**并行**读文件头 / 探 EXIF。
+        // 串行时单张 1–3 ms（本地 SSD）到 20–42 ms（USB 移动盘），10 万张就是
+        // 十几分钟；扫描线程不该被磁盘延迟绑死，这里只用 `read_dir` + `stat` 排序。
+        let mut slots: Vec<Option<PhotoInput>> = Vec::new();
+        let mut pending: Vec<ProbeSlot> = Vec::new();
+        let mut pending_at: Vec<usize> = Vec::new();
         for entry in rd.flatten() {
             let Ok(ft) = entry.file_type() else { continue };
             if !ft.is_file() {
@@ -1384,7 +1501,7 @@ fn walk_and_store(
                 if !cloud_only.contains(&name_key) {
                     cloud_only.push(name_key.clone());
                 }
-                items.push(PhotoInput {
+                slots.push(Some(PhotoInput {
                     name,
                     name_key,
                     size_bytes,
@@ -1395,9 +1512,7 @@ fn walk_and_store(
                     taken_at: (mtime_ns > 0).then_some(mtime_ns / 1_000_000_000),
                     taken_at_src: 2,
                     format: 0,
-                });
-                *discovered += 1;
-                inner.found.fetch_add(1, Ordering::Relaxed);
+                }));
                 continue;
             }
 
@@ -1415,8 +1530,8 @@ fn walk_and_store(
                 .filter(|c| c.matches(size_bytes, mtime_ns, picasa_imaging::DECODER_VER))
                 .filter(|c| c.dims_settled());
 
-            let input = if let Some(c) = hit {
-                PhotoInput {
+            if let Some(c) = hit {
+                slots.push(Some(PhotoInput {
                     name,
                     name_key,
                     size_bytes,
@@ -1429,77 +1544,83 @@ fn walk_and_store(
                     // 缓存命中不重读文件头：格式沿用库里的值（`PhotoInput::format`
                     // 为 0 时落库侧保持不变，不会把已知格式打回未知）
                     format: 0,
-                }
-            } else {
-                // ---- M3 FORMAT-01/03：解码前守门（R-M3-10）
-                //
-                // 读 32 字节文件头：判**实际**格式（不看扩展名），并做尺寸预检。
-                // 这一步是唯一能挡住「30000×30000 的 PNG」的地方——等交给解码器，
-                // 它已经按声称的尺寸分配好 3.6 GB 了。
-                //
-                // ⚠️ 预检失败**不阻止入库**：文件照样出现在栅格里（用户可以看见
-                // 「有这个文件」），只是缩略图进可见失败队列。静默丢弃才是缺陷。
-                let head = read_head(&path, picasa_imaging::HEAD_SNIFF_BYTES);
-                let ext = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or_default()
-                    .to_owned();
-                // `admit` 记录的格式写回 `photos.format`（FORMAT-02：按实际格式筛）
-                let (admitted, sniffed) =
-                    picasa_imaging::format::global_guard().admit(&ext, &head);
-                // 实际格式写进 `photos.format`（FORMAT-02：M4 的类型筛选按它，
-                // 而不是按扩展名——一个叫 .jpg 的 PNG 要归到 PNG 组）
-                let actual_format = format_code(&ext, sniffed);
-                if let picasa_imaging::Admit::Reject(reason) = &admitted {
-                    // 不解析 EXIF 了（那要读整个文件），但仍要入库
-                    tracing::debug!(
-                        path = %path.display(),
-                        reason = %reason.label(),
-                        "解码前守门拦下，进可见失败队列"
-                    );
+                }));
+                continue;
+            }
+
+            // ---- M3 FORMAT-01/03：解码前守门（R-M3-10），与 EXIF 一起丢进并行阶段。
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or_default()
+                .to_owned();
+            pending_at.push(slots.len());
+            slots.push(None);
+            pending.push(ProbeSlot {
+                name,
+                name_key,
+                size_bytes,
+                mtime_ns,
+                path,
+                ext,
+            });
+        }
+
+        // 并行探测：结果按原顺序写回 slots，照片顺序与目录顺序保持一致。
+        if !pending.is_empty() {
+            let outs = probe_slots(&pending);
+            for (slot_idx, (slot, out)) in pending_at
+                .iter()
+                .copied()
+                .zip(pending.iter().zip(outs.into_iter()))
+            {
+                let input = if out.reject {
+                    // 预检失败**不阻止入库**：文件照样出现在栅格里（用户可以看见
+                    // 「有这个文件」），只是缩略图进可见失败队列。静默丢弃才是缺陷。
                     PhotoInput {
-                        name,
-                        name_key,
-                        size_bytes,
-                        mtime_ns,
+                        name: slot.name.clone(),
+                        name_key: slot.name_key.clone(),
+                        size_bytes: slot.size_bytes,
+                        mtime_ns: slot.mtime_ns,
                         width: None,
                         height: None,
                         orientation: Some(1),
-                        taken_at: (mtime_ns > 0).then_some(mtime_ns / 1_000_000_000),
+                        taken_at: (slot.mtime_ns > 0).then_some(slot.mtime_ns / 1_000_000_000),
                         taken_at_src: 2,
-                        format: actual_format,
+                        format: out.format,
                     }
                 } else {
-                let probe = picasa_imaging::probe(&path).unwrap_or_default();
-                let (taken_at, taken_at_src) = match probe.exif_taken_at {
-                    Some(ts) => (Some(ts), 0i64),
-                    None => {
-                        // F1-15：日期缺失时回退文件修改时间，并且**标记来源**（UI 可见）
-                        let fallback = (mtime_ns > 0).then_some(mtime_ns / 1_000_000_000);
-                        (fallback, 2)
+                    let (taken_at, taken_at_src) = match out.taken_at {
+                        Some(ts) => (Some(ts), 0i64),
+                        None => {
+                            // F1-15：日期缺失时回退文件修改时间，并且**标记来源**（UI 可见）
+                            let fallback =
+                                (slot.mtime_ns > 0).then_some(slot.mtime_ns / 1_000_000_000);
+                            (fallback, 2)
+                        }
+                    };
+                    PhotoInput {
+                        name: slot.name.clone(),
+                        name_key: slot.name_key.clone(),
+                        size_bytes: slot.size_bytes,
+                        mtime_ns: slot.mtime_ns,
+                        width: out.width,
+                        height: out.height,
+                        orientation: Some(out.orientation),
+                        taken_at,
+                        taken_at_src,
+                        format: out.format,
                     }
                 };
-                PhotoInput {
-                    name,
-                    name_key,
-                    size_bytes,
-                    mtime_ns,
-                    width: Some(probe.width as i64).filter(|w| *w > 0),
-                    height: Some(probe.height as i64).filter(|h| *h > 0),
-                    orientation: Some(probe.orientation as i64),
-                    taken_at,
-                    taken_at_src,
-                    format: actual_format,
-                }
-                }
-            };
-            items.push(input);
+                slots[slot_idx] = Some(input);
+            }
+        }
 
+        for input in slots.into_iter().flatten() {
+            items.push(input);
             *discovered += 1;
             inner.found.fetch_add(1, Ordering::Relaxed);
         }
-
         // 空目录不落库：原实现里 `by_dir` 也只收录「有图片的目录」。
         // 这样纯目录骨架（相册分类夹常是空壳）不会产生几千个空事务。
         //
