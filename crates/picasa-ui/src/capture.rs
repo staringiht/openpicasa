@@ -111,6 +111,72 @@ impl Capture {
     }
 }
 
+
+/// `OPENPICASA_SCROLL_PROBE=<帧数>`：程序化滚动栅格并统计帧时长（TC-PERF-003 探针）。
+///
+/// 只在验收时用：每帧向 egui 注入一次指针位置 + 滚轮事件，记录 `stable_dt`，
+/// 结束后把 p50/p95/p99 打到 stderr 与运行日志，然后关窗口。
+pub struct ScrollProbe {
+    total: u32,
+    frames: u32,
+    dts: Vec<f32>,
+}
+
+impl ScrollProbe {
+    pub fn from_env() -> Option<Self> {
+        let total = std::env::var("OPENPICASA_SCROLL_PROBE")
+            .ok()
+            .and_then(|s| s.parse::<u32>().ok())?;
+        Some(Self {
+            total,
+            frames: 0,
+            dts: Vec::with_capacity(total as usize),
+        })
+    }
+
+    /// 每帧开头调用；返回 true 表示探针已完成（调用方可以收尾）。
+    pub fn step(&mut self, ctx: &Context) -> bool {
+        // 前 60 帧是窗口初始化与首屏装数据，不计入滚动统计。
+        if self.frames > 60 {
+            self.dts.push(ctx.input(|i| i.stable_dt).clamp(0.0, 1.0));
+        }
+        self.frames += 1;
+        if self.frames > self.total {
+            let mut sorted = self.dts.clone();
+            sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let pct = |p: f32| -> f32 {
+                if sorted.is_empty() { 0.0 } else {
+                    let idx = ((sorted.len() - 1) as f32 * p).round() as usize;
+                    sorted[idx] * 1000.0
+                }
+            };
+            eprintln!(
+                "SCROLL-PROBE frames={} p50={:.1}ms p95={:.1}ms p99={:.1}ms max={:.1}ms",
+                sorted.len(),
+                pct(0.50),
+                pct(0.95),
+                pct(0.99),
+                sorted.last().copied().unwrap_or(0.0) * 1000.0
+            );
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return true;
+        }
+        // 注入在栅格上，避免滚到侧栏。
+        ctx.input_mut(|i| {
+            i.events.push(egui::Event::PointerMoved(egui::pos2(900.0, 700.0)));
+            i.events.push(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -140.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: Default::default(),
+            });
+        });
+        ctx.request_repaint();
+        false
+    }
+}
+
 fn save_png(path: &std::path::Path, img: &egui::ColorImage) -> Result<(), String> {
     let [w, h] = img.size;
     let mut rgba = Vec::with_capacity(w * h * 4);

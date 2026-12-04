@@ -594,6 +594,7 @@ pub struct OpenPicasaApp {
 
     /// 自截图（只在设了 `OPENPICASA_SCREENSHOT` 时存在），见 `capture.rs`
     capture: Option<crate::capture::Capture>,
+    scroll_probe: Option<crate::capture::ScrollProbe>,
 
     /// 启动后自动打开查看器的第 N 张（`OPENPICASA_OPEN_INDEX`）。
     /// 存在的唯一理由是：查看器只能靠双击进入，而自动化截图无法点击，
@@ -815,6 +816,7 @@ impl OpenPicasaApp {
             tray_rows_dirty: true,
             last_autosave: 0.0,
             capture: crate::capture::Capture::from_env(),
+            scroll_probe: crate::capture::ScrollProbe::from_env(),
             open_initial: std::env::var("OPENPICASA_OPEN_INDEX")
                 .ok()
                 .and_then(|s| s.parse::<usize>().ok()),
@@ -7320,6 +7322,12 @@ impl eframe::App for OpenPicasaApp {
                 ctx.input(|i| i.stable_dt).max(0.0),
             ));
         self.sync_theme(&ctx);
+        // TC-PERF-003 探针：程序化滚动栅格，统计帧时长分布。
+        if let Some(probe) = &mut self.scroll_probe
+            && probe.step(&ctx)
+        {
+            self.scroll_probe = None;
+        }
         // 首帧之后用真实排版校准 CJK 系数（换主题会重置）。
         crate::theme::calibrate_fonts_if_needed(&ctx, self.lib.prefs.appearance);
 
