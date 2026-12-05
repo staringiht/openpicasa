@@ -87,126 +87,263 @@ pub fn show(
     .fill(theme.menu_bg)
     .stroke(egui::Stroke::new(1.0, theme.hairline))
     .corner_radius(theme.radius_card)
-    .inner_margin(egui::Margin::same(18));
+    .inner_margin(egui::Margin::same(24));
     egui::Window::new(SETTINGS_TITLE)
         .id(egui::Id::unique("m5-settings"))
         .title_bar(false)
         .frame(frame)
         .collapsible(false)
         .resizable(false)
-        .default_width(560.0)
+        .default_width(780.0)
+        .fixed_size([780.0, 0.0])
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ctx, |ui| {
+            // 原型 S4 `.m-head`：15/600 标题 + 11.5 副题 + 28 圆形关闭。
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(SETTINGS_TITLE)
-                        .size(15.0)
-                        .strong()
-                        .color(theme.text_primary),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(egui::Button::new("×").frame(false))
-                        .on_hover_text("关闭")
-                        .clicked()
-                    {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(SETTINGS_TITLE)
+                            .size(15.0)
+                            .strong()
+                            .color(theme.text_primary),
+                    );
+                    ui.label(
+                        RichText::new("偏好即时生效，随图库一起保存。")
+                            .size(11.5)
+                            .color(theme.text_secondary),
+                    );
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                    let (cell, resp) =
+                        ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
+                    if resp.hovered() {
+                        ui.painter().circle_filled(
+                            cell.center(),
+                            14.0,
+                            theme.chip_bg.gamma_multiply(1.25),
+                        );
+                    }
+                    crate::icons::draw(ui.painter(), crate::icons::Icon::Close, cell, theme.text_secondary, 1.6);
+                    if resp.clicked() {
                         window_open = false;
                     }
+                    resp.on_hover_text("关闭");
                 });
             });
-            ui.add_space(8.0);
-            ui.set_width(560.0);
-            ui.add_space(4.0);
+            ui.add_space(10.0);
 
-            // ---- 外观（亮色 / 暗色 / 跟随系统）----
-            section(ui, theme, APPEARANCE_SECTION);
-            ui.horizontal(|ui| {
-                for (value, label) in [
-                    (Appearance::Light, APPEARANCE_LIGHT_LABEL),
-                    (Appearance::Dark, APPEARANCE_DARK_LABEL),
-                    (Appearance::System, APPEARANCE_SYSTEM_LABEL),
-                ] {
-                    let selected = appearance == value;
-                    let text = if selected {
-                        format!("● {label}")
-                    } else {
-                        format!("○ {label}")
-                    };
-                    if ui.selectable_label(selected, text).clicked() && !selected {
+            // ---- 外观 ----
+            setsec(ui, theme, "外观");
+            setrow(
+                ui,
+                theme,
+                "主题",
+                "跟随系统时，亮暗切换会立即生效",
+                |ui| {
+                    let mut pick = None;
+                    sseg(
+                        ui,
+                        theme,
+                        &[
+                            (APPEARANCE_SYSTEM_LABEL, appearance == Appearance::System),
+                            (APPEARANCE_LIGHT_LABEL, appearance == Appearance::Light),
+                            (APPEARANCE_DARK_LABEL, appearance == Appearance::Dark),
+                        ],
+                    )
+                    .map(|i| {
+                        pick = Some(match i {
+                            0 => Appearance::System,
+                            1 => Appearance::Light,
+                            _ => Appearance::Dark,
+                        })
+                    });
+                    if let Some(value) = pick {
                         action = Some(SettingsAction::SetAppearance(value));
                     }
-                }
-            });
-            ui.add_space(10.0);
-
-            // ---- 查看器：滚轮行为（M6 P0-1）----
-            section(ui, theme, "查看器");
-            ui.horizontal(|ui| {
-                ui.label("滚轮：");
-                if ui
-                    .selectable_label(!viewer_scroll_page, "缩放（默认）")
-                    .clicked()
-                    && viewer_scroll_page
-                {
-                    action = Some(SettingsAction::SetViewerScrollPage(false));
-                }
-                if ui.selectable_label(viewer_scroll_page, "翻页").clicked() && !viewer_scroll_page
-                {
-                    action = Some(SettingsAction::SetViewerScrollPage(true));
-                }
-            });
-            ui.add_space(10.0);
-
-            // ---- 图库来源（已确认的入口壳之一；与顶栏「导入」同一 add_folder）----
-            section(ui, theme, "图库来源");
-            ui.add_space(4.0);
-            if ui.button(ADD_FOLDER_LABEL).clicked() {
-                action = Some(SettingsAction::AddFolder);
-            }
-            ui.add_space(10.0);
-
-            // ---- 索引：底栏入口删除后的正规入口 ----
-            section(ui, theme, "索引");
-            ui.label(
-                RichText::new(
-                    "索引管理包含任务、关注文件夹、排除项、存储与诊断、导入 / 导出五个标签。",
-                )
-                .size(11.5)
-                .color(theme.text_secondary),
+                },
             );
-            ui.add_space(4.0);
-            if ui.button(OPEN_INDEX_MANAGER_LABEL).clicked() {
-                action = Some(SettingsAction::OpenIndexManager);
-            }
-            ui.add_space(8.0);
+            setrow(
+                ui,
+                theme,
+                "查看器滚轮",
+                "触控板或鼠标滚轮在查看器里的行为",
+                |ui| {
+                    if let Some(i) = sseg(
+                        ui,
+                        theme,
+                        &[("缩放", !viewer_scroll_page), ("翻页", viewer_scroll_page)],
+                    ) {
+                        action = Some(SettingsAction::SetViewerScrollPage(i == 1));
+                    }
+                },
+            );
 
-            // M7-UI-01：把「待确认」占位换成真实的关于段——界面上不许出现
-            // 开发期草稿文案，版本号是编译期常量，不会撒谎。
-            ui.separator();
-            section(ui, theme, "关于");
-            ui.label(
-                RichText::new(format!("OpenPicasa {}", env!("CARGO_PKG_VERSION")))
-                    .size(12.5)
-                    .color(theme.text_primary),
+            // ---- 图库 ----
+            setsec(ui, theme, "图库");
+            setrow(
+                ui,
+                theme,
+                "关注文件夹",
+                "新增来源会立即开始后台索引；原照片不会被修改",
+                |ui| {
+                    if tool_button(ui, theme, ADD_FOLDER_LABEL, true) {
+                        action = Some(SettingsAction::AddFolder);
+                    }
+                },
             );
-            ui.label(
-                RichText::new("本地优先的照片索引与查看器 · MIT / Apache-2.0 双许可")
-                    .size(11.5)
-                    .color(theme.text_secondary),
+
+            // ---- 索引 ----
+            setsec(ui, theme, "索引");
+            setrow(
+                ui,
+                theme,
+                "索引管理",
+                "任务、关注文件夹、排除项、存储与诊断、导入 / 导出",
+                |ui| {
+                    if tool_button(ui, theme, OPEN_INDEX_MANAGER_LABEL, false) {
+                        action = Some(SettingsAction::OpenIndexManager);
+                    }
+                },
             );
-            // 末行离弹窗下沿只有 ~4px（实测截图），补一点底部留白，避免看起来被裁掉。
-            ui.add_space(10.0);
+
+            // ---- 关于 ----
+            setsec(ui, theme, "关于");
+            setrow(ui, theme, "版本", VERSION_LINE, |_ui| {});
+            ui.add_space(2.0);
         });
     action
 }
 
-fn section(ui: &mut egui::Ui, theme: &Theme, title: &str) {
+/// 版本行（原型 S4「关于」段；版本号是编译期常量，不撒谎）。
+const VERSION_LINE: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    "（发布候选）· 本地优先的照片索引与查看器"
+);
+
+/// 分组小标题（原型 `.setsec`：10.5/600、muted、字距 0.6）。
+fn setsec(ui: &mut egui::Ui, theme: &Theme, title: &str) {
+    ui.add_space(10.0);
     ui.label(
         RichText::new(title)
-            .size(12.5)
+            .size(10.5)
             .strong()
-            .color(theme.text_primary),
+            .color(theme.text_secondary),
     );
+    ui.add_space(2.0);
+}
+
+/// 一行设置：左侧 12.5/600 标签 + 10.5 muted 说明，右侧控件，行底一条发丝线。
+fn setrow(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    title: &str,
+    desc: &str,
+    ctl: impl FnOnce(&mut egui::Ui),
+) {
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.label(
+                RichText::new(title)
+                    .size(12.5)
+                    .strong()
+                    .color(theme.text_primary),
+            );
+            ui.label(RichText::new(desc).size(10.5).color(theme.text_secondary));
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ctl(ui);
+        });
+    });
+    ui.add_space(7.0);
+    let bottom = ui.cursor().top();
+    ui.painter().hline(
+        ui.max_rect().x_range(),
+        bottom,
+        egui::Stroke::new(1.0, theme.hairline.gamma_multiply(0.6)),
+    );
+    ui.add_space(7.0);
+}
+
+/// 分段控件（原型 `.sseg`）：chip 底 + 选中 24 高白底圆角 6。返回新选中的下标。
+fn sseg(ui: &mut egui::Ui, theme: &Theme, items: &[(&str, bool)]) -> Option<usize> {
+    let mut picked = None;
+    // 量出内容宽：In a right-to-left row a `with_layout` child would stretch to the
+    // full row width, so the pill must be explicitly sized to hug its buttons.
+    let btn_w: Vec<f32> = items
+        .iter()
+        .map(|(label, _)| {
+            ui.painter()
+                .layout_no_wrap(
+                    (*label).to_owned(),
+                    egui::FontId::proportional(11.0),
+                    theme.text_primary,
+                )
+                .size()
+                .x
+                + 18.0
+        })
+        .collect();
+    let total_w = 4.0 + btn_w.iter().sum::<f32>() + 2.0 * (items.len().saturating_sub(1)) as f32;
+    ui.allocate_ui_with_layout(
+        egui::vec2(total_w, 28.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+    egui::Frame::new()
+        .fill(theme.chip_bg)
+        .corner_radius(egui::CornerRadius::same(8))
+        .inner_margin(egui::Margin::same(2))
+        .show(ui, |ui| {
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for (i, (label, on)) in items.iter().enumerate() {
+                    let text = RichText::new(*label)
+                        .size(11.0)
+                        .color(if *on {
+                            theme.text_primary
+                        } else {
+                            theme.text_secondary
+                        });
+                    let resp = ui.add(
+                        egui::Button::new(text)
+                            .frame(*on)
+                            .fill(if *on {
+                                theme.menu_bg
+                            } else {
+                                egui::Color32::TRANSPARENT
+                            })
+                            .corner_radius(egui::CornerRadius::same(6))
+                            .min_size(egui::vec2(0.0, 24.0)),
+                    );
+                    if resp.clicked() && !*on {
+                        picked = Some(i);
+                    }
+                }
+            });
+        });
+        },
+    );
+    picked
+}
+
+/// 工具行按钮（与索引管理同款）：30 高、8 圆角、12px；`primary` = 强调底白字。
+fn tool_button(ui: &mut egui::Ui, theme: &Theme, label: &str, primary: bool) -> bool {
+    let (fill, fg) = if primary {
+        (theme.selected, egui::Color32::WHITE)
+    } else {
+        (theme.chip_bg, theme.text_primary)
+    };
+    ui.add(
+        egui::Button::new(RichText::new(label).size(12.0).color(fg))
+            .fill(fill)
+            .stroke(if primary {
+                egui::Stroke::NONE
+            } else {
+                egui::Stroke::new(1.0, theme.hairline)
+            })
+            .corner_radius(egui::CornerRadius::same(8))
+            .min_size(egui::vec2(0.0, 30.0)),
+    )
+    .clicked()
 }
 
 #[cfg(test)]
