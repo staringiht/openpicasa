@@ -962,6 +962,8 @@ pub struct GridOutput {
     /// M7-UI-04：空库空态里那枚主按钮「添加照片文件夹…」被点了。
     /// 与顶栏「导入」、设置页「添加关注文件夹…」是同一条 `app.add_folder`。
     pub add_folder: bool,
+    /// 原型 S5：空库空态里的次按钮「导入索引」被点了——落到索引管理的「导入 / 导出」标签。
+    pub open_index_import: bool,
     /// M4.2 `M42-PERF-00`：本帧可见格里「未出图（占位）」的格数，供诊断探针
     /// 算空白格率；纯统计，不进任何绘制决策。
     pub blank_cells: usize,
@@ -1089,6 +1091,7 @@ pub fn show(
         clear_selection: false,
         clear_filters: false,
         add_folder: false,
+        open_index_import: false,
         blank_cells: 0,
         uploads_this_frame: 0,
         rating_click: None,
@@ -1192,9 +1195,11 @@ pub fn show(
                 m.data.insert_temp(drag_id, d);
             }
         });
-        let (clear_filters, add_folder) = draw_empty_state(ui, full, theme, cache, empty);
+        let (clear_filters, add_folder, open_index_import) =
+            draw_empty_state(ui, full, theme, cache, empty);
         out.clear_filters = clear_filters;
         out.add_folder = add_folder;
+        out.open_index_import = open_index_import;
         return out;
     }
 
@@ -2382,7 +2387,8 @@ pub fn empty_reason(search: &str, filter: Option<&picasa_db::PhotoFilter>) -> Em
 /// 「点顶栏「…」→「添加文件夹…」」会指向一个不存在的菜单项。
 /// 添加关注文件夹的事实入口是顶栏「导入」（以及索引进度空态 / 设置壳里的
 /// 同源入口），三者都调同一个 `add_folder`。
-const EMPTY_GRID_HINT: &str = "点顶栏「导入」添加照片文件夹，选一个放照片的目录";
+const EMPTY_GRID_HINT: &str =
+    "点顶栏「导入」添加照片文件夹开始构建图库；也可以导入之前导出的索引包，跳过重新索引";
 
 const NO_MATCH_TITLE: &str = "没有符合条件的照片";
 const NO_MATCH_HINT: &str = "当前搜索或筛选没有结果";
@@ -2393,7 +2399,7 @@ const LOADING_HINT: &str = "直接读文件模式正在扫描这个目录，照�
 
 fn empty_grid_lines(reason: EmptyReason) -> (&'static str, &'static str) {
     match reason {
-        EmptyReason::Library => ("这里还没有照片", EMPTY_GRID_HINT),
+        EmptyReason::Library => ("还没有照片", EMPTY_GRID_HINT),
         EmptyReason::NoMatches => (NO_MATCH_TITLE, NO_MATCH_HINT),
         EmptyReason::Loading => (LOADING_TITLE, LOADING_HINT),
     }
@@ -2479,7 +2485,7 @@ fn draw_empty_state(
     theme: &Theme,
     cache: &mut TextureCache,
     reason: EmptyReason,
-) -> (bool, bool) {
+) -> (bool, bool, bool) {
     let _ = cache;
     let (title, hint) = empty_grid_lines(reason);
     // 空库走下面的「图标 + 按钮」版式，标题/提示在那里按图标基线重画。
@@ -2519,50 +2525,57 @@ fn draw_empty_state(
             .stroke(egui::Stroke::new(1.0, theme.hairline))
             .corner_radius(theme.radius_btn),
         );
-        return (resp.clicked(), false);
+        return (resp.clicked(), false, false);
     }
     // M7-UI-04：空库是首次启动的唯一画面，不能只有一句话——给图标、
     // 一句「原文件不会被修改」的承诺、和一枚直接可点的主按钮。
     if reason == EmptyReason::Library {
+        // 原型 S5 `.empty`：96 圆角 28 的 chip 底图片图标 → 17/600 标题 →
+        // 12 muted 说明（<360 宽）→ 主/次两枚按钮 → 10.5 faint 支持格式提示。
         let icon_r = 96.0;
-        let cy = full.center().y - 40.0;
+        let cy = full.center().y - 92.0;
         let icon_rect = Rect::from_center_size(pos2(full.center().x, cy), vec2(icon_r, icon_r));
-        let p = ui.painter();
-        p.rect_filled(icon_rect, icon_r / 2.0, theme.placeholder_bg);
+        let p = ui.painter().clone();
+        p.rect_filled(icon_rect, egui::CornerRadius::same(28), theme.chip_bg);
         icons::draw(
-            p,
-            icons::Icon::AddFolder,
-            icon_rect.shrink(icon_r * 0.30),
-            theme.text_secondary,
-            2.0,
+            &p,
+            icons::Icon::PhotoStack,
+            icon_rect.shrink(28.0),
+            theme.text_disabled,
+            1.4,
         );
+        let title_y = icon_rect.bottom() + 20.0;
         p.text(
-            pos2(icon_rect.center().x, icon_rect.bottom() + 22.0),
+            pos2(full.center().x, title_y),
             Align2::CENTER_CENTER,
             title,
-            FontId::new(15.0, egui::FontFamily::Proportional),
-            theme.text_secondary,
+            FontId::new(17.0, egui::FontFamily::Proportional),
+            theme.text_primary,
         );
         p.text(
-            pos2(full.center().x, icon_rect.bottom() + 44.0),
+            pos2(full.center().x, title_y + 20.0),
             Align2::CENTER_CENTER,
             hint,
             FontId::new(12.0, egui::FontFamily::Proportional),
-            theme.text_secondary.gamma_multiply(0.85),
+            theme.text_secondary,
         );
-        let note = "支持 JPEG、HEIC、PNG、TIFF、RAW  ·  原文件不会被修改";
-        p.text(
-            pos2(full.center().x, icon_rect.bottom() + 64.0),
-            Align2::CENTER_CENTER,
-            note,
-            FontId::new(11.5, egui::FontFamily::Proportional),
-            theme.text_disabled,
+        // 主按钮「添加照片文件夹…」（强调底白字）+ 次按钮「导入索引」。
+        let btn_y = (title_y + 56.0).min(full.bottom() - 44.0);
+        let pri_w = 152.0;
+        let sec_w = 104.0;
+        let gap = 8.0;
+        let total = pri_w + gap + sec_w;
+        let left = full.center().x - total / 2.0;
+        let pri_rect = Rect::from_min_size(
+            pos2(left, btn_y - 15.0),
+            vec2(pri_w, 30.0),
         );
-        let size = vec2(172.0, 30.0);
-        let y = (icon_rect.bottom() + 96.0).min(full.bottom() - size.y / 2.0 - 12.0);
-        let btn = Rect::from_center_size(pos2(full.center().x, y), size);
-        let resp = ui.put(
-            btn,
+        let sec_rect = Rect::from_min_size(
+            pos2(left + pri_w + gap, btn_y - 15.0),
+            vec2(sec_w, 30.0),
+        );
+        let pri = ui.put(
+            pri_rect,
             egui::Button::new(
                 egui::RichText::new("添加照片文件夹…")
                     .size(12.5)
@@ -2571,9 +2584,27 @@ fn draw_empty_state(
             .fill(theme.selected)
             .corner_radius(theme.radius_btn),
         );
-        return (false, resp.clicked());
+        let sec = ui.put(
+            sec_rect,
+            egui::Button::new(
+                egui::RichText::new("导入索引")
+                    .size(12.5)
+                    .color(theme.text_primary),
+            )
+            .fill(theme.menu_bg)
+            .stroke(egui::Stroke::new(1.0, theme.hairline))
+            .corner_radius(theme.radius_btn),
+        );
+        p.text(
+            pos2(full.center().x, sec_rect.bottom() + 16.0),
+            Align2::CENTER_CENTER,
+            "支持 JPEG、HEIC、PNG、TIFF、RAW；照片原文件不会被修改",
+            FontId::new(10.5, egui::FontFamily::Proportional),
+            theme.text_disabled,
+        );
+        return (false, pri.clicked(), sec.clicked());
     }
-    (false, false)
+    (false, false, false)
 }
 
 /// 等比放进正方形（U-25：长边贴合，短边留白，不裁切不拉伸）。
@@ -3022,7 +3053,7 @@ mod tests {
             let mut clicked = false;
             let out = ctx.run_ui(input, |ui| {
                 let full = ui.available_rect_before_wrap();
-                let (clear_filters, _) =
+                let (clear_filters, _, _) =
                     draw_empty_state(ui, full, &theme, &mut cache, EmptyReason::NoMatches);
                 clicked = clear_filters;
                 // 按钮矩形必须在主区之内（用同一算式复核）
@@ -3168,7 +3199,7 @@ mod tests {
     #[test]
     fn m5_empty_grid_hint_points_at_topbar_import() {
         let (title, hint) = empty_grid_lines(EmptyReason::Library);
-        assert_eq!(title, "这里还没有照片");
+        assert_eq!(title, "还没有照片");
         assert!(hint.contains("顶栏"), "{hint}");
         assert!(hint.contains("「导入」"), "{hint}");
         assert!(!hint.contains("「…」"), "不许再指更多菜单：{hint}");

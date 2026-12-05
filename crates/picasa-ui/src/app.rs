@@ -4268,6 +4268,11 @@ impl OpenPicasaApp {
                 if out.add_folder {
                     self.add_folder();
                 }
+                // 原型 S5：空库次按钮「导入索引」→ 索引管理的「导入 / 导出」标签。
+                if out.open_index_import {
+                    self.index_mgr.open = true;
+                    self.index_mgr.tab = picasa_core::MgmtTab::ImportExport;
+                }
                 if out.clear_filters {
                     if let Err(e) = self.lib.set_filter(None) {
                         tracing::warn!(error = %e, "清除筛选失败");
@@ -6003,33 +6008,61 @@ impl OpenPicasaApp {
                 // 查看器是「沉浸式」的：提示框会直接压住照片（实测第一版就挡住了主体），
                 // 所以查看器打开时不画 toast——状态栏和索引结果在退出查看器后仍然可见。
                 if self.viewer.is_none() {
+                    // 原型 S6 `.toast`：卡片底 + 6px 状态点 + 12px 正文，落在右下角。
+                    let fg = theme.text_primary;
                     let galley = ui.painter().layout_no_wrap(
-                        msg,
+                        msg.clone(),
                         egui::FontId::proportional(12.0),
-                        Color32::WHITE,
+                        fg,
                     );
-                    let pad = vec2(12.0, 6.0);
+                    let pad = vec2(12.0, 9.0);
+                    let dot = 6.0;
+                    let dot_gap = 8.0;
                     // egui 0.37 移除了 `Context::screen_rect()`，视口矩形改从 InputState 取
                     let screen = ctx.input(|i| i.viewport_rect());
-                    let size = galley.size() + pad * 2.0;
+                    let size = egui::vec2(
+                        dot + dot_gap + galley.size().x + pad.x * 2.0,
+                        galley.size().y + pad.y * 2.0,
+                    );
                     // 防御：窗口最小化 / 尺寸变化过渡帧里 viewport_rect 可能退化
                     // （0 宽或负坐标）。此时画一个几何无效的 rect 会让 epaint 合并
                     // Mesh 时触发 debug 断言 `Other mesh is invalid`（实机崩溃现场）。
                     // 视口恢复正常后自然重画，不显示这一帧的 toast 即可。
-                    if screen.width() >= size.x + 8.0
+                    if screen.width() >= size.x + 32.0
                         && screen.height() >= size.y + 56.0
                         && screen.is_finite()
                     {
-                        let rect = Rect::from_center_size(
-                            egui::pos2(screen.center().x, screen.bottom() - 48.0 - size.y / 2.0),
+                        let rect = Rect::from_min_size(
+                            egui::pos2(
+                                screen.right() - 16.0 - size.x,
+                                screen.bottom() - 48.0 - size.y,
+                            ),
                             size,
                         );
                         let painter = ctx.layer_painter(egui::LayerId::new(
                             egui::Order::Tooltip,
                             egui::Id::unique("toast-layer"),
                         ));
-                        painter.rect_filled(rect, 4.0, Color32::from_black_alpha(190));
-                        painter.galley(rect.min + pad, galley, Color32::WHITE);
+                        painter.rect_filled(rect, egui::CornerRadius::same(10), theme.menu_bg);
+                        painter.rect_stroke(
+                            rect,
+                            egui::CornerRadius::same(10),
+                            egui::Stroke::new(1.0, theme.hairline),
+                            egui::StrokeKind::Inside,
+                        );
+                        painter.circle_filled(
+                            egui::pos2(rect.left() + pad.x + dot / 2.0, rect.center().y),
+                            dot / 2.0,
+                            toast_tone(&msg, &theme),
+                        );
+                        painter.galley(
+                            egui::pos2(
+                                rect.left() + pad.x + dot + dot_gap,
+                                rect.center().y - galley.size().y / 2.0,
+                            ),
+                            galley,
+                            fg,
+                        );
                         tracing::debug!(?rect, ?screen, "toast 位置");
                     }
                 }
@@ -7552,6 +7585,23 @@ fn context_menu_open_frame_exempt(opened_frame: u64, current_frame: u64) -> bool
 ///
 /// 查看器内**不叠**这条红条：它会压在原图上，而查看器自己的失败反馈走信息栏 /
 /// toast。库存错误等退出查看器后仍然可见——不是丢弃，只是延后显示。
+/// 原型 S6：toast 左侧状态点按文案语气取色（成功 / 警告 / 失败）。
+///
+/// toast 数据只有一句文案（约 40 个写入点），不为此改数据结构；按关键词分档，
+/// 分不出来的一律按成功色。纯装饰，不影响任何行为。
+pub fn toast_tone(msg: &str, theme: &Theme) -> Color32 {
+    if ["失败", "错误", "中断", "无法", "异常"]
+        .iter()
+        .any(|k| msg.contains(k))
+    {
+        theme.danger
+    } else if ["需重建", "警告", "注意", "没有可"].iter().any(|k| msg.contains(k)) {
+        theme.warn
+    } else {
+        theme.ok
+    }
+}
+
 pub fn error_banner_visible(viewer_open: bool, last_error: Option<&str>) -> bool {
     !viewer_open && last_error.is_some_and(|e| !e.trim().is_empty())
 }

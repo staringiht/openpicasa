@@ -1063,7 +1063,7 @@ pub fn show(
 
     // 二次确认（画在页面之外，避免滚动区把它带走）
     if !state.confirm.is_none() {
-        confirm_dialog(ctx, state, &mut actions);
+        confirm_dialog(ctx, theme, state, &mut actions);
     }
 
     actions
@@ -1663,46 +1663,101 @@ fn storage_tab(
     ui.checkbox(frame_stats, "显示帧时间直方图（p50/p95/p99/max）");
 }
 
-fn confirm_dialog(ctx: &Context, state: &mut IndexMgrUi, actions: &mut Vec<MgrAction>) {
+fn confirm_dialog(
+    ctx: &Context,
+    theme: &Theme,
+    state: &mut IndexMgrUi,
+    actions: &mut Vec<MgrAction>,
+) {
     // `Confirm` 含 String，不再是 Copy：先克隆一份供本帧渲染（IDX-11）。
     let confirm = state.confirm.clone();
+    if matches!(confirm, Confirm::None) {
+        return;
+    }
+    let dangerous = matches!(confirm, Confirm::DeleteIndex { .. });
     let mut open = true;
+    let frame = egui::Frame::window(&ctx.style_of(if theme.dark {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    }))
+    .fill(theme.menu_bg)
+    .stroke(egui::Stroke::new(1.0, theme.hairline))
+    .corner_radius(theme.radius_card)
+    .inner_margin(egui::Margin::same(22));
+    // 原型 S6 `.modal.confirm`：无标题条卡片、15/600 标题、12 muted 正文、
+    // 底部 右对齐「取消 / 危险动作」。
     egui::Window::new(confirm.title())
-        .open(&mut open)
+        .id(egui::Id::unique("m7-confirm"))
+        .title_bar(false)
+        .frame(frame)
         .resizable(false)
         .collapsible(false)
+        .fixed_size([440.0, 0.0])
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            ui.label(confirm.body());
+            ui.set_width(440.0);
+            ui.label(
+                RichText::new(confirm.title())
+                    .size(15.0)
+                    .strong()
+                    .color(theme.text_primary),
+            );
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(confirm.body())
+                    .size(12.0)
+                    .color(theme.text_secondary),
+            );
+            ui.add_space(14.0);
             // 默认取消（IDX-11）：「取消」在前且默认聚焦，回车/空格落在取消上；
             // Escape 与关闭窗口同样等价于取消。危险动作必须二次主动点击「确认」。
             if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 state.confirm = Confirm::None;
                 return;
             }
-            ui.horizontal(|ui| {
-                let cancel_btn = ui.button("取消");
-                cancel_btn.request_focus();
-                if cancel_btn.clicked() {
-                    state.confirm = Confirm::None;
-                }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let confirm_label = match confirm {
                     // ① 单根彻底删除：按钮字「确认」（`M5-IDX-06` ①）。
                     Confirm::DeleteIndex { .. } => crate::copy_text::PURGE_ROOT_BUTTON,
                     _ => "确认",
                 };
-                if ui.button(confirm_label).clicked() {
-                    match confirm {
-                        Confirm::RebuildRoot { id, .. } => actions.push(MgrAction::RebuildRoot(id)),
+                let (fill, fg) = if dangerous {
+                    (theme.danger, egui::Color32::WHITE)
+                } else {
+                    (theme.selected, egui::Color32::WHITE)
+                };
+                let go = ui.add(
+                    egui::Button::new(RichText::new(confirm_label).size(12.0).color(fg))
+                        .fill(fill)
+                        .corner_radius(egui::CornerRadius::same(8))
+                        .min_size(egui::vec2(0.0, 30.0)),
+                );
+                let cancel = ui.add(
+                    egui::Button::new(
+                        RichText::new("取消")
+                            .size(12.0)
+                            .color(theme.text_primary),
+                    )
+                    .fill(theme.chip_bg)
+                    .stroke(egui::Stroke::new(1.0, theme.hairline))
+                    .corner_radius(egui::CornerRadius::same(8))
+                    .min_size(egui::vec2(0.0, 30.0)),
+                );
+                cancel.request_focus();
+                if cancel.clicked() {
+                    state.confirm = Confirm::None;
+                }
+                if go.clicked() {
+                    match &confirm {
+                        Confirm::RebuildRoot { id, .. } => actions.push(MgrAction::RebuildRoot(*id)),
                         Confirm::DeleteIndex { id, .. } => {
-                            actions.push(MgrAction::ConfirmDeleteIndexRoot(id))
+                            actions.push(MgrAction::ConfirmDeleteIndexRoot(*id))
                         }
 
                         Confirm::ClearThumbs => actions.push(MgrAction::ClearThumbs),
                         Confirm::ClearRunLog => actions.push(MgrAction::ConfirmClearRunLog),
-                        Confirm::ClearTaskHistory => {
-                            actions.push(MgrAction::ConfirmClearTaskHistory)
-                        }
+                        Confirm::ClearTaskHistory => actions.push(MgrAction::ConfirmClearTaskHistory),
                         Confirm::None => {}
                     }
                     state.confirm = Confirm::None;
@@ -3814,12 +3869,15 @@ mod m5r6_tests {
         assert!(body.contains(".resizable(false)"), "确认框不可缩放");
         assert!(body.contains("request_focus()"), "默认焦点在取消");
         assert!(body.contains("Key::Escape"), "Escape 等价于取消");
-        // 「取消」在前：先画取消再画确认。
-        let cancel_pos = body
-            .find("let cancel_btn = ui.button(\"取消\")")
-            .expect("取消按钮");
-        let confirm_pos = body.find("if ui.button(confirm_label)").expect("确认按钮");
-        assert!(cancel_pos < confirm_pos, "取消在左、确认在右");
+        // 右到左布局里先画的那枚在最右：确认在右、取消在左（视觉顺序与旧版一致）。
+        assert!(
+            body.contains("Layout::right_to_left"),
+            "确认框用右到左布局排底部按钮"
+        );
+        assert!(body.contains("\"取消\""), "有取消按钮");
+        let go_pos = body.find("let go = ui.add(").expect("确认按钮");
+        let cancel_pos = body.find("let cancel = ui.add(").expect("取消按钮");
+        assert!(go_pos < cancel_pos, "右到左布局：先画确认（右）、后画取消（左）");
     }
 
     // ---- IDX-A-IO-BANNER
