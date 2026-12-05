@@ -1429,6 +1429,7 @@ impl OpenPicasaApp {
                 MgrAction::RetryKind(kind) => self.retry_failure_kind(kind),
                 MgrAction::IgnoreKind(kind) => self.set_failure_kind_ignored(kind, true),
                 MgrAction::UnignoreKind(kind) => self.set_failure_kind_ignored(kind, false),
+                MgrAction::AddFolder => self.add_folder(),
                 MgrAction::RefreshRoot(id) | MgrAction::ReindexRoot(id) => self.reindex_root(id),
                 // IDX-13：强制重扫（跳过 L1 直接 L2），非破坏性、无需确认框。
                 MgrAction::ForceRescan(id) => self.force_rescan_root(id),
@@ -7500,6 +7501,11 @@ impl eframe::App for OpenPicasaApp {
             && cap.take_settings_request()
         {
             self.settings_open = true;
+        }
+        if let Some(cap) = &mut self.capture
+            && cap.take_index_mgr_request()
+        {
+            self.index_mgr.open = true;
         }
         if let Some(cap) = &mut self.capture {
             cap.tick(&ctx);

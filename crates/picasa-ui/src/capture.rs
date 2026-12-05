@@ -37,6 +37,9 @@ pub struct Capture {
     /// `OPENPICASA_SCREENSHOT_SETTINGS=1`：截图前打开设置弹窗（UI-01 验收用）。
     settings: bool,
     settings_opened: bool,
+    /// `OPENPICASA_SCREENSHOT_INDEX_MGR=1`：截图前打开索引管理（M7 S3 对拍用）。
+    index_mgr: bool,
+    index_mgr_opened: bool,
 }
 
 impl Capture {
@@ -53,6 +56,9 @@ impl Capture {
         let settings = std::env::var("OPENPICASA_SCREENSHOT_SETTINGS")
             .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
             .unwrap_or(false);
+        let index_mgr = std::env::var("OPENPICASA_SCREENSHOT_INDEX_MGR")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
         Some(Self {
             path: PathBuf::from(path),
             warmup,
@@ -62,6 +68,8 @@ impl Capture {
             viewer_opened: false,
             settings,
             settings_opened: false,
+            index_mgr,
+            index_mgr_opened: false,
         })
     }
 
@@ -80,6 +88,15 @@ impl Capture {
     pub fn take_settings_request(&mut self) -> bool {
         if self.settings && !self.settings_opened {
             self.settings_opened = true;
+            return true;
+        }
+        false
+    }
+
+    /// 截图模式是否要先打开索引管理（只返回一次）。
+    pub fn take_index_mgr_request(&mut self) -> bool {
+        if self.index_mgr && !self.index_mgr_opened {
+            self.index_mgr_opened = true;
             return true;
         }
         false

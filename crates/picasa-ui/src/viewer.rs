@@ -1419,6 +1419,7 @@ fn draw_zoom_pill(
     let pill = zoom_pill_rect(&lay);
     let cells = zoom_pill_cells(pill);
     let fit = viewer.fit_pending;
+    let _ = theme;
     // 原型 `.zoompill{background:rgba(20,20,22,.72)}`：无论舞台亮暗都是深色胶囊，
     // 叠在浅色照片上也看得见（白色胶囊压在白色舞台上会消失）。
     let (fill, fg, sub) = (
