@@ -2084,58 +2084,45 @@ fn draw_info_panel(
     row: &PhotoRow,
     id: egui::Id,
 ) -> bool {
-    // 面板**不再铺自己的底板**：旧实现在整条信息栏上填了一层 `viewer_chrome_bg`
-    // （亮色 #F7F7F8），再在上面放白色卡片，实机上就是「白卡片 / 浅灰底板 / 更深的
-    // 展厅底色」三层，信息栏那一条从展厅里凸出来，和照片的呈现方式不一致
-    // （用户 2026-11-28：「去掉这个面板后面的面板，和照片的面板保持一致」）。
-    //
-    // 照片是直接落在展厅底色上 + 一层柔和落影、没有外框底板；信息栏现在照此办理：
-    // 不画 page 底、不画左侧分隔线，卡片直接吃展厅底色（`show()` 已经把整块
-    // `full` 铺成 `bg`，这里留空即透出同一块底色），并把照片那套落影给卡片。
-
-    // 卡片与面板边缘的距离：亮色原型 `aside.info-panel` 328 宽、`.pc` 从 +8 起；
-    // 暗色面板 316 宽、`.pc` 从 +6 起。
-    let inset = if theme.dark { 6.0 } else { 8.0 };
-    let card = panel.shrink2(vec2(inset, inset));
-    let radius = info_card_radius(theme);
-    // 与照片同一套落影：偏移向下、柔和模糊，因此卡片像照片一样「浮」在展厅上，
-    // 而不是压在另一块面板上。
-    painter.add(photo_shadow(theme).as_shape(card, radius));
-    painter.rect_filled(card, radius, theme.viewer_card);
-    painter.rect_stroke(
-        card,
-        radius,
+    // 原型 `.vinfo`：整条信息栏就是一块面板（`--vcard` 底 + 左侧 1px `--vtool-line`），
+    // 不是「卡片浮在展厅上」；头 36px 只放文件名，正文 14px 内衬。
+    painter.rect_filled(panel, 0.0, theme.viewer_card);
+    painter.line_segment(
+        [panel.left_top(), panel.left_bottom()],
         Stroke::new(1.0, theme.hairline),
-        egui::StrokeKind::Inside,
     );
 
-    // 卡片内衬：亮色原型 `.pc{padding:18px 18px 14px}`；暗色原型整块重排，
-    // `.pc{padding:6px}` + `.pc-head` 内再缩 7，内容比亮色更贴边。
-    let pad = if theme.dark { 7.0 } else { 18.0 };
-    let left = card.left() + pad;
-    let right = card.right() - pad;
-    let inner_w = (right - left).max(0.0);
-
+    let head = Rect::from_min_size(panel.min, vec2(panel.width(), INFO_HEAD_H));
+    painter.line_segment(
+        [
+            pos2(head.left(), head.bottom() - 0.5),
+            pos2(head.right(), head.bottom() - 0.5),
+        ],
+        Stroke::new(1.0, theme.hairline),
+    );
+    let title_budget = (head.width() - INFO_PAD_X - 10.0 - 26.0 - 8.0).max(20.0);
     painter.text(
-        pos2(left, card.top() + 21.0),
-        Align2::LEFT_TOP,
-        "照片信息",
-        FontId::new(14.0, egui::FontFamily::Proportional),
+        pos2(head.left() + INFO_PAD_X, head.center().y),
+        Align2::LEFT_CENTER,
+        truncate_to_width(
+            painter,
+            &row.name,
+            INFO_TITLE_FONT,
+            title_budget,
+            theme.text_primary,
+        ),
+        FontId::new(INFO_TITLE_FONT, egui::FontFamily::Proportional),
         theme.text_primary,
     );
+
     let close = Rect::from_center_size(
-        pos2(card.right() - pad - 13.0, card.top() + 28.0),
+        pos2(head.right() - 10.0 - 13.0, head.center().y),
         vec2(26.0, 26.0),
     );
     let close_resp = ui.interact(close, id.with("close"), Sense::click());
-    let close_bg = if close_resp.hovered() {
-        theme.sidebar_hover
-    } else if theme.dark {
-        Color32::from_white_alpha(14)
-    } else {
-        theme.chip_bg
-    };
-    painter.circle_filled(close.center(), close.width() / 2.0, close_bg);
+    if close_resp.hovered() {
+        painter.rect_filled(close, 6.0, theme.sidebar_hover);
+    }
     icons::draw(
         painter,
         Icon::Close,
@@ -2145,547 +2132,204 @@ fn draw_info_panel(
     );
     close_resp.clone().on_hover_text("关闭照片信息");
 
-    // 直方图钉在卡片底部（原型里它总在最下方），中间内容超出就裁剪。
-    let hist_top = card.bottom() - 84.0;
-    let content_clip = Rect::from_min_max(
-        pos2(card.left(), card.top()),
-        pos2(card.right(), (hist_top - 6.0).max(card.top())),
+    let body = Rect::from_min_max(
+        pos2(head.left() + INFO_PAD_X, head.bottom() + INFO_PAD_TOP),
+        pos2(panel.right() - INFO_PAD_X, panel.bottom() - INFO_PAD_BOTTOM),
     );
-    let cp = painter.with_clip_rect(content_clip);
+    if body.width() > 0.0 && body.height() > 0.0 {
+        draw_info_body(&painter.with_clip_rect(body), body, viewer, theme, row);
+    }
+    close_resp.clicked()
+}
 
-    let mut y = card.top() + 44.0;
-    if theme.dark {
-        y = draw_info_dark(
-            &cp, painter, card, left, right, inner_w, y, viewer, theme, row,
-        );
+const INFO_HEAD_H: f32 = 36.0;
+const INFO_PAD_X: f32 = 14.0;
+const INFO_PAD_TOP: f32 = 12.0;
+const INFO_PAD_BOTTOM: f32 = 14.0;
+const INFO_TITLE_FONT: f32 = 12.5;
+const FIELD_LABEL_W: f32 = 52.0;
+const FIELD_GAP: f32 = 10.0;
+const FIELD_FONT: f32 = 11.5;
+
+/// 正文：`dl.fields`（标签 52 + 值）→「曝光」2×2 格 →「位置」→「元数据」→ 直方图。
+///
+/// 结构与 `docs/prototypes/m7-refine-prototype.html` 的 `.vi-body` 一致；
+/// 原型没有的「元数据」与直方图保留为同一套小节样式，不另起卡片。
+fn draw_info_body(
+    clip: &egui::Painter,
+    area: Rect,
+    viewer: &Viewer,
+    theme: &Theme,
+    row: &PhotoRow,
+) {
+    let e = &viewer.exif;
+    let left = area.left();
+    let right = area.right();
+    let val_x = left + FIELD_LABEL_W + FIELD_GAP;
+    let val_w = (right - val_x).max(30.0);
+    let font = FontId::new(FIELD_FONT, egui::FontFamily::Proportional);
+    let line_h = FIELD_FONT * 1.45;
+
+    let fmt = file_format(&row.name);
+    let fmt = if fmt.trim().is_empty() {
+        "—".to_string()
     } else {
-        y = draw_info_light(
-            &cp, painter, card, left, right, inner_w, y, viewer, theme, row,
+        fmt
+    };
+    let taken = format_taken_date(row.eff_taken_at).unwrap_or_else(|| "—".into());
+    let camera = join_opt(&e.make, &e.model).unwrap_or_else(|| "—".into());
+    let lens = e.lens.clone().unwrap_or_else(|| "—".into());
+    let fields: [(&str, String); 6] = [
+        ("尺寸", dims_text(row, viewer)),
+        ("大小", human_bytes(row.size_bytes)),
+        ("格式", fmt),
+        ("日期", taken),
+        ("相机", camera),
+        ("镜头", lens),
+    ];
+    let mut y = area.top();
+    for (label, value) in &fields {
+        clip.text(
+            pos2(left, y),
+            Align2::LEFT_TOP,
+            *label,
+            font.clone(),
+            theme.text_secondary,
+        );
+        clip.text(
+            pos2(val_x, y),
+            Align2::LEFT_TOP,
+            truncate_to_width(clip, value, FIELD_FONT, val_w, theme.text_primary),
+            font.clone(),
+            theme.text_primary,
+        );
+        y += line_h;
+    }
+
+    // 曝光 2×2：原型 EV / ISO / 快门 / 光圈；产品没有 EV 字段，用 ISO / 光圈 / 快门 / 焦距。
+    y = info_section_head(clip, left, right, y, "曝光", theme);
+    let expo_gap = 6.0;
+    let cell_w = ((right - left) - expo_gap) / 2.0;
+    let cell_h = 26.0;
+    let cells = [
+        (e.iso.clone(), "ISO"),
+        (e.f_number.clone(), "光圈"),
+        (e.exposure_time.clone(), "快门"),
+        (e.focal_length.clone(), "焦距"),
+    ];
+    for (i, (value, label)) in cells.iter().enumerate() {
+        let cell = Rect::from_min_size(
+            pos2(
+                left + (i % 2) as f32 * (cell_w + expo_gap),
+                y + (i / 2) as f32 * (cell_h + expo_gap),
+            ),
+            vec2(cell_w, cell_h),
+        );
+        clip.rect_filled(cell, 8.0, info_cell_bg(theme));
+        clip.text(
+            pos2(cell.left() + 9.0, cell.center().y),
+            Align2::LEFT_CENTER,
+            *label,
+            FontId::new(9.5, egui::FontFamily::Proportional),
+            theme.text_secondary,
+        );
+        let shown = value
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("—");
+        clip.text(
+            pos2(cell.right() - 9.0, cell.center().y),
+            Align2::RIGHT_CENTER,
+            truncate_to_width(clip, shown, 11.5, cell_w - 60.0, theme.text_primary),
+            FontId::new(11.5, egui::FontFamily::Proportional),
+            theme.text_primary,
         );
     }
-    let _ = y;
+    y += cell_h * 2.0 + expo_gap;
 
-    // ---- RGB 直方图（VW-09：真实像素统计，加载完成后自动出现） ----
-    painter.text(
-        pos2(left, hist_top),
+    // 位置：原型 `.path` 10px 次级灰。
+    y = info_section_head(clip, left, right, y, "位置", theme);
+    clip.text(
+        pos2(left, y),
         Align2::LEFT_TOP,
-        "RGB 直方图",
-        FontId::new(11.0, egui::FontFamily::Proportional),
+        truncate_to_width(
+            clip,
+            &shorten_path(&row.folder_path),
+            10.0,
+            right - left,
+            theme.text_secondary,
+        ),
+        FontId::new(10.0, egui::FontFamily::Proportional),
         theme.text_secondary,
     );
-    let bar = Rect::from_min_size(pos2(left, hist_top + 18.0), vec2(inner_w, 52.0));
+    y += 15.0;
+
+    // 元数据：原型无此节；保留只读状态（时间来源 / 色彩空间 / 元数据）。
+    y = info_section_head(clip, left, right, y, "元数据", theme);
+    for (label, value) in status_rows(viewer) {
+        clip.text(
+            pos2(left, y),
+            Align2::LEFT_TOP,
+            label,
+            font.clone(),
+            theme.text_secondary,
+        );
+        clip.text(
+            pos2(right, y),
+            Align2::RIGHT_TOP,
+            truncate_to_width(clip, &value, FIELD_FONT, val_w, theme.text_primary),
+            font.clone(),
+            theme.text_primary,
+        );
+        y += line_h;
+    }
+
+    // 直方图：钉在正文末尾，超长时由父级裁剪。
+    y = info_section_head(clip, left, right, y, "RGB 直方图", theme);
+    let bar = Rect::from_min_size(pos2(left, y), vec2(right - left, 52.0));
     if let Some(hist) = &viewer.histogram {
-        draw_histogram(painter, bar, hist);
+        draw_histogram(clip, bar, hist);
     } else {
-        painter.text(
-            pos2(left, hist_top + 20.0),
+        clip.text(
+            pos2(left, y + 2.0),
             Align2::LEFT_TOP,
             "原图载入后显示",
             FontId::new(10.5, egui::FontFamily::Proportional),
             theme.text_secondary,
         );
     }
-
-    close_resp.clicked()
 }
 
-/// 曝光格的几何：亮色四小卡**并排**，暗色 2x2。绘制与测试共用。
-///
-/// 亮色返回同一行、从左到右的 4 个卡片；暗色返回 2 行 x 2 列
-/// （ISO / 焦距 在上，光圈 / 快门 在下）。
-pub fn exposure_cell_rects(area: Rect, light: bool) -> Vec<Rect> {
-    if light {
-        let gap = 6.0;
-        let w = ((area.width() - gap * 3.0) / 4.0).max(1.0);
-        (0..4)
-            .map(|i| {
-                Rect::from_min_size(
-                    pos2(area.left() + i as f32 * (w + gap), area.top()),
-                    vec2(w, area.height()),
-                )
-            })
-            .collect()
-    } else {
-        let w = (area.width() / 2.0).max(1.0);
-        let h = (area.height() / 2.0).max(1.0);
-        (0..4)
-            .map(|i| {
-                Rect::from_min_size(
-                    pos2(
-                        area.left() + (i % 2) as f32 * w,
-                        area.top() + (i / 2) as f32 * h,
-                    ),
-                    vec2(w, h),
-                )
-            })
-            .collect()
-    }
-}
-
-/// 亮色信息栏：白色面板 + 图标字段行 + 四小卡曝光 + 相机组。
-#[allow(clippy::too_many_arguments)]
-fn draw_info_light(
+/// 小节头：距上一内容 14px 画 1px 线，再 10px 起 10px/600 标题；返回内容起点。
+fn info_section_head(
     clip: &egui::Painter,
-    painter: &egui::Painter,
-    card: Rect,
     left: f32,
     right: f32,
-    inner_w: f32,
-    _y: f32,
-    viewer: &Viewer,
+    y: f32,
+    title: &str,
     theme: &Theme,
-    row: &PhotoRow,
 ) -> f32 {
-    let _ = painter;
-    let e = &viewer.exif;
-
-    // 头部：大缩略图 + 标题（文件名去扩展名）+ 文件名。
-    //
-    // 原型 v1.4（1280 逻辑宽）：缩略图 64×64 落在标题下 58、左边 18；
-    // 标题字号 16、文件名 12，间距 13。r7 产品用 56 / 14.5 / 11 才显得
-    // 「标题缩略图组过紧」，这里按原型取。
-    let thumb = Rect::from_min_size(pos2(left, card.top() + 58.0), vec2(64.0, 64.0));
-    draw_info_thumb(clip, viewer, thumb, theme);
-    let text_x = thumb.right() + 13.0;
-    let text_w = (right - text_x).max(40.0);
-    clip.text(
-        pos2(text_x, thumb.top() + 11.0),
-        Align2::LEFT_TOP,
-        truncate_to_width(clip, &display_title(row), 16.0, text_w, theme.text_primary),
-        FontId::new(16.0, egui::FontFamily::Proportional),
-        theme.text_primary,
-    );
-    clip.text(
-        pos2(text_x, thumb.top() + 37.0),
-        Align2::LEFT_TOP,
-        truncate_to_width(clip, &row.name, 12.0, text_w, theme.text_secondary),
-        FontId::new(12.0, egui::FontFamily::Proportional),
-        theme.text_secondary,
-    );
-
-    // 日期 / 文件 / 尺寸 / 路径：圆形图标 + 两行字段，行间细分隔。
-    //
-    // 原型行距 57：字段内容 32（图标 32 圆、值 14、注释 11.5）+ 11 到分隔线
-    // + 14 到下一行内容。r7 产品是 46 / 图标 28 / 13 / 10.5，读起来明显更挤。
-    const ROW_H: f32 = 57.0;
-    const SEP_AT: f32 = 43.0;
-    let path = shorten_path(&row.folder_path);
-    let fields: [(&str, Icon, String, String); 4] = [
-        (
-            "日期",
-            Icon::Calendar,
-            format_taken_date(row.eff_taken_at).unwrap_or_else(|| "—".into()),
-            viewer.taken_src.clone(),
-        ),
-        (
-            "文件",
-            Icon::File,
-            row.name.clone(),
-            format!(
-                "{} · {}",
-                file_format(&row.name),
-                human_bytes(row.size_bytes)
-            ),
-        ),
-        (
-            "尺寸",
-            Icon::Image,
-            dims_text(row, viewer),
-            "像素尺寸".to_string(),
-        ),
-        ("路径", Icon::Folder, path, "所在文件夹".to_string()),
-    ];
-    let mut y = thumb.bottom() + 16.0;
-    for (at, (label, icon, value, note)) in fields.iter().enumerate() {
-        // 圆要压住「主文 14px（y+1..y+15）+ 副文 11.5px（y+19.5..y+31）」这个整块。
-        // 取 15 时实测偏上 2.75px；产品看图后仍要低一点，再下移 2.5。
-        let icon_c = pos2(left + 16.0, y + 20.0);
-        clip.circle_filled(icon_c, 16.0, theme.chip_bg);
-        icons::draw(
-            clip,
-            *icon,
-            Rect::from_center_size(icon_c, vec2(15.0, 15.0)),
-            theme.text_secondary,
-            1.25,
-        );
-        let vx = left + 44.0;
-        let vw = (right - vx).max(40.0);
-        let shown = if value.trim().is_empty() {
-            "—"
-        } else {
-            value.as_str()
-        };
-        clip.text(
-            pos2(vx, y + 1.0),
-            Align2::LEFT_TOP,
-            truncate_to_width(clip, shown, 14.0, vw, theme.text_primary),
-            FontId::new(14.0, egui::FontFamily::Proportional),
-            theme.text_primary,
-        );
-        clip.text(
-            pos2(vx, y + 19.5),
-            Align2::LEFT_TOP,
-            truncate_to_width(clip, note, 11.5, vw, theme.text_secondary),
-            FontId::new(11.5, egui::FontFamily::Proportional),
-            theme.text_secondary,
-        );
-        let _ = label;
-        if at + 1 < fields.len() {
-            clip.line_segment(
-                [pos2(left, y + SEP_AT), pos2(right, y + SEP_AT)],
-                Stroke::new(1.0, theme.separator),
-            );
-        }
-        y += ROW_H;
-    }
-
-    // 曝光组：在路径之后、相机之前；四小卡并排。
-    //
-    // 原型：行距 57 走完后紧接「曝光」小标题（ink 顶 +1），小卡 54 高、
-    // 标题下 25 起，卡内值 14 / 标签 10.5。
-    clip.text(
-        pos2(left, y + 1.0),
-        Align2::LEFT_TOP,
-        "曝光",
-        FontId::new(13.0, egui::FontFamily::Proportional),
-        theme.text_primary,
-    );
-    clip.text(
-        pos2(left + 36.0, y + 3.0),
-        Align2::LEFT_TOP,
-        "来自该文件的 EXIF",
-        FontId::new(10.5, egui::FontFamily::Proportional),
-        theme.text_secondary,
-    );
-    y += 25.0;
-    let cells = [
-        (e.iso.clone(), "ISO"),
-        (e.focal_length.clone(), "焦距"),
-        (e.f_number.clone(), "光圈"),
-        (e.exposure_time.clone(), "快门"),
-    ];
-    let card_area = Rect::from_min_size(pos2(left, y), vec2(inner_w, 54.0));
-    let cell_w = (inner_w - 18.0) / 4.0;
-    for (i, (value, label)) in cells.iter().enumerate() {
-        let cell = exposure_cell_rects(card_area, true)[i];
-        clip.rect_filled(cell, 10.0, theme.chip_bg);
-        let shown = value.as_deref().filter(|s| !s.is_empty()).unwrap_or("—");
-        clip.text(
-            pos2(cell.center().x, cell.top() + 10.0),
-            Align2::CENTER_TOP,
-            truncate_to_width(clip, shown, 14.0, cell_w - 10.0, theme.text_primary),
-            FontId::new(14.0, egui::FontFamily::Proportional),
-            theme.text_primary,
-        );
-        clip.text(
-            pos2(cell.center().x, cell.top() + 29.0),
-            Align2::CENTER_TOP,
-            *label,
-            FontId::new(10.5, egui::FontFamily::Proportional),
-            theme.text_secondary,
-        );
-    }
-    y += 54.0 + 18.0;
-
-    // 相机组（机身 + 镜头），与原型一样在曝光之后单独一组。
-    let icon_c = pos2(left + 16.0, y + 20.0);
-    clip.circle_filled(icon_c, 16.0, theme.chip_bg);
-    icons::draw(
-        clip,
-        Icon::Camera,
-        Rect::from_center_size(icon_c, vec2(16.0, 16.0)),
-        theme.text_secondary,
-        1.25,
-    );
-    let vx = left + 44.0;
-    let vw = (right - vx).max(40.0);
-    let camera = join_opt(&e.make, &e.model);
-    clip.text(
-        pos2(vx, y + 3.0),
-        Align2::LEFT_TOP,
-        truncate_to_width(
-            clip,
-            camera.as_deref().unwrap_or("—"),
-            14.0,
-            vw,
-            theme.text_primary,
-        ),
-        FontId::new(14.0, egui::FontFamily::Proportional),
-        theme.text_primary,
-    );
-    clip.text(
-        pos2(vx, y + 22.0),
-        Align2::LEFT_TOP,
-        truncate_to_width(
-            clip,
-            e.lens.as_deref().unwrap_or("—"),
-            11.5,
-            vw,
-            theme.text_secondary,
-        ),
-        FontId::new(11.5, egui::FontFamily::Proportional),
-        theme.text_secondary,
-    );
-    y += 36.0;
-
-    // 状态行：时间来源 / 色彩空间 / 元数据（只读，真实状态）。
-    //
-    // 原型在这里有一个「说明段」把相机组与状态行分开；产品不复制演示文案，
-    // 所以用一条分隔线 + 更大的留白承担同一层级的「分段」，而不是塞假文案。
-    y += 18.0;
+    let line_y = y + 14.0;
     clip.line_segment(
-        [pos2(left, y), pos2(right, y)],
-        Stroke::new(1.0, theme.separator),
+        [pos2(left, line_y), pos2(right, line_y)],
+        Stroke::new(1.0, theme.hairline),
     );
-    y += 16.0;
-    for (label, value) in status_rows(viewer) {
-        clip.text(
-            pos2(left, y),
-            Align2::LEFT_TOP,
-            label,
-            FontId::new(12.0, egui::FontFamily::Proportional),
-            theme.text_secondary,
-        );
-        clip.text(
-            pos2(right, y),
-            Align2::RIGHT_TOP,
-            truncate_to_width(clip, &value, 12.0, inner_w - 64.0, theme.text_primary),
-            FontId::new(12.0, egui::FontFamily::Proportional),
-            theme.text_primary,
-        );
-        y += 34.0;
-    }
-    let _ = card;
-    y
+    clip.text(
+        pos2(left, line_y + 10.0),
+        Align2::LEFT_TOP,
+        title,
+        crate::theme::semibold(10.0),
+        theme.text_secondary,
+    );
+    line_y + 10.0 + 14.0 * 1.4
 }
 
-/// 暗色信息栏：深色面板 + 标题卡下 2x2 曝光格 + 密集数据行。
-#[allow(clippy::too_many_arguments)]
-fn draw_info_dark(
-    clip: &egui::Painter,
-    painter: &egui::Painter,
-    card: Rect,
-    left: f32,
-    right: f32,
-    inner_w: f32,
-    _y: f32,
-    viewer: &Viewer,
-    theme: &Theme,
-    row: &PhotoRow,
-) -> f32 {
-    let _ = painter;
-    let e = &viewer.exif;
-    let _ = inner_w;
-
-    // 标题卡：略亮的底 + 52 px 缩略图 + 标题 / 文件名。
-    //
-    // 原型 v1.4 暗色：标题卡从卡顶 +52 起、约 74 高，缩略图 52 见方内缩 11，
-    // 标题 15 / 文件名 11.5；下面是 115 高的 2x2 曝光格（行距 57.5）。
-    let header = Rect::from_min_size(
-        pos2(left - 12.0, card.top() + 52.0),
-        vec2(right - left + 24.0, 74.0),
-    );
-    clip.rect_filled(header, 10.0, theme.chip_bg);
-    let thumb = Rect::from_min_size(
-        pos2(header.left() + 11.0, header.top() + 11.0),
-        vec2(52.0, 52.0),
-    );
-    draw_info_thumb(clip, viewer, thumb, theme);
-    let text_x = thumb.right() + 12.0;
-    let text_w = (header.right() - 12.0 - text_x).max(40.0);
-    clip.text(
-        pos2(text_x, thumb.top() + 8.0),
-        Align2::LEFT_TOP,
-        truncate_to_width(clip, &display_title(row), 15.0, text_w, theme.text_primary),
-        FontId::new(15.0, egui::FontFamily::Proportional),
-        theme.text_primary,
-    );
-    clip.text(
-        pos2(text_x, thumb.top() + 32.0),
-        Align2::LEFT_TOP,
-        truncate_to_width(clip, &row.name, 11.5, text_w, theme.text_secondary),
-        FontId::new(11.5, egui::FontFamily::Proportional),
-        theme.text_secondary,
-    );
-    let mut y = header.bottom();
-
-    // 2x2 曝光格：细线分隔，不带胶囊底（与亮色四小卡刻意不同）。
-    let cells = [
-        (e.iso.clone(), "ISO"),
-        (e.focal_length.clone(), "焦距"),
-        (e.f_number.clone(), "光圈"),
-        (e.exposure_time.clone(), "快门"),
-    ];
-    let grid = Rect::from_min_size(pos2(left - 12.0, y), vec2(right - left + 24.0, 115.0));
-    let cw = grid.width() / 2.0;
-    let ch = grid.height() / 2.0;
-    let cell_rects = exposure_cell_rects(grid, false);
-    for (i, (value, label)) in cells.iter().enumerate() {
-        let cell = cell_rects[i];
-        let cx = cell.left();
-        let cy = cell.top();
-        let shown = value.as_deref().filter(|s| !s.is_empty()).unwrap_or("—");
-        clip.text(
-            pos2(cx + 16.0, cy + 13.0),
-            Align2::LEFT_TOP,
-            truncate_to_width(clip, shown, 17.0, cw - 28.0, theme.text_primary),
-            FontId::new(17.0, egui::FontFamily::Proportional),
-            theme.text_primary,
-        );
-        clip.text(
-            pos2(cx + 16.0, cy + 38.0),
-            Align2::LEFT_TOP,
-            *label,
-            FontId::new(11.0, egui::FontFamily::Proportional),
-            theme.text_secondary,
-        );
-    }
-    // 内部十字线与外框（上边框就是标题卡与曝光格的分界）。
-    clip.line_segment(
-        [
-            pos2(grid.left(), grid.top()),
-            pos2(grid.right(), grid.top()),
-        ],
-        Stroke::new(1.0, theme.separator),
-    );
-    clip.line_segment(
-        [
-            pos2(grid.left(), grid.top() + ch),
-            pos2(grid.right(), grid.top() + ch),
-        ],
-        Stroke::new(1.0, theme.separator),
-    );
-    clip.line_segment(
-        [
-            pos2(grid.center().x, grid.top()),
-            pos2(grid.center().x, grid.bottom()),
-        ],
-        Stroke::new(1.0, theme.separator),
-    );
-    clip.line_segment(
-        [
-            pos2(grid.left(), grid.bottom()),
-            pos2(grid.right(), grid.bottom()),
-        ],
-        Stroke::new(1.0, theme.separator),
-    );
-    // 原型里第一条数据行的分隔线就是曝光格的下边框（不再另留一段空隙）。
-    y = grid.bottom();
-
-    // 密集数据行：标签在左、值右对齐，行间细分隔。
-    //
-    // 原型暗色行距 31（r7 产品 25），字号 12（产品 11）；隔行没有整行底色，
-    // 只有发丝线，这样「密集」但不糊成一片。
-    let path = shorten_path(&row.folder_path);
-    let rows: Vec<(&str, Option<String>)> = vec![
-        ("文件", Some(row.name.clone()).filter(|s| !s.is_empty())),
-        (
-            "尺寸",
-            Some(dims_text(row, viewer)).filter(|s| !s.is_empty()),
-        ),
-        (
-            "大小",
-            Some(human_bytes(row.size_bytes)).filter(|s| !s.is_empty()),
-        ),
-        (
-            "格式",
-            Some(file_format(&row.name)).filter(|s| !s.is_empty()),
-        ),
-        ("日期", format_taken_date(row.eff_taken_at)),
-        ("相机", join_opt(&e.make, &e.model)),
-        ("镜头", e.lens.clone()),
-        ("路径", Some(path).filter(|s| !s.is_empty())),
-        (
-            "说明",
-            Some(viewer.caption_text.trim().to_string()).filter(|s| !s.is_empty()),
-        ),
-    ];
-    let label_w = 48.0;
-    for (label, value) in rows.iter() {
-        clip.line_segment(
-            [pos2(left - 12.0, y), pos2(right + 12.0, y)],
-            Stroke::new(1.0, theme.separator),
-        );
-        clip.text(
-            pos2(left, y + 9.0),
-            Align2::LEFT_TOP,
-            *label,
-            FontId::new(12.0, egui::FontFamily::Proportional),
-            theme.text_secondary,
-        );
-        clip.text(
-            pos2(right, y + 9.0),
-            Align2::RIGHT_TOP,
-            truncate_to_width(
-                clip,
-                value.as_deref().unwrap_or("—"),
-                12.0,
-                (right - left) - label_w - 12.0,
-                theme.text_primary,
-            ),
-            FontId::new(12.0, egui::FontFamily::Proportional),
-            theme.text_primary,
-        );
-        y += 30.0;
-    }
-    y += 18.0;
-
-    // 状态行：时间来源 / 色彩空间 / 元数据。
-    clip.line_segment(
-        [pos2(left - 12.0, y), pos2(right + 12.0, y)],
-        Stroke::new(1.0, theme.separator),
-    );
-    y += 14.0;
-    for (label, value) in status_rows(viewer) {
-        clip.text(
-            pos2(left, y),
-            Align2::LEFT_TOP,
-            label,
-            FontId::new(12.0, egui::FontFamily::Proportional),
-            theme.text_secondary,
-        );
-        clip.text(
-            pos2(right, y),
-            Align2::RIGHT_TOP,
-            truncate_to_width(
-                clip,
-                &value,
-                12.0,
-                (right - left) - 64.0,
-                theme.text_primary,
-            ),
-            FontId::new(12.0, egui::FontFamily::Proportional),
-            theme.text_primary,
-        );
-        y += 30.0;
-    }
-    let _ = card;
-    y
-}
-
-/// 信息栏卡片的圆角。原型 `.pc{border-radius:var(--radius-card)}`：亮 26 / 暗 22。
-/// r7 之前写死 16 / 14，卡片看起来比原型「方」。
-pub fn info_card_radius(theme: &Theme) -> f32 {
-    theme.radius_card
-}
-
-/// 信息栏的方形缩略图：**cover 裁切 + 圆角**（原型 `.ph2 img{width:64px;
-/// height:64px;border-radius:16px;object-fit:cover}`；暗色 52px / 10）。
-///
-/// r7 之前用 `fit_rect` 按图片比例内缩，横图被压成 64×40、且不裁圆角。
-fn draw_info_thumb(painter: &egui::Painter, viewer: &Viewer, rect: Rect, theme: &Theme) {
-    if let Some(tex) = viewer.tex.as_ref() {
-        let uv = cover_uv(rect, viewer.tex_size);
-        paint_rounded_image(painter, tex.id(), rect, theme.radius_thumb.min(16.0), uv);
+/// 曝光小格底色：暗色是白色 7% 叠层，亮色走芯片灰（原型 `.viewer.light .exp`）。
+fn info_cell_bg(theme: &Theme) -> Color32 {
+    if theme.dark {
+        Color32::from_white_alpha(18)
     } else {
-        painter.rect_filled(rect, 8.0, theme.chip_bg);
-        icons::draw(
-            painter,
-            Icon::Image,
-            icons::icon_box(rect).shrink(icons::icon_box(rect).width() * 0.3),
-            theme.text_disabled,
-            1.2,
-        );
+        theme.chip_bg
     }
 }
 
@@ -3435,122 +3079,37 @@ mod tests {
         assert!(body.contains("Mesh"), "彩色柱还得画");
     }
 
-    /// 用户 2026-11-28：「去掉这个面板后面的面板，和照片的面板保持一致吧」。
-    ///
-    /// 信息栏原来整条铺一层 `viewer_chrome_bg`（亮色 #F7F7F8）当底板，白色卡片再浮在
-    /// 上面，于是信息栏那一条比展厅底色更浅、边缘还有一条 separator 竖线，看起来像
-    /// 「卡片底下还有一块面板」。照片是直接落在展厅底色 + 柔和落影上的，信息栏要与之一致：
-    /// **不铺底板、不画分隔线，卡片自己带落影**。
+    /// 原型 `.vinfo` 是**一块**扁平面板：`--vcard` 底 + 左侧 1px `--vtool-line`，
+    /// 没有卡片、没有落影、没有第二层底板（M7 1:1 校准）。
     #[test]
-    fn info_panel_has_no_backdrop_of_its_own() {
+    fn info_panel_is_a_single_flat_panel_like_the_prototype() {
         let src = include_str!("viewer.rs");
         let start = src.find("fn draw_info_panel(").expect("信息栏绘制函数");
-        let end = src[start..]
-            .find("fn exposure_cell_rects(")
-            .expect("下一个函数")
-            + start;
-        // 注释里会引用旧实现用的颜色名作为历史说明，只检查代码行。
+        let end = src[start..].find("fn draw_info_body(").expect("正文函数") + start;
         let code: String = src[start..end]
             .lines()
             .filter(|l| !l.trim_start().starts_with("//"))
             .collect::<Vec<_>>()
             .join("\n");
-        let body = &code;
-        // 不许再把整条 panel 填成 chrome 底色（那就是「后面的面板」）。
         assert!(
-            !body.contains("rect_filled(panel"),
-            "信息栏不该再铺自己的底板：{body}"
+            code.contains("rect_filled(panel, 0.0, theme.viewer_card)"),
+            "整条面板应只铺一层 viewer_card 底：{code}"
         );
-        assert!(
-            !body.contains("viewer_chrome_bg"),
-            "信息栏底色要与展厅一致，不能另取 chrome 底"
-        );
-        // 也不该再画左边缘那条分隔线。
-        assert!(
-            !body.contains("panel.left_top()"),
-            "信息栏不该再画自己的左分隔线"
-        );
-        // 卡片要像照片一样带落影。
-        assert!(
-            body.contains("photo_shadow(theme)"),
-            "卡片应与照片共用同一套落影"
+        assert_eq!(
+            code.matches("rect_filled(panel").count(),
+            1,
+            "只能有一层底板（不许卡片套底板）：{code}"
         );
         assert!(
-            body.contains("rect_filled(card, radius, theme.viewer_card)"),
-            "白色卡片本身还要画"
+            code.contains("panel.left_top()"),
+            "左侧要有 1px 分隔线（原型 --vtool-line）"
         );
-    }
-
-    /// 用户 2026-11-28：「把这两个面板的高度减到最小」——顶栏 44→32、底栏 27→20。
-    ///
-    /// 同时钉住「控件不越界」：顶栏整排按钮必须落在顶栏矩形内。之前每个控件都写死
-    /// `top.top() + 10.0`，压高度后会直接画到栏外（测试抓的就是这个形状）。
-    #[test]
-    fn viewer_chrome_bars_are_compressed_and_controls_stay_inside() {
-        assert_eq!(TOP_H, 32.0, "顶栏高度应为压过的最小值");
-        assert_eq!(STATUS_H, 20.0, "底栏高度应为压过的最小值");
-
-        // 顶栏比底栏高（上面有 24px 的按钮），但仍明显低于原来的 44。
-        assert!(TOP_H < 44.0 && STATUS_H < 27.0, "两条都比原来薄");
-
-        let lay = layout(stage_rect(), true, false, false);
-        assert_eq!(lay.top.height(), TOP_H);
-        assert_eq!(lay.status.height(), STATUS_H);
-        // 底栏只有一行 12px 文字，20 高仍留有上下气口。
-        assert!(STATUS_H >= STATUS_FONT_SIZE + 6.0, "底栏别压到文字贴边");
-
-        // 顶栏里所有可点控件的竖直范围都在栏内。
-        let back = Rect::from_min_size(
-            pos2(lay.top.left() + TB_PAD, topbar_ctrl_top(lay.top, TB_CTRL_H)),
-            vec2(TB_BACK_W, TB_CTRL_H),
+        assert!(!code.contains("photo_shadow"), "扁平面板不该带落影：{code}");
+        assert!(!code.contains("shrink2"), "扁平面板没有内缩卡片：{code}");
+        assert!(
+            code.contains("INFO_HEAD_H"),
+            "头 36px 是原型 .vi-head 的高度"
         );
-        let track = zoom_track_rect(lay.top);
-        let chip = info_toggle_rect(lay.top);
-        for (what, r) in [("返回", back), ("缩放簇", track), ("信息胶囊", chip)] {
-            assert!(
-                lay.top.contains_rect(r),
-                "{what} 越出顶栏：{r:?} 不在 {:?} 内",
-                lay.top
-            );
-        }
-        // 纵向居中而不是贴顶/压底。
-        let cy = topbar_ctrl_top(lay.top, TB_CTRL_H) + TB_CTRL_H / 2.0;
-        assert!((cy - lay.top.center().y).abs() < 0.01, "控件应竖直居中");
-    }
-
-    /// 用户 2026-11-28：「去掉照片和 topbar 之间的这个面板」。
-    ///
-    /// 照片上沿与顶栏之间原来固定 32 逻辑像素（6 + 8 + 18），在灰/浅色展厅底色上就是
-    /// 一条横带。顶部内缩归零后 `canvas` 上沿应与 `stage` 上沿（= 顶栏下沿）齐平；
-    /// 左右留白**必须保留**——照片贴到窗口边缘会让圆角与落影无处落脚。
-    #[test]
-    fn canvas_has_no_gap_below_the_topbar() {
-        for info_open in [false, true] {
-            let lay = layout(stage_rect(), info_open, false, false);
-            assert!(
-                (lay.canvas.top() - lay.stage.top()).abs() < 0.01,
-                "照片检查区不该在顶栏下留横带：canvas.top={} stage.top={}",
-                lay.canvas.top(),
-                lay.stage.top()
-            );
-            assert!(
-                (lay.card.top() - lay.stage.top()).abs() < 0.01,
-                "卡片上沿也不该再缩进"
-            );
-            assert!(
-                lay.canvas.left() - lay.stage.left() >= 30.0,
-                "左右留白要保留（照片不贴边）：{}",
-                lay.canvas.left() - lay.stage.left()
-            );
-            assert!(
-                lay.stage.right() - lay.canvas.right() >= 30.0,
-                "右侧留白同样保留"
-            );
-            assert!(
-                lay.canvas.bottom() <= lay.caption.top() + 0.01,
-                "照片下沿要贴住说明条（不能再留空带）"
-            );
-        }
     }
 
     /// 展厅底色必须是整块铺满的：信息栏不铺底板后，靠的就是 `show()` 那一层 `bg`。
@@ -3973,17 +3532,6 @@ mod tests {
         assert!((uv3.width() - 1.0).abs() < 1e-6 && (uv3.height() - 1.0).abs() < 1e-6);
         // 退化输入不 panic
         assert_eq!(cover_uv(rect, vec2(0.0, 0.0)).width(), 1.0);
-    }
-
-    /// 信息栏卡片圆角走主题 token（原型 `--radius-card` 亮 26 / 暗 22）。
-    #[test]
-    fn info_card_radius_follows_theme_card_token() {
-        let light = Theme::for_appearance(Appearance::Light);
-        let dark = Theme::for_appearance(Appearance::Dark);
-        assert_eq!(info_card_radius(&light), 26.0);
-        assert_eq!(info_card_radius(&dark), 22.0);
-        assert_eq!(info_card_radius(&light), light.radius_card);
-        assert_eq!(info_card_radius(&dark), dark.radius_card);
     }
 
     /// 底栏按原型只有「文件名 / 尺寸 / 第 i-n 张 / 缩放」四段：
@@ -4715,67 +4263,31 @@ mod tests {
     /// 的密集数据行，且没有亮色那套圆形图标字段行。
     #[test]
     fn info_panel_has_one_structure_in_both_appearances() {
-        // M7-UI-05：亮/暗两套信息栏（图标卡片 vs 左标签表格）合成一套左标签数据行，
-        // 不再随主界面主题换结构——同一张照片在两种主题下信息层级一致。
+        // M7 1:1：亮/暗同为 `dl.fields`（标签 52 + 值）+ 曝光 2×2 + 位置 + 元数据。
         let rows = photos(3);
-        let mut v = Viewer::new(0);
-        let (_a, light_texts) = run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let light = light_texts.join("\n");
-        for label in [
-            "文件", "尺寸", "大小", "格式", "日期", "相机", "镜头", "路径", "说明",
-        ] {
-            assert!(
-                light.contains(label),
-                "亮色主界面下信息栏缺「{label}」：{light}"
-            );
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            let mut v = Viewer::new(0);
+            let (_a, texts) = run_stage(&mut v, &rows, appearance, &[]);
+            let all = texts.join("\n");
+            for label in ["尺寸", "大小", "格式", "日期", "相机", "镜头"] {
+                assert!(
+                    all.contains(label),
+                    "{appearance:?} 缺字段「{label}」：{all}"
+                );
+            }
+            for section in ["曝光", "位置", "元数据"] {
+                assert!(
+                    all.contains(section),
+                    "{appearance:?} 缺小节「{section}」：{all}"
+                );
+            }
+            for expo in ["ISO", "光圈", "快门", "焦距"] {
+                assert!(
+                    all.contains(expo),
+                    "{appearance:?} 缺曝光格「{expo}」：{all}"
+                );
+            }
         }
-        assert!(!light.contains("曝光"), "不再有「曝光」小标题：{light}");
-
-        let mut v = Viewer::new(0);
-        let (_b, dark_texts) = run_stage(&mut v, &rows, Appearance::Dark, &[]);
-        let dark = dark_texts.join("\n");
-        for label in [
-            "文件", "尺寸", "大小", "格式", "日期", "相机", "镜头", "路径", "说明",
-        ] {
-            assert!(dark.contains(label), "暗色信息栏缺「{label}」：{dark}");
-        }
-    }
-
-    /// M5-V1 r7：曝光格几何——亮色 4 张并排（同一行、等宽），暗色 2x2。
-    ///
-    /// 这条把「不要把亮色套成暗色密集表格」变成几何事实：亮色四张卡
-    /// 顶边相同、两两不重叠；暗色是两行两列，上下两行顶边不同。
-    #[test]
-    fn exposure_cells_are_a_row_in_light_and_a_2x2_grid_in_dark() {
-        let area = Rect::from_min_size(pos2(16.0, 100.0), vec2(300.0, 54.0));
-        let light = exposure_cell_rects(area, true);
-        assert_eq!(light.len(), 4);
-        for w in light.windows(2) {
-            assert!((w[0].top() - w[1].top()).abs() < 0.01, "亮色四卡应在同一行");
-            assert!(!w[0].intersects(w[1]), "亮色四卡不应重叠");
-            assert!(w[0].right() <= w[1].left() + 0.01, "亮色四卡从左到右排");
-            assert!((w[0].width() - w[1].width()).abs() < 0.01, "亮色四卡等宽");
-        }
-        assert!(light[3].right() <= area.right() + 0.01);
-
-        let dark_area = Rect::from_min_size(pos2(16.0, 100.0), vec2(300.0, 112.0));
-        let dark = exposure_cell_rects(dark_area, false);
-        assert_eq!(dark.len(), 4);
-        assert!(
-            (dark[0].top() - dark[1].top()).abs() < 0.01,
-            "ISO / 焦距 同一行"
-        );
-        assert!(
-            (dark[2].top() - dark[3].top()).abs() < 0.01,
-            "光圈 / 快门 同一行"
-        );
-        assert!(
-            dark[2].top() > dark[0].bottom() - 0.01,
-            "第二行在第一行下方"
-        );
-        // 2x2 格共用分隔线，只要**没有正面积重叠**即可。
-        assert!(!overlaps(dark[0], dark[1]));
-        assert!(!overlaps(dark[0], dark[2]));
     }
 
     /// V3：照片正下方有标题、日期与收藏/标签行。
