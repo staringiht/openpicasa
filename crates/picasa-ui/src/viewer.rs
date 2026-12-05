@@ -67,8 +67,6 @@ pub fn topbar_ctrl_top(top: Rect, h: f32) -> f32 {
     top.top() + ((top.height() - h) / 2.0).max(0.0)
 }
 
-/// 顶栏标准控件高度（返回胶囊、汉字按钮、图标钮、信息胶囊共用）。
-const TB_CTRL_H: f32 = 24.0;
 /// 主图下方说明条高度（只读，不是编辑台）。V3：标题 + 日期 + 收藏/标签行。
 pub const CAPTION_H: f32 = 78.0;
 /// 胶片条高度。
@@ -271,126 +269,102 @@ pub fn layout(rect: Rect, info_open: bool, compare: bool, dark: bool) -> StageLa
 /// 用户按截图要求「都往下挪动半格」，即再下移 2.5px。
 const TOPBAR_TEXT_DY: f32 = 2.5;
 
-/// 顶栏纯图标（收藏心、定位图钉）相对按钮中心的上移量。
-/// Lucide 路径的视觉重心比汉字字面低（实测差 2.5px），
-/// 但整排已由 [`TOPBAR_TEXT_DY`] 统一上移，这里归零。
-const TOPBAR_ICON_LIFT: f32 = 0.0;
 
 const TB_PAD: f32 = 94.0;
-const TB_BACK_W: f32 = 72.0;
-const TB_BACK_GAP: f32 = 14.0;
-const TB_HEART_W: f32 = 28.0;
-const TB_HEART_GAP: f32 = 8.0;
-const TB_REVEAL_W: f32 = 28.0;
-const TB_REVEAL_GAP: f32 = 10.0;
-const TB_COMPARE_W: f32 = 52.0;
-const TB_COMPARE_GAP: f32 = 6.0;
-const TB_BG_W: f32 = 52.0;
-const TB_BG_GAP: f32 = 12.0;
-const TB_TRACK_PAD: f32 = 4.0;
-const TB_FIT_W: f32 = 50.0;
-const TB_ACTUAL_W: f32 = 50.0;
-const TB_ZOOM_MINUS_W: f32 = 28.0;
-const TB_ZOOM_PLUS_W: f32 = 28.0;
-const TB_ZOOM_GAP: f32 = 4.0;
-/// 缩放读数（「适合」/「120%」）的固定宽：原型 `.zoom-readout{min-width:40px;
-/// text-align:right;font-size:11px;color:var(--faint)}`，夹在 − 与 + 之间。
-const TB_ZOOM_READOUT_W: f32 = 44.0;
-const TB_TRACK_H: f32 = 28.0;
-const TB_NAME_W: f32 = 150.0;
-const TB_NAME_GAP: f32 = 14.0;
-const TB_CHIP_GAP: f32 = 8.0;
-const TB_CHIP_W: f32 = 96.0;
+const TB_BTN_W: f32 = 26.0;
+const TB_BTN_H: f32 = 24.0;
+const TB_BTN_GAP: f32 = 2.0;
+const TB_NAME_GAP: f32 = 8.0;
+const TB_NAME_MAX: f32 = 340.0;
+const TB_INFO_W: f32 = 26.0;
+const TB_BG_GAP: f32 = 2.0;
+const TB_EDGE: f32 = 8.0;
+const TB_BG_W: f32 = 64.0;
+const TB_BG_FONT: f32 = 11.0;
+const ZOOM_PILL_H: f32 = 34.0;
+const ZOOM_PILL_CELL: f32 = 30.0;
+const ZOOM_PILL_READ: f32 = 52.0;
 
-/// 缩放簇的圆角轨道（适合 / 100% / − / + 共用一条底）。
-pub fn zoom_track_rect(top: Rect) -> Rect {
-    let x = top.left()
-        + TB_PAD
-        + TB_BACK_W
-        + TB_BACK_GAP
-        + TB_HEART_W
-        + TB_HEART_GAP
-        + TB_REVEAL_W
-        + TB_REVEAL_GAP
-        + TB_COMPARE_W
-        + TB_COMPARE_GAP
-        + TB_BG_W
-        + TB_BG_GAP;
+/// 顶栏左簇四个图标按钮：返回 / 收藏 / 显示位置 / 比较（原型 `.vtop .vtbtn` 26×24）。
+pub fn topbar_left_rects(top: Rect) -> [Rect; 4] {
+    let y = topbar_ctrl_top(top, TB_BTN_H);
+    let mut x = top.left() + TB_PAD;
+    let mut out = [Rect::ZERO; 4];
+    for slot in out.iter_mut() {
+        *slot = Rect::from_min_size(pos2(x, y), vec2(TB_BTN_W, TB_BTN_H));
+        x += TB_BTN_W + TB_BTN_GAP;
+    }
+    out
+}
+
+/// 右侧「深色舞台」宽按钮（原型 `.vtbtn.wide`：11px、1px 描边、圆角 7）。
+pub fn stage_button_rect(top: Rect) -> Rect {
     Rect::from_min_size(
-        pos2(x, topbar_ctrl_top(top, TB_TRACK_H)),
-        vec2(
-            TB_TRACK_PAD * 2.0
-                + TB_FIT_W
-                + TB_ACTUAL_W
-                + TB_ZOOM_MINUS_W
-                + TB_ZOOM_GAP
-                + TB_ZOOM_READOUT_W
-                + TB_ZOOM_GAP
-                + TB_ZOOM_PLUS_W,
-            TB_TRACK_H,
-        ),
+        pos2(top.right() - TB_EDGE - TB_BG_W, topbar_ctrl_top(top, TB_BTN_H)),
+        vec2(TB_BG_W, TB_BTN_H),
     )
 }
 
-/// 顶栏「−/+」缩放按钮的矩形（绘制与测试共用，避免测试自己猜坐标）。
-///
-/// 返回 `(zoom_out, zoom_in)`。查看器工具条必须始终保留这两个按钮
-/// （说明书 §4.5：不能把适合 / 100% / 200% 三按钮作为唯一缩放）。
-pub fn zoom_button_rects(top: Rect) -> (Rect, Rect) {
-    let track = zoom_track_rect(top);
-    let x = track.left() + TB_TRACK_PAD + TB_FIT_W + TB_ACTUAL_W;
-    let y = track.top() + 2.0;
-    (
-        Rect::from_min_size(pos2(x, y), vec2(TB_ZOOM_MINUS_W, 24.0)),
-        Rect::from_min_size(
-            pos2(
-                x + TB_ZOOM_MINUS_W + TB_ZOOM_GAP + TB_ZOOM_READOUT_W + TB_ZOOM_GAP,
-                y,
-            ),
-            vec2(TB_ZOOM_PLUS_W, 24.0),
-        ),
-    )
-}
-
-/// 缩放读数矩形（「适合」或「120%」），夹在 − 与 + 之间。
-pub fn zoom_readout_rect(top: Rect) -> Rect {
-    let track = zoom_track_rect(top);
-    let (minus, _) = zoom_button_rects(top);
-    Rect::from_min_size(
-        pos2(minus.right() + TB_ZOOM_GAP, track.top() + 2.0),
-        vec2(TB_ZOOM_READOUT_W, 24.0),
-    )
-}
-
-/// 文件名槽位 + 信息胶囊的横向布局：`(文件名左边, 文件名宽, 胶囊左边)`。
-///
-/// 「照片信息」胶囊右对齐到顶栏最右侧（内缩 8px），文件名槽位留在缩放簇
-/// 之后、最多 `TB_NAME_W` 宽，两者之间是弹性空白。窗口窄到放不下时先压
-/// 文件名，保证胶囊仍完整贴在右端不被裁掉（控件常驻）。
-fn top_tail(top: Rect) -> (f32, f32, f32) {
-    let track = zoom_track_rect(top);
-    let name_left = track.right() + TB_NAME_GAP;
-    // 胶囊锚定顶栏右端；极窄窗下至少不倒退到缩放簇左边。
-    let chip_left = (top.right() - 8.0 - TB_CHIP_W).max(track.right() + TB_NAME_GAP);
-    let avail = chip_left - TB_CHIP_GAP - name_left;
-    let name_w = TB_NAME_W.min(avail.max(0.0));
-    (name_left, name_w, chip_left)
-}
-
-/// 顶栏「照片信息」开关的矩形：右对齐到顶栏最右侧（内缩 8px）。
+/// 顶栏「照片信息」图标按钮（原型 `.vtbtn`，打开时强调色）。
 pub fn info_toggle_rect(top: Rect) -> Rect {
-    let (_, _, chip_left) = top_tail(top);
+    let bg = stage_button_rect(top);
     Rect::from_min_size(
-        pos2(chip_left, topbar_ctrl_top(top, TB_CTRL_H)),
-        vec2(TB_CHIP_W, TB_CTRL_H),
+        pos2(bg.left() - TB_BG_GAP - TB_INFO_W, bg.top()),
+        vec2(TB_INFO_W, TB_BTN_H),
     )
 }
 
-/// 顶栏文件名槽位（在缩放簇之后，最多 `TB_NAME_W` 宽；信息胶囊已右对齐到
-/// 顶栏最右端，两者之间是弹性空白，窄窗时才相邻）。
+/// 顶栏文件名槽位：右对齐到信息按钮左侧，最多 `TB_NAME_MAX` 宽。
 pub fn filename_slot_rect(top: Rect) -> Rect {
-    let (left, w, _) = top_tail(top);
-    Rect::from_min_size(pos2(left, top.top()), vec2(w, top.height()))
+    let info = info_toggle_rect(top);
+    let left_limit = topbar_left_rects(top)[3].right() + 24.0;
+    let right = info.left() - TB_NAME_GAP;
+    let w = (right - left_limit).clamp(0.0, TB_NAME_MAX);
+    Rect::from_min_size(pos2(right - w, top.top()), vec2(w, top.height()))
+}
+
+/// 缩放胶囊（原型 `.zoompill`）：浮在照片区右下（胶片条上方），高 34、圆角 9。
+pub fn zoom_pill_rect(lay: &StageLayout) -> Rect {
+    let w = ZOOM_PILL_CELL * 3.0 + 1.0 + ZOOM_PILL_READ;
+    let h = ZOOM_PILL_H;
+    let bottom = (lay.caption.top() - 12.0).max(lay.stage.top() + h);
+    Rect::from_min_size(
+        pos2(lay.stage.right() - 14.0 - w, bottom - h),
+        vec2(w, h),
+    )
+}
+
+/// 缩放胶囊里的四格：适合 / − / 读数 / +（绘制与测试共用）。
+pub struct ZoomPill {
+    pub fit: Rect,
+    pub minus: Rect,
+    pub read: Rect,
+    pub plus: Rect,
+    pub divider_x: f32,
+}
+
+pub fn zoom_pill_cells(pill: Rect) -> ZoomPill {
+    let fit = Rect::from_min_size(pill.min, vec2(ZOOM_PILL_CELL, pill.height()));
+    let divider_x = fit.right() + 0.5;
+    let minus = Rect::from_min_size(
+        pos2(fit.right() + 1.0, pill.top()),
+        vec2(ZOOM_PILL_CELL, pill.height()),
+    );
+    let read = Rect::from_min_size(
+        pos2(minus.right(), pill.top()),
+        vec2(ZOOM_PILL_READ, pill.height()),
+    );
+    let plus = Rect::from_min_size(
+        pos2(read.right(), pill.top()),
+        vec2(ZOOM_PILL_CELL, pill.height()),
+    );
+    ZoomPill {
+        fit,
+        minus,
+        read,
+        plus,
+        divider_x,
+    }
 }
 
 /// 胶片条的一个槽位：照片下标 + 屏幕矩形。
@@ -1153,6 +1127,7 @@ pub fn show(
             &mut action,
         );
         draw_statusbar(&painter, &lay, viewer, theme, row, photos.len(), fit, bg);
+        draw_zoom_pill(&painter, ui, &lay, viewer, theme, &mut action);
         if let Some(panel) = lay.info_panel
             && draw_info_panel(
                 &painter,
@@ -1275,6 +1250,7 @@ pub fn show(
     action
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_topbar(
     painter: &egui::Painter,
     ui: &Ui,
@@ -1286,7 +1262,6 @@ fn draw_topbar(
 ) {
     let top = lay.top;
     let light = !theme.dark;
-    // V1：亮色展厅的顶栏是浅色（浅底 + 深字），不再叠一块深色暗房画布。
     let (bar_bg, fg) = if light {
         (theme.viewer_chrome_bg, Color32::from_black_alpha(215))
     } else {
@@ -1300,344 +1275,214 @@ fn draw_topbar(
         [top.left_bottom(), top.right_bottom()],
         Stroke::new(1.0, theme.hairline),
     );
+    let hover_fill = if light {
+        Color32::from_black_alpha(16)
+    } else {
+        Color32::from_white_alpha(26)
+    };
 
-    // V1.4：**单**返回胶囊，只有左端一枚；右侧不再重复。
-    let mut x = top.left() + TB_PAD;
-    let ctrl_y = topbar_ctrl_top(top, TB_CTRL_H);
-    let left_back = Rect::from_min_size(pos2(x, ctrl_y), vec2(TB_BACK_W, TB_CTRL_H));
-    draw_back_pill(
-        painter,
-        ui,
-        ui.scope_id().with("viewer-back"),
-        left_back,
-        theme,
-        fg,
-    );
-    if ui
-        .interact(
-            left_back,
-            ui.scope_id().with("viewer-back-hit"),
-            Sense::click(),
-        )
-        .clicked()
-    {
+    // 原型 `.vtop` 左簇：返回 / 收藏 / 显示位置 / 比较（26×24，圆角 6）。
+    let [back, fav, reveal, compare] = topbar_left_rects(top);
+    let icon_btn = |id: &str,
+                    rect: Rect,
+                    icon: Icon,
+                    color: Color32,
+                    tip: &str|
+     -> bool {
+        let resp = ui.interact(rect, ui.scope_id().with(id), Sense::click());
+        if resp.hovered() {
+            painter.rect_filled(rect, 6.0, hover_fill);
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        icons::draw(
+            painter,
+            icon,
+            Rect::from_center_size(rect.center(), vec2(15.0, 15.0)),
+            color,
+            1.6,
+        );
+        let clicked = resp.clicked();
+        let _ = resp.on_hover_text(tip);
+        clicked
+    };
+    if icon_btn("viewer-back-icon", back, Icon::Back, fg, "返回图库 · Esc") {
         *action = Some(ViewerAction::Close);
     }
-    x = left_back.right() + TB_BACK_GAP;
-
-    // 收藏（只读状态）
-    let fav = Rect::from_center_size(
-        pos2(x + TB_HEART_W / 2.0, top.center().y),
-        vec2(TB_HEART_W, 24.0),
+    let fav_color = if row.starred { theme.star } else { fg };
+    let _ = icon_btn(
+        "viewer-fav",
+        fav,
+        Icon::Star,
+        fav_color,
+        if row.starred { "已收藏" } else { "未收藏" },
     );
-    // 图标的视觉中心与同排汉字齐（实测汉字 18.8~19.2、图标 21.8 → 减 2.5）。
-    let fav_icon = Rect::from_center_size(
-        pos2(fav.center().x, fav.center().y - TOPBAR_ICON_LIFT),
-        vec2(15.0, 15.0),
-    );
-    icons::draw(
-        painter,
-        Icon::Heart,
-        fav_icon,
-        if row.starred { theme.star } else { fg },
-        // 原型：已收藏是实心（stroke 0），未收藏是 1.75 描边。
-        if row.starred { 0.0 } else { 1.5 },
-    );
-    let fav_resp = ui.interact(fav, ui.scope_id().with("viewer-fav"), Sense::hover());
-    fav_resp.on_hover_text(if row.starred {
-        "已收藏（只读展示）"
-    } else {
-        "未收藏"
-    });
-    x = fav.right() + TB_HEART_GAP;
-
-    // 显示位置：原型是**纯图标按钮**（`<button class="ib" title="显示位置">` +
-    // locate 图钉），不写文字 —— 文字版留给索引管理菜单（那里的菜单项必须可读）。
-    let reveal = Rect::from_center_size(
-        pos2(x + TB_REVEAL_W / 2.0, top.center().y - TOPBAR_ICON_LIFT),
-        vec2(TB_REVEAL_W, 24.0),
-    );
-    let reveal_resp = slim_button(
-        painter,
-        ui,
-        ui.scope_id().with("viewer-reveal"),
+    let reveal_tip = reveal_label();
+    if icon_btn(
+        "viewer-reveal",
         reveal,
         Icon::Reveal,
-        None,
-        1.5,
         fg,
-    );
-    if reveal_resp.clicked() {
+        reveal_tip,
+    ) {
         *action = Some(ViewerAction::Reveal);
     }
-    reveal_resp.on_hover_text(reveal_label());
-    x = reveal.right() + TB_REVEAL_GAP;
-
-    // 比较：只有至少两张时才点亮；状态如实反映当前是否并排。
-    if text_button(
-        painter,
-        ui,
-        ui.scope_id().with("viewer-compare"),
-        Rect::from_min_size(pos2(x, ctrl_y), vec2(TB_COMPARE_W, TB_CTRL_H)),
-        "比较",
-        viewer.compare,
-        fg,
-        theme,
-    )
-    .clicked()
-    {
+    if icon_btn(
+        "viewer-compare",
+        compare,
+        Icon::LayoutMasonryV,
+        if viewer.compare { theme.selected } else { fg },
+        "并排比较 · C",
+    ) {
         *action = Some(ViewerAction::ToggleCompare);
     }
-    x += TB_COMPARE_W + TB_COMPARE_GAP;
-    if text_button(
-        painter,
-        ui,
-        ui.scope_id().with("viewer-bg"),
-        Rect::from_min_size(pos2(x, ctrl_y), vec2(TB_BG_W, TB_CTRL_H)),
-        "背景",
-        false,
-        fg,
-        theme,
-    )
-    .clicked()
-    {
-        *action = Some(ViewerAction::ToggleBg);
+
+    // 文件名：右对齐到信息按钮左侧（原型 `.vname` 11.5px，压不到信息/宽按钮）。
+    let slot = filename_slot_rect(top);
+    if slot.width() > 24.0 {
+        let name = truncate_to_width(painter, &display_title(row), 11.5, slot.width(), fg);
+        painter.text(
+            pos2(
+                slot.right(),
+                top.center().y + TOPBAR_TEXT_DY - crate::theme::optical_shift(11.5),
+            ),
+            Align2::RIGHT_CENTER,
+            name,
+            FontId::new(11.5, egui::FontFamily::Proportional),
+            fg,
+        );
     }
 
-    // 缩放簇：一条圆角轨道内「适合 / 100% / − / +」。
-    let track = zoom_track_rect(top);
-    painter.rect_filled(track, track.height() / 2.0, theme.seg_bg);
-    let mut zx = track.left() + TB_TRACK_PAD;
-    if zoom_cell(
+    // 信息图标（原型 `.vtbtn`，打开时浅强调底）。
+    let info = info_toggle_rect(top);
+    let info_resp = ui.interact(info, ui.scope_id().with("viewer-info-icon"), Sense::click());
+    if viewer.info_open {
+        painter.rect_filled(info, 6.0, theme.accent_soft);
+    } else if info_resp.hovered() {
+        painter.rect_filled(info, 6.0, hover_fill);
+    }
+    icons::draw(
         painter,
-        ui,
-        ui.scope_id().with("viewer-fit"),
-        Rect::from_min_size(pos2(zx, track.top() + 2.0), vec2(TB_FIT_W, 24.0)),
-        "适合",
-        viewer.fit_pending,
+        Icon::Info,
+        Rect::from_center_size(info.center(), vec2(15.0, 15.0)),
+        if viewer.info_open { theme.selected } else { fg },
+        1.6,
+    );
+    if info_resp.clicked() {
+        *action = Some(ViewerAction::ToggleInfo);
+    }
+    let _ = info_resp.on_hover_text("照片信息 · I");
+
+    // 右端宽按钮：深色舞台（原型 `.vtbtn.wide`：11px、1px 描边、圆角 7）。
+    let bg_rect = stage_button_rect(top);
+    let bg_resp = ui.interact(bg_rect, ui.scope_id().with("viewer-bg-wide"), Sense::click());
+    if bg_resp.hovered() {
+        painter.rect_filled(bg_rect, 7.0, hover_fill);
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    painter.rect_stroke(
+        bg_rect,
+        7.0,
+        Stroke::new(1.0, theme.hairline),
+        egui::StrokeKind::Inside,
+    );
+    let bg_label = match viewer.bg {
+        Bg::Black => "深色舞台",
+        Bg::White => "亮色舞台",
+        Bg::Grey => "灰色舞台",
+    };
+    painter.text(
+        pos2(
+            bg_rect.center().x,
+            bg_rect.center().y + TOPBAR_TEXT_DY - crate::theme::optical_shift(TB_BG_FONT),
+        ),
+        Align2::CENTER_CENTER,
+        bg_label,
+        FontId::new(TB_BG_FONT, egui::FontFamily::Proportional),
         fg,
-        theme,
-    )
-    .clicked()
+    );
+    if bg_resp.clicked() {
+        *action = Some(ViewerAction::ToggleBg);
+    }
+    let _ = bg_resp.on_hover_text("切换背景 · B");
+}
+
+/// 舞台右下的悬浮缩放胶囊（原型 `.zoompill`：适合｜− 读数 +，高 34、圆角 9）。
+#[allow(clippy::too_many_arguments)]
+fn draw_zoom_pill(
+    painter: &egui::Painter,
+    ui: &Ui,
+    lay: &StageLayout,
+    viewer: &Viewer,
+    theme: &Theme,
+    action: &mut Option<ViewerAction>,
+) {
+    let pill = zoom_pill_rect(&lay);
+    let cells = zoom_pill_cells(pill);
+    let fit = viewer.fit_pending;
+    // 原型 `.zoompill{background:rgba(20,20,22,.72)}`：无论舞台亮暗都是深色胶囊，
+    // 叠在浅色照片上也看得见（白色胶囊压在白色舞台上会消失）。
+    let (fill, fg, sub) = (
+        Color32::from_rgba_unmultiplied(20, 20, 22, 196),
+        Color32::from_white_alpha(235),
+        Color32::from_white_alpha(150),
+    );
+    painter.rect_filled(pill, 9.0, fill);
+    painter.line_segment(
+        [
+            pos2(cells.divider_x, pill.center().y - 7.0),
+            pos2(cells.divider_x, pill.center().y + 7.0),
+        ],
+        Stroke::new(1.0, sub.gamma_multiply(0.6)),
+    );
+    let hover_fill = Color32::from_white_alpha(22);
+    let cell = |id: &str, rect: Rect, label: &str, color: Color32| -> bool {
+        let resp = ui.interact(rect, ui.scope_id().with(id), Sense::click());
+        if resp.hovered() {
+            painter.rect_filled(rect, 6.0, hover_fill);
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        painter.text(
+            pos2(
+                rect.center().x,
+                rect.center().y + TOPBAR_TEXT_DY - crate::theme::optical_shift(11.5),
+            ),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::new(11.5, egui::FontFamily::Proportional),
+            color,
+        );
+        resp.clicked()
+    };
+    if cell("zoom-pill-fit", cells.fit, "适合", if fit { fg } else { sub })
+        && !fit
     {
         *action = Some(ViewerAction::ZoomFit);
     }
-    zx += TB_FIT_W;
-    if zoom_cell(
-        painter,
-        ui,
-        ui.scope_id().with("viewer-actual"),
-        Rect::from_min_size(pos2(zx, track.top() + 2.0), vec2(TB_ACTUAL_W, 24.0)),
-        "100%",
-        (viewer.zoom - 1.0).abs() < 0.001,
-        fg,
-        theme,
-    )
-    .clicked()
-    {
-        *action = Some(ViewerAction::ZoomActual);
-    }
-    let (zoom_out_rect, zoom_in_rect) = zoom_button_rects(top);
-    if text_button(
-        painter,
-        ui,
-        ui.scope_id().with("viewer-zoom-out"),
-        zoom_out_rect,
-        "−",
-        false,
-        fg,
-        theme,
-    )
-    .clicked()
-    {
+    if cell("zoom-pill-out", cells.minus, "−", fg) {
         *action = Some(ViewerAction::ZoomOut);
     }
-    // 原型 `.zoom-readout`：− 与 + 之间夹当前缩放读数（「适合」或「120%」），
-    // 只读、不可点，颜色比按钮淡一档。
-    let readout = zoom_readout_rect(top);
-    let zoom_label = zoom_readout(
+    // 读数只在手动缩放过时出现（适配态下「适合」格已说明状态，不画双生簇）。
+    let label = zoom_readout(
         viewer.fit_pending,
         viewer.user_zoomed,
         viewer.zoom,
         viewer.tex_scale,
     );
-    // M7-UI-05（C-7）：读数只在「用户手动缩放过」时出现。适配态下左侧的
-    // 「适合」单元格已经说明了状态，再画一次「适合」就是双生簇——用户分不清
-    // 哪个可点、哪个只是读数（ui-audit P1#5）。
-    if viewer.user_zoomed && zoom_label != "适合" {
-        painter.with_clip_rect(readout).text(
-            // 与 zoom_cell 的「适合/100%」同一套光学补偿，否则两个「适合」差 1px。
+    if viewer.user_zoomed && label != "适合" {
+        painter.with_clip_rect(cells.read).text(
             pos2(
-                readout.center().x,
-                readout.center().y + TOPBAR_TEXT_DY - crate::theme::optical_shift(11.5) - 1.0,
+                cells.read.center().x,
+                cells.read.center().y + TOPBAR_TEXT_DY - crate::theme::optical_shift(11.5),
             ),
             Align2::CENTER_CENTER,
-            zoom_label,
-            FontId::new(11.0, egui::FontFamily::Proportional),
-            if light {
-                theme.text_secondary
-            } else {
-                Color32::from_white_alpha(150)
-            },
+            label,
+            FontId::new(11.5, egui::FontFamily::Proportional),
+            sub,
         );
     }
-    if text_button(
-        painter,
-        ui,
-        ui.scope_id().with("viewer-zoom-in"),
-        zoom_in_rect,
-        "+",
-        false,
-        fg,
-        theme,
-    )
-    .clicked()
-    {
+    if cell("zoom-pill-in", cells.plus, "+", fg) {
         *action = Some(ViewerAction::ZoomIn);
     }
-
-    // 文件名：紧跟缩放簇之后的固定槽位，右对齐；信息胶囊右对齐到顶栏最右端
-    // （用户要求，不再像原型那样贴着缩放控件）。两者之间是弹性空白。
-    //
-    // 窄窗时槽位会被 top_tail() 压窄；这里按原型 `.vfile` 的
-    // `text-overflow:ellipsis` 逐字符截断补 `…`，不再靠 clip_rect 硬切掉
-    // 右端（硬切会把文件名后半段连同扩展名一起吞掉，且没有省略提示）。
-    let name_slot = filename_slot_rect(top);
-    let chip = info_toggle_rect(top);
-    if name_slot.width() > 20.0 {
-        let name_font = FontId::new(12.0, egui::FontFamily::Proportional);
-        let shown = truncate_to_width(
-            painter,
-            &row.name,
-            12.0,
-            (name_slot.width() - 2.0).max(1.0),
-            fg,
-        );
-        painter.with_clip_rect(name_slot).text(
-            pos2(
-                name_slot.right(),
-                top.center().y + TOPBAR_TEXT_DY - crate::theme::optical_shift(12.0) - 1.2,
-            ),
-            Align2::RIGHT_CENTER,
-            shown,
-            name_font,
-            fg,
-        );
-    }
-
-    if draw_info_chip(
-        painter,
-        ui,
-        ui.scope_id().with("viewer-info-toggle"),
-        chip,
-        viewer.info_open,
-        fg,
-        theme,
-    )
-    .clicked()
-    {
-        *action = Some(ViewerAction::ToggleInfo);
-    }
-}
-
-/// V5：顶栏「照片信息」信息胶囊（浅底 + 发丝描边 + 图标 + 文字）。
-///
-/// 替换原来的实心按钮：默认透明感浅底、描边细，打开时边框与文字换成强调色，
-/// 点击仍走 `ViewerAction::ToggleInfo`（与 I 键同一条路径）。
-fn draw_info_chip(
-    painter: &egui::Painter,
-    ui: &Ui,
-    id: egui::Id,
-    rect: Rect,
-    active: bool,
-    fg: Color32,
-    theme: &Theme,
-) -> egui::Response {
-    let resp = ui.interact(rect, id, Sense::click());
-    let radius = rect.height() / 2.0;
-    // 原型 `.info-toggle.on{background:var(--accent-soft);color:var(--accent-ink);
-    // box-shadow:none}`：打开时是**浅强调底**，不是一圆圈描边。
-    let fill = if active {
-        theme.accent_soft
-    } else if resp.hovered() {
-        theme.sidebar_hover
-    } else if theme.dark {
-        Color32::from_white_alpha(18)
-    } else {
-        theme.viewer_card
-    };
-    painter.rect_filled(rect, radius, fill);
-    if !active {
-        painter.rect_stroke(
-            rect,
-            radius,
-            Stroke::new(1.0, theme.hairline),
-            egui::StrokeKind::Inside,
-        );
-    }
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
-    let color = if active { theme.accent_ink } else { fg };
-    let icon_rect =
-        Rect::from_center_size(pos2(rect.left() + 14.0, rect.center().y), vec2(12.0, 12.0));
-    icons::draw(painter, Icon::Info, icon_rect, color, 1.5);
-    painter.text(
-        pos2(rect.left() + 25.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        "照片信息",
-        FontId::new(INFO_CHIP_FONT_SIZE, egui::FontFamily::Proportional),
-        color,
-    );
-    resp.on_hover_text("照片信息 · I")
-}
-
-/// 唯一的「返回」胶囊：圆角浅片 + 左箭头 + 文字（V1.4 只在左端）。
-fn draw_back_pill(
-    painter: &egui::Painter,
-    ui: &Ui,
-    id: egui::Id,
-    rect: Rect,
-    theme: &Theme,
-    fg: Color32,
-) {
-    let resp = ui.interact(rect, id, Sense::click());
-    let fill = if resp.hovered() {
-        theme.sidebar_hover
-    } else {
-        theme.viewer_chrome_bg
-    };
-    painter.rect_filled(rect, rect.height() / 2.0, fill);
-    painter.rect_stroke(
-        rect,
-        rect.height() / 2.0,
-        Stroke::new(1.0, theme.hairline),
-        egui::StrokeKind::Inside,
-    );
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
-    // 箭头与同排汉字共用视觉中心（Lucide 重心偏低，实测差 2.6px）。
-    let icon_rect = Rect::from_center_size(
-        pos2(
-            rect.left() + 14.0,
-            rect.center().y + TOPBAR_TEXT_DY - crate::theme::optical_shift(12.0),
-        ),
-        vec2(12.0, 12.0),
-    );
-    icons::draw(painter, Icon::Back, icon_rect, fg, 1.5);
-    painter.text(
-        // 字形在行框内偏下，补偿后与胶囊中心齐平（实测 22.2 → 20）。
-        pos2(
-            rect.left() + 24.0,
-            rect.center().y + TOPBAR_TEXT_DY - crate::theme::optical_shift(11.5),
-        ),
-        Align2::LEFT_CENTER,
-        "返回",
-        FontId::new(11.5, egui::FontFamily::Proportional),
-        fg,
-    );
-    resp.on_hover_text("返回图库 · Esc");
 }
 
 /// 「显示位置」按平台命名（I3：非 macOS 不写 Finder）。
@@ -2011,9 +1856,23 @@ fn draw_statusbar(
         .x;
 
     // 文件名后面的固定尾段（尺寸 / 第 i/n 张 / 缩放）保持完整，只压文件名本身。
+    // 原型 `.vfoot`：文件名 · 尺寸 · N.N MP · 格式 · 大小 ……（第 i/n 张是产品
+    // 自己的导航信息，原型没有，保留在尺寸之后作为「有意差异」）。
+    let (pw, ph) = viewer
+        .dims
+        .unwrap_or((
+            row.width.unwrap_or(0).clamp(0, u32::MAX as i64) as u32,
+            row.height.unwrap_or(0).clamp(0, u32::MAX as i64) as u32,
+        ));
+    let mp = format!("{:.1} MP", (pw as f64 * ph as f64) / 1_000_000.0);
+    let fmt = file_format(&row.name);
+    let size = human_bytes(row.size_bytes);
     let tail = format!(
-        "   {}   第 {} / {} 张   {}",
+        "   {}   {}   {}   {}   第 {} / {} 张   {}",
         dims,
+        mp,
+        fmt,
+        size,
         viewer.index + 1,
         photo_count,
         zoom_text
@@ -2479,117 +2338,12 @@ fn compare_badge(
 /// 顶栏的小图标按钮。`label` 为 `None` 时只画图标（原型 `.ib` 的纯图标按钮，
 /// 如「显示位置」），否则图标在左、文字在右。
 #[allow(clippy::too_many_arguments)]
-fn slim_button(
-    painter: &egui::Painter,
-    ui: &Ui,
-    id: egui::Id,
-    rect: Rect,
-    icon: Icon,
-    label: Option<&str>,
-    icon_stroke: f32,
-    fg: Color32,
-) -> egui::Response {
-    let resp = ui.interact(rect, id, Sense::click());
-    if resp.hovered() {
-        painter.rect_filled(rect, 3.0, Color32::from_white_alpha(28));
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
-    let icon_rect = match label {
-        Some(_) => {
-            Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), vec2(13.0, 13.0))
-        }
-        None => Rect::from_center_size(rect.center(), vec2(15.0, 15.0)),
-    };
-    icons::draw(painter, icon, icon_rect, fg, icon_stroke);
-    if let Some(label) = label {
-        painter.text(
-            pos2(
-                rect.left() + 22.0,
-                rect.center().y - crate::theme::optical_shift(11.5),
-            ),
-            Align2::LEFT_CENTER,
-            label,
-            FontId::new(11.5, egui::FontFamily::Proportional),
-            fg,
-        );
-    }
-    resp
-}
 
 /// 缩放轨道里的单元格：激活态是**白色胶囊**（原型里「适合」的选中形状），
 /// 未激活时透明、悬停给一点浅底。
 #[allow(clippy::too_many_arguments)]
-fn zoom_cell(
-    painter: &egui::Painter,
-    ui: &Ui,
-    id: egui::Id,
-    rect: Rect,
-    label: &str,
-    active: bool,
-    fg: Color32,
-    theme: &Theme,
-) -> egui::Response {
-    let resp = ui.interact(rect, id, Sense::click());
-    // 选中态是**满格胶囊**：原型 `.zoom-seg b{height:24px;border-radius:999px}`，
-    // 轨道 padding 2，胶囊正好 24 高、圆角取半高。此前按 2px 内缩画成 20 高，
-    // 看着比原型小一圈。
-    if active {
-        painter.rect_filled(rect, rect.height() / 2.0, theme.seg_active);
-    } else if resp.hovered() {
-        painter.rect_filled(rect, rect.height() / 2.0, theme.sidebar_hover);
-    }
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
-    painter.text(
-        // 与 text_button 同一套光学补偿，否则「适合 / 100%」会比
-        // 「返回 / 比较 / 背景」低约 4px（字形在行框内偏下）。
-        pos2(
-            rect.center().x,
-            rect.center().y + TOPBAR_TEXT_DY - crate::theme::optical_shift(11.5),
-        ),
-        Align2::CENTER_CENTER,
-        label,
-        FontId::new(11.5, egui::FontFamily::Proportional),
-        fg,
-    );
-    resp
-}
 
 #[allow(clippy::too_many_arguments)]
-fn text_button(
-    painter: &egui::Painter,
-    ui: &Ui,
-    id: egui::Id,
-    rect: Rect,
-    label: &str,
-    active: bool,
-    fg: Color32,
-    theme: &Theme,
-) -> egui::Response {
-    let resp = ui.interact(rect, id, Sense::click());
-    if active {
-        painter.rect_filled(rect, 4.0, Color32::from_white_alpha(36));
-    } else if resp.hovered() {
-        painter.rect_filled(rect, 4.0, Color32::from_white_alpha(24));
-    }
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
-    let color = if active { theme.ring_outer } else { fg };
-    painter.text(
-        // 字形在行框内偏下，补偿后与按钮中心齐平（实测 22.2 → 20）。
-        pos2(
-            rect.center().x,
-            rect.center().y + TOPBAR_TEXT_DY - crate::theme::optical_shift(11.5),
-        ),
-        Align2::CENTER_CENTER,
-        label,
-        FontId::new(11.5, egui::FontFamily::Proportional),
-        color,
-    );
-    resp
-}
 
 /// `object-fit: cover` 的 UV 子矩形：保持图片比例、按目标框**裁切**而不是内缩。
 pub(crate) fn cover_uv(outer: Rect, tex: Vec2) -> Rect {
@@ -3333,26 +3087,22 @@ mod tests {
         assert!(v.info_open);
     }
 
-    /// V5：顶栏文件名右侧是浅色/描边的信息胶囊（不是实心按钮），
-    /// 且点击它仍然切换信息栏（与 I 键同一动作 `ToggleInfo`）。
+    /// 顶栏「照片信息」是纯图标按钮（原型 `.vtbtn`），点击仍切换信息栏。
     #[test]
-    fn v5_info_chip_is_light_outlined_and_still_toggles() {
+    fn v5_info_icon_still_toggles_the_panel() {
         for appearance in [Appearance::Light, Appearance::Dark] {
             let ctx = egui::Context::default();
             crate::theme::apply(&ctx, appearance);
             let theme = Theme::for_appearance(appearance);
             let rows = photos(2);
             let mut v = Viewer::new(0);
-            // 关掉信息栏来检查「未激活」外观（浅底 + 发丝描边）。
             v.info_open = false;
             let lay = layout(stage_rect(), true, false, false);
-            let chip = info_toggle_rect(lay.top);
+            let info = info_toggle_rect(lay.top);
             assert!(
-                lay.top.contains_rect(chip),
-                "{appearance:?}：胶囊必须在顶栏内"
+                lay.top.contains_rect(info),
+                "{appearance:?}：图标必须在顶栏内"
             );
-
-            // 第 1 帧：建立交互层，同时检查胶囊的底与描边形状
             let input = egui::RawInput {
                 screen_rect: Some(stage_rect()),
                 max_texture_side: Some(2048),
@@ -3361,73 +3111,9 @@ mod tests {
             let out = ctx.run_ui(input, |ui| {
                 let _ = show(ui, &mut v, &rows, &theme, true, &[]);
             });
-            let mut chip_text: Option<egui::Pos2> = None;
-            // 胶囊由「填充底」+「描边」两个 Rect 形状组成，分开收集。
-            let mut fills: Vec<(u8, Color32)> = Vec::new();
-            let mut strokes: Vec<Stroke> = Vec::new();
-            fn walk(
-                shape: &egui::Shape,
-                chip: Rect,
-                text: &mut Option<egui::Pos2>,
-                fills: &mut Vec<(u8, Color32)>,
-                strokes: &mut Vec<Stroke>,
-            ) {
-                match shape {
-                    egui::Shape::Vec(v) => {
-                        for s in v {
-                            walk(s, chip, text, fills, strokes);
-                        }
-                    }
-                    egui::Shape::Text(t) => {
-                        if t.galley.job.text == "照片信息" && chip.contains(t.pos) {
-                            *text = Some(t.pos);
-                        }
-                    }
-                    egui::Shape::Rect(r)
-                        if (r.rect.min - chip.min).length() < 0.5
-                            && (r.rect.max - chip.max).length() < 0.5 =>
-                    {
-                        // 底：胶囊圆角（height/2）+ 浅色填充，不是实心按钮的方角实块
-                        if r.fill != Color32::TRANSPARENT {
-                            assert!(
-                                (r.corner_radius.nw as f32 - chip.height() / 2.0).abs() < 0.5,
-                                "信息胶囊应为胶囊圆角，实际 {}",
-                                r.corner_radius.nw
-                            );
-                            fills.push((r.corner_radius.nw, r.fill));
-                        }
-                        if r.stroke.width > 0.0 {
-                            strokes.push(r.stroke);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            for c in &out.shapes {
-                walk(&c.shape, chip, &mut chip_text, &mut fills, &mut strokes);
-            }
-            // M7-UI-05：胶囊永远画在暗房顶栏上，与 appearance 无关。
-            let dv = Theme::dark();
-            let expected_fill = Color32::from_white_alpha(18);
-            assert_eq!(
-                fills.iter().map(|(_, f)| *f).collect::<Vec<_>>(),
-                vec![expected_fill],
-                "{appearance:?}：胶囊应是浅色底（恰好一层），不是实心按钮"
-            );
-            assert_eq!(strokes.len(), 1, "{appearance:?}：胶囊应有一层发丝描边");
-            assert_eq!(
-                strokes[0].color, dv.hairline,
-                "{appearance:?}：未打开时描边是发丝色"
-            );
-            assert!(
-                chip_text.is_some(),
-                "{appearance:?}：胶囊里要有「照片信息」文字"
-            );
             out.drop_without_applying_deltas();
-
-            // 第 2/3 帧：在胶囊上按下 + 松开 → ToggleInfo
-            let pos = chip.center();
             let mut action = None;
+            let pos = info.center();
             for pressed in [true, false] {
                 let mut input = egui::RawInput {
                     screen_rect: Some(stage_rect()),
@@ -3449,7 +3135,7 @@ mod tests {
             assert_eq!(
                 action,
                 Some(ViewerAction::ToggleInfo),
-                "{appearance:?}：点胶囊应开关信息栏"
+                "{appearance:?}：点图标应开关信息栏"
             );
         }
     }
@@ -3457,62 +3143,55 @@ mod tests {
     /// 缩放簇：− 与 + 之间夹一个只读读数（原型 `.zoom-readout`），
     /// 三者在轨道内互不重叠，读数能表达「适合」与百分比两种状态。
     #[test]
-    fn zoom_cluster_has_a_readout_between_minus_and_plus() {
+    fn zoom_pill_has_fit_minus_readout_plus() {
         let lay = layout(stage_rect(), true, false, false);
-        let top = lay.top;
-        let track = zoom_track_rect(top);
-        let (minus, plus) = zoom_button_rects(top);
-        let readout = zoom_readout_rect(top);
-        assert!(track.contains_rect(readout), "读数应在轨道内");
-        assert!(minus.right() <= readout.left() + 0.01, "读数在 − 之后");
-        assert!(readout.right() <= plus.left() + 0.01, "读数在 + 之前");
-        assert_eq!(
-            track.right(),
-            plus.right() + TB_TRACK_PAD,
-            "轨道右端与 + 对齐"
+        let pill = zoom_pill_rect(&lay);
+        let c = zoom_pill_cells(pill);
+        assert!(lay.stage.contains_rect(pill), "胶囊应浮在舞台内：{pill:?}");
+        assert!(pill.width() > 130.0, "胶囊四格宽度：{}", pill.width());
+        assert!((c.fit.left() - pill.left()).abs() < 0.01);
+        assert!((c.plus.right() - pill.right()).abs() < 0.01);
+        assert!(
+            c.fit.right() <= c.minus.left()
+                && c.minus.right() <= c.read.left()
+                && c.read.right() <= c.plus.left(),
+            "四格顺序应为 适合 → − → 读数 → +"
         );
-
-        // 适合态写「适合」，放大态写百分比。
+        // 默认「适合」；手动缩放后胶囊读数写百分比，且不再有 100% 格。
         let rows = photos(2);
         let mut v = Viewer::new(0);
         let (_a, texts) = run_stage(&mut v, &rows, Appearance::Light, &[]);
         let all = texts.join("\n");
         assert!(all.contains("适合"), "默认应显示「适合」：{all}");
+        assert!(!all.contains("100%"), "100% 格已随原型删除：{all}");
         v.zoom_actual();
         v.zoom_in();
-        let (_a2, texts2) = run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let all2 = texts2.join("\n");
-        assert!(all2.contains("125%"), "放大后应显示百分比：{all2}");
+        let (_a2, t2) = run_stage(&mut v, &rows, Appearance::Light, &[]);
+        let all2 = t2.join("\n");
+        assert!(all2.contains("125%"), "手动缩放后应显示百分比：{all2}");
     }
+
 
     /// 顶栏「显示位置」按原型是**纯图标**（locate 图钉），不再是一条带文字的宽按钮。
     #[test]
     fn reveal_button_is_icon_only_and_compact() {
         let lay = layout(stage_rect(), true, false, false);
-        let heart = Rect::from_min_size(
-            pos2(
-                lay.top.left() + TB_PAD + TB_BACK_W + TB_BACK_GAP,
-                topbar_ctrl_top(lay.top, TB_CTRL_H),
-            ),
-            vec2(TB_HEART_W, TB_CTRL_H),
-        );
-        let reveal_w = TB_REVEAL_W;
+        let [_, heart, reveal, _] = topbar_left_rects(lay.top);
         assert!(
-            reveal_w <= heart.width() + 4.0,
-            "原型 `.ib` 是 30×30 图标按钮：显示位置 {reveal_w} 宽，收藏钮才 {} 宽",
-            heart.width()
+            (reveal.width() - heart.width()).abs() < 0.01,
+            "四个图标钮应等宽：reveal={reveal:?} heart={heart:?}"
         );
+        assert!(reveal.width() <= 30.0, "原型 `.vtbtn` 图标钮 26 宽");
         let rows = photos(2);
         let mut v = Viewer::new(0);
         let (_a, texts) = run_stage(&mut v, &rows, Appearance::Light, &[]);
         let all = texts.join("\n");
         assert!(
             !all.contains("在 Finder 中显示") && !all.contains("在文件管理器中显示"),
-            "顶栏不该再写文字：{all}"
+            "显示位置应是纯图标：{all}"
         );
-        // 能力仍在：文字留给索引管理菜单与悬停提示。
-        assert!(reveal_label().contains("显示"));
     }
+
 
     /// 信息栏缩略图是**正方形 cover + 圆角**，不是按比例内缩的变形图。
     #[test]
@@ -3561,38 +3240,37 @@ mod tests {
     #[test]
     fn toolbar_keeps_zoom_minus_and_plus() {
         let lay = layout(stage_rect(), true, false, false);
-        let (minus, plus) = zoom_button_rects(lay.top);
-        assert!(minus.width() > 10.0 && plus.width() > 10.0);
-        assert!(!minus.intersects(plus));
-        assert!(lay.top.contains_rect(minus), "− 必须在顶栏内");
-        assert!(lay.top.contains_rect(plus), "+ 必须在顶栏内");
-        // 与「照片信息」开关不重叠（否则点击会打架）
+        let pill = zoom_pill_rect(&lay);
+        let c = zoom_pill_cells(pill);
+        assert!(c.minus.width() > 10.0 && c.plus.width() > 10.0);
+        assert!(!c.minus.intersects(c.plus));
+        assert!(lay.stage.contains_rect(pill), "缩放胶囊在舞台右下");
+        assert!(!pill.intersects(lay.top), "缩放胶囊不占顶栏");
         let info = info_toggle_rect(lay.top);
-        assert!(!plus.intersects(info));
-        // 顶栏按钮不是只有适合/100%/200%：至少还有 − 与 +
+        assert!(!c.plus.intersects(info));
         let rows = photos(2);
         let mut v = Viewer::new(0);
         let (_a, all) = run_stage(&mut v, &rows, Appearance::Light, &[]);
         let all = all.join("\n");
         assert!(all.contains('−') && all.contains('+'), "{all}");
-        assert!(all.contains("适合") && all.contains("100%"), "{all}");
+        assert!(all.contains("适合"), "{all}");
+        assert!(!all.contains("100%"), "100% 格已删除：{all}");
     }
+
 
     /// 窄窗：文件名槽位先收窄，信息胶囊仍然完整落在顶栏内（控件常驻不裁切）。
     #[test]
     fn topbar_chip_stays_inside_on_a_narrow_window() {
         for w in [1280.0_f32, 900.0, 760.0] {
             let top = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, TOP_H));
-            let chip = info_toggle_rect(top);
+            let info = info_toggle_rect(top);
             let name = filename_slot_rect(top);
-            assert!(
-                top.contains_rect(chip),
-                "w={w} 胶囊越界：{chip:?} / {top:?}"
-            );
-            assert!(name.right() <= chip.left(), "w={w} 文件名与胶囊重叠");
-            assert!((chip.width() - 96.0).abs() < 0.01, "胶囊宽度固定");
+            assert!(top.contains_rect(info), "w={w} 信息图标越界：{info:?}");
+            assert!(name.right() <= info.left(), "w={w} 文件名与信息图标重叠");
+            assert!((info.width() - TB_INFO_W).abs() < 0.01, "信息图标宽度固定");
         }
     }
+
 
     /// 用户要求：「照片信息」胶囊锚定在查看器 topbar 最右侧（内缩 8px），
     /// 不随窗口变宽而回到缩放控件旁。多档宽度都钉住右对齐，且始终在顶栏内。
@@ -3600,17 +3278,22 @@ mod tests {
     fn info_chip_is_pinned_to_the_right_edge_of_the_topbar() {
         for w in [1800.0_f32, 1280.0, 900.0, 760.0] {
             let top = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, TOP_H));
-            let chip = info_toggle_rect(top);
+            let bg = stage_button_rect(top);
             assert!(
-                (top.right() - chip.right() - 8.0).abs() < 0.01,
-                "w={w} 胶囊应贴顶栏右端（内缩 8px）：chip={chip:?}"
+                (top.right() - bg.right() - TB_EDGE).abs() < 0.01,
+                "w={w} 宽按钮应贴顶栏右端（内缩 {TB_EDGE}px）：bg={bg:?}"
             );
-            assert!((chip.width() - TB_CHIP_W).abs() < 0.01, "胶囊宽度固定");
-            assert!(top.contains_rect(chip), "w={w} 胶囊越界：{chip:?}");
+            let info = info_toggle_rect(top);
+            assert!(
+                (info.right() - (bg.left() - TB_BG_GAP)).abs() < 0.01,
+                "w={w} 信息图标在宽按钮左侧"
+            );
+            assert!(top.contains_rect(info), "w={w} 信息图标越界");
             let name = filename_slot_rect(top);
-            assert!(name.right() <= chip.left(), "w={w} 文件名与胶囊重叠");
+            assert!(name.right() <= info.left(), "w={w} 文件名与信息图标重叠");
         }
     }
+
 
     /// 窄窗长文件名：顶栏按原型 `.vfile` 的 `text-overflow:ellipsis` 截断补 `…`，
     /// 不再靠 clip_rect 把右端（含扩展名）硬切掉。
@@ -3619,10 +3302,10 @@ mod tests {
         let long = "a-very-long-photo-file-name-that-needs-ellipsis.jpg";
         let mut row = photo(1, 1_600_000_000);
         row.name = long.to_string();
-        // 760 逻辑宽时文件名槽位约 126 px，远小于这段文件名。
+        // 文件名槽位上限 340 px，远小于这段 54 字符的文件名。
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(760.0, 820.0));
         assert!(
-            filename_slot_rect(rect).width() < 150.0,
+            filename_slot_rect(rect).width() <= TB_NAME_MAX + 0.01,
             "测试需要收窄的槽位"
         );
         let mut v = Viewer::new(0);
@@ -3680,10 +3363,10 @@ mod tests {
             let mut v = Viewer::new(0);
             let (_, texts) = run_stage_at(&mut v, &rows, appearance, &[], 600.0);
             let all = texts.join("\n");
-            assert!(all.contains("返回"), "{appearance:?}：顶栏常驻：{all}");
+            assert!(all.contains("深色舞台"), "{appearance:?}：顶栏常驻：{all}");
             assert!(
-                all.contains("照片信息"),
-                "{appearance:?}：信息栏/开关常驻：{all}"
+                all.contains("尺寸"),
+                "{appearance:?}：信息栏常驻：{all}"
             );
             assert!(
                 all.contains("第 1 / 4 张"),
@@ -3703,9 +3386,9 @@ mod tests {
             assert!(lay.info_panel.is_some(), "{appearance:?} 也必须有信息栏");
             let (_a, texts) = run_stage(&mut v, &rows, appearance, &[]);
             let all = texts.join("\n");
-            assert!(all.contains("照片信息"), "{appearance:?}: {all}");
+            assert!(all.contains("尺寸"), "{appearance:?}: {all}");
             assert!(all.contains("第 1 / 3 张"), "{appearance:?}: {all}");
-            assert!(all.contains("返回"), "{appearance:?}: {all}");
+            assert!(all.contains("深色舞台"), "{appearance:?}: {all}");
         }
     }
 
@@ -4148,13 +3831,12 @@ mod tests {
         v.exif_status = "该文件没有 EXIF 信息".into();
         let (_a, all) = run_stage(&mut v, &rows, Appearance::Light, &[]);
         let all = all.join("\n");
-        assert!(all.contains("返回"));
+        assert!(all.contains("深色舞台"), "右端舞台按钮常驻：{all}");
         assert!(
             all.contains("4 000 × 3 000") || all.contains("4000 × 3000"),
             "{all}"
         );
         assert!(all.contains("第 1 / 3 张"));
-        assert!(all.contains("照片信息"));
         assert!(all.contains("该文件没有 EXIF 信息"));
         assert!(all.contains("RGB 直方图"));
         // 端点：第一张有下一张 → 右箭头提示；没有上一张 → 不画左箭头
@@ -4216,7 +3898,7 @@ mod tests {
             let mut v = Viewer::new(0);
             let (_a, texts) = run_stage(&mut v, &rows, appearance, &[]);
             let all = texts.join("\n");
-            for needle in ["照片信息", "IMG_0001", "ISO", "焦距", "光圈", "快门"] {
+            for needle in ["IMG_0001", "ISO", "焦距", "光圈", "快门"] {
                 assert!(
                     all.contains(needle),
                     "{appearance:?} 信息栏缺少「{needle}」：{all}"
@@ -4324,20 +4006,20 @@ mod tests {
         let rows = photos(3);
         let mut v = Viewer::new(0);
         let (_a, texts) = run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let backs = texts.iter().filter(|t| t.as_str() == "返回").count();
-        assert_eq!(backs, 1, "顶栏应只有一枚「返回」：{texts:?}");
-        // 唯一那枚在左端；信息胶囊与缩放按钮都在它右侧，且互不重叠。
-        let back = Rect::from_min_size(
-            pos2(lay.top.left() + TB_PAD, topbar_ctrl_top(lay.top, TB_CTRL_H)),
-            vec2(TB_BACK_W, TB_CTRL_H),
+        assert_eq!(
+            texts.iter().filter(|t| t.as_str() == "返回").count(),
+            0,
+            "返回已是纯图标，不应再画「返回」文字：{texts:?}"
         );
+        let [back, ..] = topbar_left_rects(lay.top);
         assert!(lay.top.contains_rect(back));
         assert!(back.left() < lay.top.center().x, "返回应在左端");
         let info = info_toggle_rect(lay.top);
         assert!(!back.intersects(info));
-        let (minus, plus) = zoom_button_rects(lay.top);
-        assert!(!back.intersects(minus) && !back.intersects(plus));
+        let pill = zoom_pill_rect(&lay);
+        assert!(!back.intersects(pill), "返回与舞台缩放胶囊不相交");
     }
+
 
     /// 查看器顶栏左端必须给 macOS 红绿灯留出水平空间（用户实测反馈：
     /// 返回胶囊压在系统关闭/最小化/最大化按钮上）。
@@ -4348,35 +4030,21 @@ mod tests {
     /// 并且不把它跟首页的标题带常量混在一起。
     #[test]
     fn viewer_back_pill_clears_the_macos_traffic_lights() {
-        // 红绿灯：eframe 0.37 默认 left_margin=14，三颗按钮原生宽约 56，
-        // 连间距占 x≈14..70；原型首枚按钮 x=94。
         const TRAFFIC_RIGHT: f32 = 70.0;
         let lay = layout(stage_rect(), true, false, false);
-        let back = Rect::from_min_size(
-            pos2(lay.top.left() + TB_PAD, topbar_ctrl_top(lay.top, TB_CTRL_H)),
-            vec2(TB_BACK_W, TB_CTRL_H),
-        );
+        let [back, heart, ..] = topbar_left_rects(lay.top);
         assert!(
             back.left() >= TRAFFIC_RIGHT,
-            "返回按钮应避开红绿灯（TB_PAD={TB_PAD}，原型 back.x=94）：back.left={}",
+            "返回按钮应避开红绿灯（TB_PAD={TB_PAD}）：back.left={}",
             back.left()
-        );
-        // 下一枚控件（收藏）必须从返回右侧继续，不能倒退回红绿灯区。
-        let heart = Rect::from_center_size(
-            pos2(
-                back.right() + TB_BACK_GAP + TB_HEART_W / 2.0,
-                lay.top.center().y,
-            ),
-            vec2(TB_HEART_W, 24.0),
         );
         assert!(
             heart.left() >= back.right() && heart.left() > TRAFFIC_RIGHT,
-            "收藏应从返回右侧继续：back.right={}, heart.left={}",
-            back.right(),
-            heart.left()
+            "收藏应从返回右侧继续"
         );
         assert!(TB_PAD >= 94.0, "左端留白不得小于原型的 94 px");
     }
+
 
     /// 工具栏是一条左→右的流：返回 → 收藏 → 显示位置 → 比较 → 背景
     /// → 缩放簇 → 文件名 → 照片信息胶囊；其中信息胶囊右对齐到顶栏最右端。
@@ -4384,37 +4052,36 @@ mod tests {
     /// 用户要求把「照片信息」放到 topbar 最右侧（与原型紧贴缩放控件不同）。
     /// 本测试用几何位置钉住顺序、右对齐，同时保证所有控件都还在顶栏内、互不重叠。
     #[test]
-    fn topbar_flows_left_to_right_and_info_chip_is_right_aligned() {
+    fn topbar_flows_from_icon_cluster_to_right_aligned_stage_button() {
         let lay = layout(stage_rect(), true, false, false);
         let top = lay.top;
-        let track = zoom_track_rect(top);
+        let lefts = topbar_left_rects(top);
         let name = filename_slot_rect(top);
-        let chip = info_toggle_rect(top);
-        assert!(top.contains_rect(track), "{track:?} 应在顶栏内");
-        assert!(top.contains_rect(chip), "{chip:?} 应在顶栏内");
-        // 顺序：缩放簇 → 文件名 → 信息胶囊
-        assert!(track.right() < name.left(), "文件名应在缩放簇之后");
-        assert!(name.right() <= chip.left(), "胶囊应在文件名之后");
-        assert!(!track.intersects(name) && !name.intersects(chip));
-        // 胶囊右对齐到顶栏右端（内缩 8px）。
+        let info = info_toggle_rect(top);
+        let bg = stage_button_rect(top);
+        let pill = zoom_pill_rect(&lay);
+        assert!(top.contains_rect(info) && top.contains_rect(bg), "右侧控件在顶栏内");
+        for r in lefts {
+            assert!(top.contains_rect(r));
+        }
+        assert!(lefts[3].right() <= name.left(), "文件名在左簇之后");
+        assert!(name.right() <= info.left(), "信息图标在文件名之后");
+        assert!(!pill.intersects(top), "缩放胶囊属于舞台，不属于顶栏");
         assert!(
-            (top.right() - chip.right() - 8.0).abs() < 0.01,
-            "胶囊应对齐顶栏右端：chip={chip:?} top={top:?}"
+            (top.right() - bg.right() - TB_EDGE).abs() < 0.01,
+            "宽按钮右对齐到顶栏内缩 {TB_EDGE}px：bg={bg:?}"
         );
-        // 缩放簇内部顺序：适合 → 100% → − → +
-        let (minus, plus) = zoom_button_rects(top);
-        assert!(track.contains_rect(minus) && track.contains_rect(plus));
-        assert!(minus.right() < plus.left());
-        // 视觉断言：只有一枚返回；文件名与胶囊都真的画出来了。
         let rows = photos(3);
         let mut v = Viewer::new(0);
         let (_a, texts) = run_stage(&mut v, &rows, Appearance::Light, &[]);
         let all = texts.join("\n");
-        assert_eq!(texts.iter().filter(|t| t.as_str() == "返回").count(), 1);
         assert!(all.contains("IMG_0001") || all.contains("19-fog"), "{all}");
-        assert!(all.contains("照片信息"), "{all}");
-        assert!(all.contains("适合") && all.contains("100%"), "{all}");
+        assert!(all.contains("深色舞台"), "右端宽按钮文字：{all}");
+        assert!(all.contains("适合"), "{all}");
+        assert!(!all.contains("照片信息"), "信息已是纯图标：{all}");
+        assert!(!all.contains("100%"), "100% 格已删除：{all}");
     }
+
 
     /// 换页重置缩放与适合标记（翻到下一张应回「适合」，不残留上一张的 400%）。
     #[test]
