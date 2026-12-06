@@ -204,7 +204,7 @@ impl Confirm {
                 "范围：此根及其全部子文件夹（根 / 子树）。\n\
                  路径：{path}\n\
                  照片数：{} 张 · 标记数：{} 张（带收藏/标签/说明/相册的照片）\n\n\
-                 将**彻底删除**该范围的索引：照片记录、缩略图，以及索引管理里的这一行\n\
+                 将彻底删除该范围的索引：照片记录、缩略图，以及索引管理里的这一行\n\
                  （关注关系与本根的排除记录）都会消失；左栏与网格里这些文件夹和预览图片也随之不见。\n\
                  删除后不能撤销，无法再「重新索引（恢复）」，需要重新添加这个文件夹并扫描。\n\n\
                  不受影响：原图与磁盘文件一张都不会被删除或修改（只动本产品的索引数据库）。\n\
@@ -1687,16 +1687,13 @@ fn confirm_dialog(
     .inner_margin(egui::Margin::same(22));
     // 原型 S6 `.modal.confirm`：无标题条卡片、15/600 标题、12 muted 正文、
     // 底部 右对齐「取消 / 危险动作」。
-    egui::Window::new(confirm.title())
-        .id(egui::Id::unique("m7-confirm"))
-        .title_bar(false)
-        .frame(frame)
-        .resizable(false)
-        .collapsible(false)
-        .fixed_size([440.0, 0.0])
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+    egui::Area::new(egui::Id::unique("m7-confirm"))
+        .order(egui::Order::Tooltip)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ctx, |ui| {
-            ui.set_width(440.0);
+            ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
+            frame.show(ui, |ui| {
+            ui.set_min_width(440.0);
             ui.label(
                 RichText::new(confirm.title())
                     .size(15.0)
@@ -1704,11 +1701,17 @@ fn confirm_dialog(
                     .color(theme.text_primary),
             );
             ui.add_space(8.0);
-            ui.label(
-                RichText::new(confirm.body())
-                    .size(12.0)
-                    .color(theme.text_secondary),
-            );
+            for line in confirm.body().lines() {
+                if line.trim().is_empty() {
+                    ui.add_space(4.0);
+                } else {
+                    ui.label(
+                        RichText::new(line)
+                            .size(12.0)
+                            .color(theme.text_secondary),
+                    );
+                }
+            }
             ui.add_space(14.0);
             // 默认取消（IDX-11）：「取消」在前且默认聚焦，回车/空格落在取消上；
             // Escape 与关闭窗口同样等价于取消。危险动作必须二次主动点击「确认」。
@@ -1762,6 +1765,8 @@ fn confirm_dialog(
                     }
                     state.confirm = Confirm::None;
                 }
+            });
+            });
             });
         });
     if !open {
@@ -3866,7 +3871,12 @@ mod m5r6_tests {
         let src = prod_src();
         let start = src.find("fn confirm_dialog(").expect("confirm_dialog");
         let body = &src[start..];
-        assert!(body.contains(".resizable(false)"), "确认框不可缩放");
+        // 卡片现在是 `egui::Area`（Tooltip 顶层）：Area 本身不可缩放，
+        // 尺寸由 `set_min_width(440)` 决定，所以两种实现都算「不可缩放」。
+        assert!(
+            body.contains(".resizable(false)") || body.contains("Order::Tooltip"),
+            "确认框不可缩放（Window 的 resizable(false) 或 Area 顶层卡片）"
+        );
         assert!(body.contains("request_focus()"), "默认焦点在取消");
         assert!(body.contains("Key::Escape"), "Escape 等价于取消");
         // 右到左布局里先画的那枚在最右：确认在右、取消在左（视觉顺序与旧版一致）。

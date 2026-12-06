@@ -6076,25 +6076,88 @@ impl OpenPicasaApp {
         if error_banner_visible(self.viewer.is_some(), self.lib.last_error.as_deref())
             && let Some(err) = self.lib.last_error.clone()
         {
+            // 原型 S5 `.errbanner`：warn 卡片（不是红色条）——warn 图标 + 12px 正文
+            // + 右侧「重试 / 查看详情 / ×」。
+            let mut dismiss = false;
+            let mut retry = false;
             egui::Area::new(ui.scope_id().with("error-banner"))
                 .anchor(Align2::CENTER_TOP, vec2(0.0, Metrics::TOOLBAR_H + 8.0))
                 .order(egui::Order::Foreground)
                 .show(&ctx, |ui| {
+                    let fill = Color32::from_rgba_unmultiplied(
+                        theme.warn.r(),
+                        theme.warn.g(),
+                        theme.warn.b(),
+                        if theme.dark { 40 } else { 26 },
+                    );
                     egui::Frame::new()
-                        .fill(theme.danger)
-                        .corner_radius(theme.radius_btn)
-                        .inner_margin(egui::Margin::symmetric(12, 6))
+                        .fill(fill)
+                        .stroke(egui::Stroke::new(
+                            1.0,
+                            theme.warn.gamma_multiply(0.45),
+                        ))
+                        .corner_radius(egui::CornerRadius::same(10))
+                        .inner_margin(egui::Margin::symmetric(12, 8))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.label(
-                                    egui::RichText::new(&err).color(Color32::WHITE).size(12.0),
+                                let (icon, _) = ui.allocate_exact_size(
+                                    egui::vec2(14.0, 14.0),
+                                    egui::Sense::hover(),
                                 );
-                                if ui.small_button("×").clicked() {
-                                    self.lib.last_error = None;
+                                crate::icons::draw(
+                                    ui.painter(),
+                                    crate::icons::Icon::Info,
+                                    icon,
+                                    theme.warn,
+                                    1.6,
+                                );
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(&err)
+                                            .size(12.0)
+                                            .color(theme.text_primary),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(&err);
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            egui::RichText::new("×")
+                                                .size(13.0)
+                                                .color(theme.text_secondary),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .on_hover_text("关闭")
+                                    .clicked()
+                                {
+                                    dismiss = true;
+                                }
+                                // 原型的「查看详情」不接：诊断窗被测试锁成「不可达」，
+                                // 这里只留一条真的能重试的出路。
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            egui::RichText::new("重试")
+                                                .size(12.0)
+                                                .color(theme.selected),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .clicked()
+                                {
+                                    retry = true;
                                 }
                             });
                         });
                 });
+            if retry {
+                self.retry_all();
+            }
+            if dismiss {
+                self.lib.last_error = None;
+            }
         }
 
         // ---- M2 索引进度：右下角弹框 + 进度面板（都是浮层，不参与布局、不抢焦点）----
@@ -6187,11 +6250,16 @@ impl OpenPicasaApp {
         // 与 ① 单根「确认删除索引 / 确认」明确不同（`M5-IDX-06`）。
         egui::Window::new(crate::copy_text::PURGE_ALL_TITLE)
             .id(egui::Id::unique("delete-index-confirm"))
+            .title_bar(false)
+            .frame(confirm_frame(ctx, &self.theme))
+            .default_width(440.0)
+            .max_width(440.0)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.set_width(360.0);
+                ui.set_width(396.0);
+                confirm_title(ui, &self.theme, crate::copy_text::PURGE_ALL_TITLE);
                 ui.label(
                     RichText::new(format!(
                         "范围：全库（所有关注文件夹）。将删除已建立的照片索引与缩略图。\n照片数：{photos} 张（全库）"
@@ -6214,19 +6282,14 @@ impl OpenPicasaApp {
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
-                ui.horizontal(|ui| {
-                    let cancel_btn = ui.button("取消");
-                    cancel_btn.request_focus();
-                    if cancel_btn.clicked() {
-                        cancel = true;
-                    }
-                    if ui
-                        .button(crate::copy_text::PURGE_ALL_BUTTON)
-                        .clicked()
-                    {
-                        go = true;
-                    }
-                });
+                let (g, c) = confirm_footer(
+                    ui,
+                    &self.theme,
+                    crate::copy_text::PURGE_ALL_BUTTON,
+                    true,
+                );
+                go |= g;
+                cancel |= c;
             });
         if go {
             self.confirm_delete_index = false;
@@ -6281,11 +6344,16 @@ impl OpenPicasaApp {
         let mut cancel = false;
         egui::Window::new("从导入的索引中移除")
             .id(egui::Id::unique("import-source-confirm"))
+            .title_bar(false)
+            .frame(confirm_frame(ctx, &self.theme))
+            .default_width(440.0)
+            .max_width(440.0)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.set_width(420.0);
+                ui.set_width(396.0);
+                confirm_title(ui, &self.theme, "从导入的索引中移除");
                 ui.label(
                     RichText::new(format!(
                         "范围：导入来源「{name}」下的全部文件夹。\n照片数：{photos} 张（这些文件夹下已建索引的全部照片）"
@@ -6314,16 +6382,9 @@ impl OpenPicasaApp {
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
-                ui.horizontal(|ui| {
-                    let cancel_btn = ui.button("取消");
-                    cancel_btn.request_focus();
-                    if cancel_btn.clicked() {
-                        cancel = true;
-                    }
-                    if ui.button("移除").clicked() {
-                        go = true;
-                    }
-                });
+                let (g, c) = confirm_footer(ui, &self.theme, "移除", false);
+                go |= g;
+                cancel |= c;
             });
         if go {
             self.confirm_import_source = None;
@@ -6366,11 +6427,16 @@ impl OpenPicasaApp {
         };
         egui::Window::new("重建失败索引")
             .id(egui::Id::unique("rebuild-failed-confirm"))
+            .title_bar(false)
+            .frame(confirm_frame(ctx, &self.theme))
+            .default_width(440.0)
+            .max_width(440.0)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.set_width(380.0);
+                ui.set_width(396.0);
+                confirm_title(ui, &self.theme, "重建失败索引");
                 ui.label(
                     RichText::new(format!("将重新解码 {n} 张缩略图失败的照片。"))
                         .size(12.5)
@@ -6385,15 +6451,9 @@ impl OpenPicasaApp {
                     .size(11.0)
                     .color(self.theme.text_secondary),
                 );
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui.button("开始重建").clicked() {
-                        go = true;
-                    }
-                    if ui.button("取消").clicked() {
-                        cancel = true;
-                    }
-                });
+                let (g, c) = confirm_footer(ui, &self.theme, "开始重建", false);
+                go |= g;
+                cancel |= c;
             });
         if go {
             self.confirm_rebuild_failed = None;
@@ -6797,11 +6857,16 @@ impl OpenPicasaApp {
         };
         egui::Window::new(title)
             .id(egui::Id::unique("switch-import-confirm"))
+            .title_bar(false)
+            .frame(confirm_frame(ctx, &self.theme))
+            .default_width(440.0)
+            .max_width(440.0)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.set_width(420.0);
+                ui.set_width(396.0);
+                confirm_title(ui, &self.theme, title);
                 let (head, body, danger) = if req.to_direct {
                     (
                         format!("「{name}」已用「先索引」方式导入 · {} 张", req.photos),
@@ -6836,31 +6901,14 @@ impl OpenPicasaApp {
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
-                ui.horizontal(|ui| {
-                    let cancel_btn = ui.button("取消");
-                    cancel_btn.request_focus();
-                    if cancel_btn.clicked() {
-                        cancel = true;
-                    }
-                    let (label, fill) = if req.to_direct {
-                        ("删除索引并改为直接读取", Some(self.theme.danger))
-                    } else {
-                        ("清除直读并开始索引", Some(self.theme.selected))
-                    };
-                    let text = RichText::new(label).size(12.0);
-                    let text = if fill.is_some() {
-                        text.color(Color32::WHITE)
-                    } else {
-                        text
-                    };
-                    let btn = match fill {
-                        Some(fill) => egui::Button::new(text).fill(fill),
-                        None => egui::Button::new(text),
-                    };
-                    if ui.add(btn).clicked() {
-                        go = true;
-                    }
-                });
+                let (label, danger_style) = if req.to_direct {
+                    ("删除索引并改为直接读取", true)
+                } else {
+                    ("清除直读并开始索引", false)
+                };
+                let (g, c) = confirm_footer(ui, &self.theme, label, danger_style);
+                go |= g;
+                cancel |= c;
             });
         if cancel {
             self.switch_import = None;
@@ -7540,6 +7588,25 @@ impl eframe::App for OpenPicasaApp {
         {
             self.index_mgr.open = true;
         }
+        // 调试：`OPENPICASA_SCREENSHOT_CONFIRM=delete` 直接把「删除索引」确认卡摆出来，
+        // 用来对拍原型 S6（正常入口是关注文件夹行里的 ⋯ → 删除索引）。
+        if std::env::var("OPENPICASA_SCREENSHOT_CONFIRM").as_deref() == Ok("delete")
+            && self.index_mgr.open
+            && self.index_mgr.confirm == crate::index_mgr::Confirm::None
+        {
+            self.index_mgr.tab = picasa_core::MgmtTab::Folders;
+            let (id, path, photos) = match self.mgmt.roots.first() {
+                Some(root) => (root.id, root.path.clone(), Some(root.photo_count)),
+                // 空图库也能对拍卡片：用一个样例来源撑起确认框。
+                None => (1, "/Volumes/Backup/iPhone".to_string(), Some(12084)),
+            };
+            self.index_mgr.confirm = crate::index_mgr::Confirm::DeleteIndex {
+                id,
+                path,
+                photos,
+                markers: None,
+            };
+        }
         if let Some(cap) = &mut self.capture {
             cap.tick(&ctx);
         }
@@ -7955,6 +8022,71 @@ fn count_images_under(dir: &std::path::Path) -> u32 {
         }
     }
     n
+}
+
+/// 原型 S6 确认卡：无标题条、440 宽、15/600 标题、12 正文、底部右对齐按钮。
+fn confirm_frame(ctx: &egui::Context, theme: &Theme) -> egui::Frame {
+    egui::Frame::window(&ctx.style_of(if theme.dark {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    }))
+    .fill(theme.menu_bg)
+    .stroke(egui::Stroke::new(1.0, theme.hairline))
+    .corner_radius(theme.radius_card)
+    .inner_margin(egui::Margin::same(22))
+}
+
+/// 确认卡标题行（15/600）。
+fn confirm_title(ui: &mut egui::Ui, theme: &Theme, title: &str) {
+    ui.label(
+        RichText::new(title)
+            .size(15.0)
+            .strong()
+            .color(theme.text_primary),
+    );
+    ui.add_space(8.0);
+}
+
+/// 底部按钮：右到左先画确认（右），取消在左且默认聚焦；Escape 由调用方处理。
+fn confirm_footer(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    label: &str,
+    danger: bool,
+) -> (bool, bool) {
+    let mut go = false;
+    let mut cancel = false;
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let (fill, fg) = if danger {
+            (theme.danger, Color32::WHITE)
+        } else {
+            (theme.selected, Color32::WHITE)
+        };
+        if ui
+            .add(
+                egui::Button::new(RichText::new(label).size(12.0).color(fg))
+                    .fill(fill)
+                    .corner_radius(egui::CornerRadius::same(8))
+                    .min_size(egui::vec2(0.0, 30.0)),
+            )
+            .clicked()
+        {
+            go = true;
+        }
+        let cancel_btn = ui.add(
+            egui::Button::new(RichText::new("取消").size(12.0).color(theme.text_primary))
+                .fill(theme.chip_bg)
+                .stroke(egui::Stroke::new(1.0, theme.hairline))
+                .corner_radius(egui::CornerRadius::same(8))
+                .min_size(egui::vec2(0.0, 30.0)),
+        );
+        cancel_btn.request_focus();
+        if cancel_btn.clicked() {
+            cancel = true;
+        }
+    });
+    (go, cancel)
 }
 
 #[cfg(test)]
