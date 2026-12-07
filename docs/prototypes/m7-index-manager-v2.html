@@ -1,0 +1,551 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>索引管理 · 一份逻辑两个页面</title>
+<style>
+  /* ============ 设计令牌（与 picasa-ui::Theme 对齐） ============ */
+  :root{
+    --bg:#ececee; --card:#ffffff; --card2:#fafafa;
+    --text:#1d1d1f; --text2:#6e6e73; --text3:#9a9aa0;
+    --hair:#e6e6ea; --hair2:#efeff2;
+    --accent:#0a84ff; --accent-soft:#e8f1fe; --accent-ink:#0a66d0;
+    --ok:#1a7f37; --ok-bg:#e7f5eb;
+    --warn:#a25a00; --warn-bg:#fdf1e1;
+    --danger:#c53030; --danger-bg:#fdecec;
+    --muted-bg:#f2f2f5;
+    --shadow:0 24px 70px rgba(0,0,0,.22),0 2px 8px rgba(0,0,0,.06);
+    --radius-card:26px;
+    --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;
+  }
+  [data-theme="dark"]{
+    --bg:#1b1b1e; --card:#26262b; --card2:#2c2c32;
+    --text:#f2f2f4; --text2:#a8a8b0; --text3:#7c7c86;
+    --hair:#3a3a41; --hair2:#333339;
+    --accent:#3f9bff; --accent-soft:#1d2d42; --accent-ink:#8cbcf7;
+    --ok:#5fcf80; --ok-bg:#1c3324;
+    --warn:#e0a252; --warn-bg:#3a2c17;
+    --danger:#f26b6b; --danger-bg:#3a1f1f;
+    --muted-bg:#313138;
+    --shadow:0 30px 80px rgba(0,0,0,.55),0 2px 10px rgba(0,0,0,.4);
+  }
+  *{box-sizing:border-box}
+  [hidden]{display:none!important}
+  html,body{height:100%}
+  body{
+    margin:0;font-family:var(--font);color:var(--text);
+    background:
+      radial-gradient(1200px 700px at 20% -10%,rgba(255,255,255,.55),transparent 60%),
+      repeating-conic-gradient(from 0deg,rgba(0,0,0,.025) 0 25%,transparent 0 50%) 0 0/90px 90px,
+      var(--bg);
+    display:flex;align-items:center;justify-content:center;
+    -webkit-font-smoothing:antialiased;
+  }
+  [data-theme="dark"] body{background:
+      radial-gradient(1200px 700px at 20% -10%,rgba(255,255,255,.06),transparent 60%),
+      repeating-conic-gradient(from 0deg,rgba(255,255,255,.02) 0 25%,transparent 0 50%) 0 0/90px 90px,
+      var(--bg);}
+
+  /* ============ 舞台背景（模拟主窗口网格，交代“浮在照片库之上”） ============ */
+  .backdrop{position:fixed;inset:0;display:grid;grid-template-columns:repeat(6,1fr);gap:18px;padding:70px 60px;opacity:.35;filter:saturate(.6);pointer-events:none}
+  .backdrop i{display:block;border-radius:10px;background:linear-gradient(135deg,#c8ccd2,#b4b9c1)}
+  [data-theme="dark"] .backdrop i{background:linear-gradient(135deg,#2f2f35,#26262b)}
+  .backdrop i:nth-child(3n){background:linear-gradient(135deg,#c9b9a6,#b7a893)}
+  .backdrop i:nth-child(4n){background:linear-gradient(135deg,#a9bcc9,#93a8b8)}
+  .scrim{position:fixed;inset:0;background:rgba(0,0,0,.18);backdrop-filter:blur(1.5px)}
+  [data-theme="dark"] .scrim{background:rgba(0,0,0,.45)}
+
+  /* ============ 卡片 ============ */
+  .modal{
+    position:relative;width:1000px;min-height:620px;background:var(--card);
+    border-radius:var(--radius-card);box-shadow:var(--shadow);
+    border:1px solid var(--hair2);
+    display:flex;flex-direction:column;padding:24px 24px 18px;
+  }
+  .m-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+  .m-head h1{margin:0;font-size:15px;font-weight:600;letter-spacing:.1px}
+  .m-head p{margin:5px 0 0;font-size:11.5px;color:var(--text2);line-height:1.5}
+  .icon-btn{
+    width:28px;height:28px;border-radius:50%;border:1px solid transparent;background:transparent;
+    color:var(--text2);display:grid;place-items:center;cursor:pointer;flex:none;
+  }
+  .icon-btn:hover{background:var(--muted-bg);color:var(--text)}
+
+  /* ============ 工具行 ============ */
+  .m-tools{display:flex;align-items:center;gap:8px;margin:16px 0 14px}
+  .btn{
+    height:30px;padding:0 12px;border-radius:8px;border:1px solid var(--hair);
+    background:var(--card);color:var(--text);font-size:12px;font-family:inherit;
+    display:inline-flex;align-items:center;gap:7px;cursor:pointer;white-space:nowrap;
+  }
+  .btn:hover{background:var(--card2);border-color:#d8d8de}
+  .btn svg{width:14px;height:14px;stroke:currentColor;stroke-width:1.6;fill:none;stroke-linecap:round;stroke-linejoin:round}
+  .btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+  .btn.pri:hover{filter:brightness(1.06)}
+  .btn.danger{color:var(--danger);border-color:#efc4c4}
+  .btn.danger:hover{background:var(--danger-bg)}
+  .spacer{flex:1}
+  .seg{display:flex;background:var(--muted-bg);border-radius:9px;padding:2px;gap:2px}
+  .seg button{
+    height:26px;padding:0 14px;border:0;border-radius:7px;background:transparent;
+    font-size:11.5px;font-family:inherit;color:var(--text2);cursor:pointer;
+  }
+  .seg button[aria-selected="true"]{background:var(--card);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.08);font-weight:600}
+
+  .rule{height:1px;background:var(--hair2);margin:0 -24px}
+
+  /* ============ 页面主体 ============ */
+  .page{flex:1;padding-top:12px;overflow:auto;max-height:520px}
+  .page::-webkit-scrollbar{width:6px}
+  .page::-webkit-scrollbar-thumb{background:var(--hair);border-radius:3px}
+  .page[hidden]{display:none}
+
+  /* 失败分类条 */
+  .alert{
+    display:flex;gap:10px;align-items:flex-start;border:1px solid #f0d9b8;background:var(--warn-bg);
+    border-radius:10px;padding:10px 12px;margin-bottom:14px;font-size:11.5px;line-height:1.55;
+  }
+  .alert .dot{width:6px;height:6px;border-radius:50%;background:var(--warn);margin-top:6px;flex:none}
+  .alert b{font-weight:600}
+  .alert a{color:var(--accent-ink);text-decoration:none;margin-left:4px}
+  .alert a:hover{text-decoration:underline}
+
+  /* ============ 表格 ============ */
+  .tbl{width:100%}
+  .tbl .tr{display:grid;grid-template-columns:44fr 14fr 26fr 16fr;align-items:center;gap:12px}
+  .tbl .th{
+    font-size:10.5px;font-weight:600;color:var(--text3);letter-spacing:.3px;
+    padding:0 4px 8px;border-bottom:1px solid var(--hair);
+  }
+  .tbl .th:last-child{text-align:right}
+  .row{position:relative;padding:11px 4px;border-bottom:1px solid var(--hair2)}
+  .row:last-child{border-bottom:0}
+  .row.focus{background:var(--accent-soft);border-radius:10px;box-shadow:inset 0 0 0 1px rgba(10,132,255,.25)}
+  .src{display:flex;gap:10px;align-items:center;min-width:0}
+  .tile{
+    width:32px;height:32px;border-radius:8px;background:var(--muted-bg);
+    display:grid;place-items:center;flex:none;color:var(--text2);
+  }
+  .tile svg{width:16px;height:16px;stroke:currentColor;stroke-width:1.5;fill:none;stroke-linecap:round;stroke-linejoin:round}
+  .src .meta{min-width:0}
+  .name{font-size:12.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .path{font-size:10.5px;color:var(--text3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+  .path b{font-weight:500;color:var(--text2)}
+
+  .chip{
+    display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:999px;
+    font-size:10.5px;font-weight:500;background:var(--muted-bg);color:var(--text2);
+  }
+  .chip::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor}
+  .chip.ok{background:var(--ok-bg);color:var(--ok)}
+  .chip.warn{background:var(--warn-bg);color:var(--warn)}
+  .chip.acc{background:var(--accent-soft);color:var(--accent-ink)}
+  .chip.mut{background:var(--muted-bg);color:var(--text3)}
+  .chip.dgr{background:var(--danger-bg);color:var(--danger)}
+  .sub{font-size:10px;color:var(--text3);margin-top:4px;white-space:nowrap}
+
+  .prog{font-size:11.5px;color:var(--text2)}
+  .prog b{font-weight:600;color:var(--text)}
+  .bar{height:4px;border-radius:2px;background:var(--muted-bg);margin-top:6px;overflow:hidden}
+  .bar i{display:block;height:100%;border-radius:2px;background:var(--accent)}
+
+  .ops{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+  .link{background:none;border:0;padding:2px 0;font-family:inherit;font-size:11.5px;cursor:pointer;color:var(--text3)}
+  .link.pri{color:var(--accent-ink);font-weight:600}
+  .link.warn{color:var(--warn)}
+  .link.dgr{color:var(--danger)}
+  .link:hover{text-decoration:underline}
+  .menu-btn{
+    width:24px;height:24px;border-radius:6px;border:1px solid transparent;background:transparent;
+    color:var(--text3);cursor:pointer;display:grid;place-items:center;font-size:14px;line-height:1;
+  }
+  .menu-btn:hover{background:var(--muted-bg);color:var(--text)}
+
+  /* 行内菜单 */
+  .pop{
+    position:absolute;right:0;top:38px;z-index:20;min-width:196px;background:var(--card);
+    border:1px solid var(--hair);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.18);
+    padding:5px;display:none;
+  }
+  .pop.open{display:block}
+  .pop button{
+    display:flex;width:100%;align-items:center;gap:8px;height:28px;padding:0 9px;border:0;border-radius:6px;
+    background:transparent;font-family:inherit;font-size:12px;color:var(--text);cursor:pointer;text-align:left;
+  }
+  .pop button:hover{background:var(--muted-bg)}
+  .pop button.dgr{color:var(--danger)}
+  .pop .sep{height:1px;background:var(--hair2);margin:4px 2px}
+  .pop small{margin-left:auto;color:var(--text3);font-size:10.5px}
+
+  /* 空态（与 S5 图库空态同一套语言） */
+  .empty{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:40px 20px 26px;gap:6px}
+  .empty .ico{width:96px;height:96px;border-radius:28px;background:var(--muted-bg);display:grid;place-items:center;color:var(--text3);margin-bottom:10px}
+  .empty .ico svg{width:40px;height:40px;display:block}
+  .empty .ico svg *{stroke:currentColor;stroke-width:1.2;fill:none;stroke-linecap:round;stroke-linejoin:round}
+  .empty h3{margin:0;font-size:17px;font-weight:600}
+  .empty p{margin:0;font-size:12px;color:var(--text2);line-height:1.6;max-width:420px}
+  .empty .cta{display:flex;gap:8px;margin-top:12px}
+  .empty .hint{font-size:10.5px;color:var(--text3);margin-top:10px}
+
+  /* ============ 历史任务 ============ */
+  .hist{margin-top:16px;border-top:1px solid var(--hair2);padding-top:10px}
+  .hist summary{list-style:none;cursor:pointer;font-size:11.5px;color:var(--text2);display:flex;align-items:center;gap:6px}
+  .hist summary::-webkit-details-marker{display:none}
+  .hist summary .caret{transition:transform .15s;color:var(--text3);font-size:10px}
+  .hist[open] summary .caret{transform:rotate(90deg)}
+  .hist .lin{display:flex;justify-content:space-between;font-size:11px;color:var(--text3);padding:5px 2px}
+  .hist .lin b{color:var(--text2);font-weight:500}
+
+  /* ============ 维护页 ============ */
+  .sec{margin-bottom:18px}
+  .sec h2{margin:0;font-size:13.5px;font-weight:600}
+  .sec .desc{margin:4px 0 8px;font-size:11.5px;color:var(--text2);line-height:1.55}
+  .kv{display:grid;grid-template-columns:1fr 1fr;gap:7px 22px;font-size:11.5px;color:var(--text2)}
+  .kv b{color:var(--text);font-weight:600}
+  .act-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}
+
+  /* ============ 底栏 ============ */
+  .m-foot{
+    margin-top:12px;padding-top:12px;border-top:1px solid var(--hair);
+    display:flex;justify-content:space-between;gap:16px;font-size:11px;color:var(--text2);
+  }
+  .m-foot .muted{color:var(--text3)}
+  .m-foot b{color:var(--text);font-weight:600}
+
+  /* ============ 二次确认 ============ */
+  .confirm-wrap{position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:50;background:rgba(0,0,0,.25)}
+  .confirm-wrap.open{display:flex}
+  .confirm{
+    width:440px;background:var(--card);border-radius:20px;padding:22px;box-shadow:var(--shadow);
+    border:1px solid var(--hair2);
+  }
+  .confirm h3{margin:0;font-size:15px;font-weight:600}
+  .confirm p{margin:8px 0 0;font-size:12px;color:var(--text2);line-height:1.6}
+  .confirm .foot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+
+  /* 主题切换（评审用，不属于产品界面） */
+  .switcher{position:fixed;top:14px;right:16px;display:flex;gap:6px;z-index:60}
+  .switcher button{
+    height:26px;padding:0 10px;border-radius:999px;border:1px solid rgba(0,0,0,.12);
+    background:rgba(255,255,255,.7);backdrop-filter:blur(8px);font-size:11px;font-family:inherit;cursor:pointer;color:#333;
+  }
+  [data-theme="dark"] .switcher button{background:rgba(40,40,46,.8);color:#eee;border-color:rgba(255,255,255,.14)}
+</style>
+</head>
+<body>
+
+<div class="backdrop" aria-hidden="true">
+  <i></i><i></i><i></i><i></i><i></i><i></i>
+  <i></i><i></i><i></i><i></i><i></i><i></i>
+</div>
+<div class="scrim" aria-hidden="true"></div>
+
+<div class="switcher">
+  <button onclick="setTheme('light')">浅色</button>
+  <button onclick="setTheme('dark')">深色</button>
+</div>
+
+<main class="modal" role="dialog" aria-modal="true" aria-labelledby="t">
+
+  <!-- 头 -->
+  <header class="m-head">
+    <div>
+      <h1 id="t">索引管理</h1>
+      <p>管理文件夹索引：重建、导入导出、清空与恢复。照片文件永远不改动。</p>
+    </div>
+    <button class="icon-btn" title="关闭（后台索引继续）" aria-label="关闭">
+      <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+    </button>
+  </header>
+
+  <!-- 工具行 -->
+  <div class="m-tools">
+    <button class="btn pri">
+      <svg viewBox="0 0 16 16"><path d="M2 5.5A1.5 1.5 0 0 1 3.5 4h2l1.2-1.2h3.6L11.5 4h1A1.5 1.5 0 0 1 14 5.5v6A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z"/></svg>
+      添加文件夹
+    </button>
+    <button class="btn">
+      <svg viewBox="0 0 16 16"><path d="M8 2v8M5 7l3 3 3-3M3 13h10"/></svg>
+      导入索引…
+    </button>
+    <button class="btn">
+      <svg viewBox="0 0 16 16"><path d="M8 10V2M5 5l3-3 3 3M3 13h10"/></svg>
+      导出索引…
+    </button>
+    <span class="spacer"></span>
+    <div class="seg" role="tablist">
+      <button role="tab" aria-selected="true" onclick="tab('sources')">来源</button>
+      <button role="tab" aria-selected="false" onclick="tab('maint')">维护</button>
+    </div>
+  </div>
+
+  <div class="rule"></div>
+
+  <div class="page" id="pg-sources">
+
+    <!-- 失败分类：来源页唯一的“黄条”，点它本身不跳页，只把分类摊开 -->
+    <div class="alert">
+      <span class="dot"></span>
+      <div>
+        <b>3 个文件夹 · 12 张失败</b>（不支持的格式 9、读不到 2、权限 1）。
+        <a href="#">展开分类</a>
+      </div>
+    </div>
+
+    <div class="empty" id="empty-state" hidden>
+      <div class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10.5" r="1.6"/><path d="M4 17l4.5-4.5a2 2 0 0 1 2.8 0L17 18"/></svg></div>
+      <h3>还没有照片</h3>
+      <p>关注一个文件夹后会在后台建立索引；照片原文件永远不会被改动。</p>
+      <div class="cta">
+        <button class="btn pri" style="height:32px;padding:0 16px">添加照片文件夹…</button>
+        <button class="btn" style="height:32px;padding:0 14px">导入索引…</button>
+      </div>
+      <div class="hint">支持 JPEG、HEIC、PNG、TIFF、RAW；导入索引包可跳过重新扫描</div>
+    </div>
+
+    <div class="tbl" id="src-table">
+      <div class="tr th">
+        <span>来源</span><span>状态</span><span>进度</span><span>操作</span>
+      </div>
+
+      <!-- 正在索引 -->
+      <div class="row tr">
+        <div class="src">
+          <span class="tile"><svg viewBox="0 0 16 16"><path d="M2 5.5A1.5 1.5 0 0 1 3.5 4h2l1.2-1.2h3.6L11.5 4h1A1.5 1.5 0 0 1 14 5.5v6A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z"/></svg></span>
+          <div class="meta">
+            <div class="name">2024-旅行</div>
+            <div class="path">/Volumes/Photos/2024-旅行 · <b>最近索引 2 分钟前</b></div>
+          </div>
+        </div>
+        <div><span class="chip acc">索引中</span><div class="sub">监视 正常</div></div>
+        <div>
+          <div class="prog"><b>1,284 / 3,020</b> 张 · 已用 01:12</div>
+          <div class="bar"><i style="width:42%"></i></div>
+        </div>
+        <div class="ops">
+          <button class="link">暂停</button>
+          <button class="menu-btn" onclick="togglePop(this)" aria-label="更多">⋯</button>
+        </div>
+      </div>
+
+      <!-- 失败 -->
+      <div class="row tr">
+        <div class="src">
+          <span class="tile"><svg viewBox="0 0 16 16"><path d="M2 5.5A1.5 1.5 0 0 1 3.5 4h2l1.2-1.2h3.6L11.5 4h1A1.5 1.5 0 0 1 14 5.5v6A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z"/></svg></span>
+          <div class="meta">
+            <div class="name">2023-家庭</div>
+            <div class="path">/Users/starinight/Pictures/2023-家庭 · <b>最近索引 昨天 21:04</b></div>
+          </div>
+        </div>
+        <div><span class="chip warn">12 张失败</span><div class="sub">监视 实时</div></div>
+        <div><div class="prog"><b>1,896</b> 张 · 完成于 昨天 21:04</div></div>
+        <div class="ops">
+          <button class="link pri">重新索引</button>
+          <button class="menu-btn" onclick="togglePop(this)" aria-label="更多">⋯</button>
+        </div>
+      </div>
+
+      <!-- 离线 -->
+      <div class="row tr">
+        <div class="src">
+          <span class="tile"><svg viewBox="0 0 16 16"><path d="M2 5.5A1.5 1.5 0 0 1 3.5 4h2l1.2-1.2h3.6L11.5 4h1A1.5 1.5 0 0 1 14 5.5v6A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z"/></svg></span>
+          <div class="meta">
+            <div class="name">备份盘</div>
+            <div class="path">/Volumes/Backup/iPhone · <b>最近索引 11 月 28 日</b></div>
+          </div>
+        </div>
+        <div><span class="chip mut">离线</span><div class="sub">重连后再操作</div></div>
+        <div><div class="prog"><b>4,204</b> 张 · 沿用上次索引</div></div>
+        <div class="ops">
+          <button class="menu-btn" onclick="togglePop(this)" aria-label="更多">⋯</button>
+        </div>
+      </div>
+
+      <!-- 已关闭 -->
+      <div class="row tr">
+        <div class="src">
+          <span class="tile"><svg viewBox="0 0 16 16"><path d="M2 5.5A1.5 1.5 0 0 1 3.5 4h2l1.2-1.2h3.6L11.5 4h1A1.5 1.5 0 0 1 14 5.5v6A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z"/></svg></span>
+          <div class="meta">
+            <div class="name">旧手机导出</div>
+            <div class="path">/Users/starinight/Pictures/旧手机导出 · <b>已关闭</b></div>
+          </div>
+        </div>
+        <div><span class="chip mut">已关闭</span><div class="sub">照片仍在磁盘</div></div>
+        <div><div class="prog"><b>986</b> 张 · 不参与索引</div></div>
+        <div class="ops">
+          <button class="link pri">重新打开</button>
+          <button class="menu-btn" onclick="togglePop(this)" aria-label="更多">⋯</button>
+        </div>
+      </div>
+
+      <!-- 正常（焦点行：从角标点进来时高亮并滚到这里） -->
+      <div class="row tr focus">
+        <div class="src">
+          <span class="tile"><svg viewBox="0 0 16 16"><path d="M2 5.5A1.5 1.5 0 0 1 3.5 4h2l1.2-1.2h3.6L11.5 4h1A1.5 1.5 0 0 1 14 5.5v6A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z"/></svg></span>
+          <div class="meta">
+            <div class="name">2024-旅行</div>
+            <div class="path">/Volumes/Photos/2024-旅行 · <b>最近索引 刚刚</b></div>
+          </div>
+        </div>
+        <div><span class="chip ok">正常</span><div class="sub">监视 实时</div></div>
+        <div><div class="prog"><b>3,020</b> 张 · 缩略图 1.2 GB</div></div>
+        <div class="ops">
+          <button class="link">刷新</button>
+          <button class="menu-btn" onclick="togglePop(this)" aria-label="更多">⋯</button>
+        </div>
+      </div>
+
+      <!-- 索引已移除 -->
+      <div class="row tr">
+        <div class="src">
+          <span class="tile"><svg viewBox="0 0 16 16"><path d="M2 5.5A1.5 1.5 0 0 1 3.5 4h2l1.2-1.2h3.6L11.5 4h1A1.5 1.5 0 0 1 14 5.5v6A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z"/></svg></span>
+          <div class="meta">
+            <div class="name">2022-毕业</div>
+            <div class="path">/Users/starinight/Pictures/2022-毕业 · <b>索引记录已删除</b></div>
+          </div>
+        </div>
+        <div><span class="chip mut">索引已移除</span><div class="sub">原图还在</div></div>
+        <div><div class="prog">— · 可重新索引恢复</div></div>
+        <div class="ops">
+          <button class="link pri">重新索引</button>
+          <button class="menu-btn" onclick="togglePop(this)" aria-label="更多">⋯</button>
+        </div>
+      </div>
+    </div>
+
+    <details class="hist">
+      <summary><span class="caret">▸</span>历史任务 · 最近 8 次</summary>
+      <div class="lin"><span><b>2024-旅行</b> · 增量索引 · 3,020 张</span><span>今天 10:12 · 04:31</span></div>
+      <div class="lin"><span><b>2023-家庭</b> · 全量重建 · 1,896 张（12 失败）</span><span>昨天 21:04 · 12:08</span></div>
+      <div class="lin"><span><b>备份盘</b> · 缩略图补建 · 4,204 张</span><span>11 月 28 日 · 22:40</span></div>
+    </details>
+  </div>
+
+  <!-- 维护页 -->
+  <div class="page" id="pg-maint" hidden>
+
+    <section class="sec">
+      <h2>排除项</h2>
+      <p class="desc">被关闭的子目录规则：不索引、不显示；恢复后下次扫描重新纳入。批量恢复或清理失效项都在这里。</p>
+      <div class="tbl">
+        <div class="tr th" style="grid-template-columns:52fr 22fr 26fr">
+          <span>路径</span><span>状态</span><span>操作</span>
+        </div>
+        <div class="row tr" style="grid-template-columns:52fr 22fr 26fr">
+          <div class="meta"><div class="name">2023-家庭/截图</div><div class="path">被手动关闭 · 2026-11-30</div></div>
+          <div><span class="chip mut">已关闭</span></div>
+          <div class="ops"><button class="link pri">恢复</button></div>
+        </div>
+        <div class="row tr" style="grid-template-columns:52fr 22fr 26fr">
+          <div class="meta"><div class="name">备份盘/截图</div><div class="path">路径已不存在 · 2026-11-12</div></div>
+          <div><span class="chip warn">失效</span></div>
+          <div class="ops"><button class="link dgr">清理</button></div>
+        </div>
+      </div>
+      <div class="act-row">
+        <button class="btn">恢复全部…</button>
+        <button class="btn">清理失效项…</button>
+      </div>
+    </section>
+
+    <section class="sec">
+      <h2>存储与诊断</h2>
+      <p class="desc">索引库、缩略图与日志的占用。清理类动作都会二次确认；原图不受影响。</p>
+      <div class="kv">
+        <span><b>索引库</b>　128 MB <span class="sub" style="display:inline">（WAL 2 MB）</span></span>
+        <span><b>缩略图</b>　1.9 GB · 12,084 张</span>
+        <span><b>照片记录</b>　12,084 张 · 6 个来源</span>
+        <span><b>日志</b>　3.4 MB</span>
+      </div>
+      <div class="act-row">
+        <button class="btn">清理缩略图…</button>
+        <button class="btn">VACUUM</button>
+        <button class="btn">清空运行日志</button>
+        <button class="btn">导出诊断日志</button>
+      </div>
+    </section>
+
+    <section class="sec">
+      <h2>备份与迁移</h2>
+      <p class="desc">导出索引包以便备份或换机；导入时可选合并或替换。索引包不含原始照片。</p>
+      <div class="act-row">
+        <button class="btn"><svg viewBox="0 0 16 16"><path d="M8 10V2M5 5l3-3 3 3M3 13h10"/></svg>导出索引文件…</button>
+        <button class="btn"><svg viewBox="0 0 16 16"><path d="M8 2v8M5 7l3 3 3-3M3 13h10"/></svg>导入索引文件…</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- 底栏 -->
+  <footer class="m-foot">
+    <span>共 <b>6</b> 个来源 · 已索引 <b>12,084</b> 张 · 索引 <b>2.0 GB</b> · <span class="muted">最近更新 2 分钟前</span></span>
+    <span class="muted">关闭根不删照片；删除索引只删记录</span>
+  </footer>
+</main>
+
+<!-- 行内菜单（示例，跟随被点的行） -->
+<div class="pop" id="pop">
+  <button>重新索引</button>
+  <button>全量重建…</button>
+  <button>在 Finder 中显示</button>
+  <div class="sep"></div>
+  <button>关闭（不删索引）</button>
+  <button class="dgr" onclick="confirmDel()">删除索引…</button>
+</div>
+
+<!-- 二次确认 -->
+<div class="confirm-wrap" id="cw">
+  <div class="confirm" role="alertdialog" aria-modal="true">
+    <h3>删除「2024-旅行」的索引？</h3>
+    <p>会删除这个来源的 3,020 条照片记录与 1.2 GB 缩略图。磁盘上的原始照片<b>不会被删除</b>，之后可以重新索引恢复（需要重新扫描）。</p>
+    <div class="foot">
+      <button class="btn" onclick="closeConfirm()">取消</button>
+      <button class="btn danger" onclick="closeConfirm()">删除索引</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  // 主题
+  function setTheme(t){document.documentElement.dataset.theme=t}
+  // 页面切换
+  function tab(which){
+    document.querySelectorAll('.seg button').forEach(b=>b.setAttribute('aria-selected', b.textContent===({sources:'来源',maint:'维护'})[which]));
+    document.getElementById('pg-sources').hidden = which!=='sources';
+    document.getElementById('pg-maint').hidden = which!=='maint';
+  }
+  // 行内 ⋯ 菜单：唯一一个，跟着被点的按钮走
+  let popOwner=null;
+  function togglePop(btn){
+    const pop=document.getElementById('pop');
+    if(popOwner===btn){pop.classList.remove('open');popOwner=null;return}
+    const r=btn.getBoundingClientRect();
+    pop.style.position='fixed';
+    pop.style.top=(r.bottom+4)+'px';
+    pop.style.right=(window.innerWidth-r.right)+'px';
+    pop.classList.add('open');popOwner=btn;
+  }
+  document.addEventListener('click',e=>{
+    const pop=document.getElementById('pop');
+    if(!pop.classList.contains('open'))return;
+    if(pop.contains(e.target)||e.target.closest('.menu-btn'))return;
+    pop.classList.remove('open');popOwner=null;
+  });
+  function confirmDel(){document.getElementById('pop').classList.remove('open');document.getElementById('cw').classList.add('open')}
+  function closeConfirm(){document.getElementById('cw').classList.remove('open')}
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeConfirm();document.getElementById('pop').classList.remove('open')}});
+  // 评审用深链：#maint 打开维护页、#dark 深色、#confirm 打开二次确认
+  if(location.hash.includes('maint'))tab('maint');
+  if(location.hash.includes('dark'))setTheme('dark');
+  if(location.hash.includes('confirm'))document.getElementById('cw').classList.add('open');
+  if(location.hash.includes('empty')){
+    document.getElementById('empty-state').hidden=false;
+    document.getElementById('src-table').hidden=true;
+    document.querySelector('.alert').hidden=true;
+    document.querySelector('.hist').hidden=true;
+    document.querySelector('.m-foot span').innerHTML =
+      '共 <b>0</b> 个来源 · 已索引 <b>0</b> 张 · 索引 <b>0 B</b> · <span class="muted">从未索引</span>';
+  }
+</script>
+</body>
+</html>
