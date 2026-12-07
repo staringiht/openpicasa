@@ -1804,6 +1804,24 @@ fn folders_table(
                             .sense(egui::Sense::hover()),
                         )
                         .on_hover_text(&r.path);
+                        if r.index_removed {
+                            // 离线行画不出 `⋯`（重连后才能操作），说明必须跟着改口径，
+                            // 否则「可在下方 ⋯ 里恢复」指向一个不存在的入口。
+                            let note = if r.offline {
+                                "重连后可重新索引恢复 · 原图与磁盘文件从未被动过"
+                            } else {
+                                "可在下方「⋯」里重新索引恢复 · 原图与磁盘文件从未被动过"
+                            };
+                            ui.add_space(2.0);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(note).size(9.5).color(theme.text_disabled),
+                                )
+                                .truncate()
+                                .sense(egui::Sense::hover()),
+                            )
+                            .on_hover_text(format!("{note}。"));
+                        }
                     });
                 },
             );
@@ -1828,6 +1846,7 @@ fn folders_table(
                 egui::Layout::top_down(egui::Align::LEFT),
                 |ui| {
                     ui.set_min_width(c_status);
+                    ui.set_max_width(c_status);
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.add_space(4.0);
@@ -1837,11 +1856,7 @@ fn folders_table(
                     ui.horizontal(|ui| {
                         ui.add_space(4.0);
                         if r.index_removed {
-                            ui.label(
-                                RichText::new("可在下方「⋯」里重新索引恢复 · 原图与磁盘文件从未被动过")
-                                    .size(10.0)
-                                    .color(theme.text_disabled),
-                            );
+                            // 恢复说明已移到来源列（路径下方），这里不再重复占宽。
                         } else if running {
                             ui.label(
                                 RichText::new(format!("监视 {}", r.watch.label()))
@@ -4173,6 +4188,11 @@ mod m5r6_tests {
         assert!(
             src.contains("原图与磁盘文件从未被动过"),
             "正文要说明原图未动"
+        );
+        // 离线行画不出 `⋯`（`root_menu` 只在在线时给），说明不能指向不存在的入口。
+        assert!(
+            src.contains("重连后可重新索引恢复"),
+            "离线行的恢复说明不能写「可在下方 ⋯ 里」，要写重连后"
         );
         let removed = RootView {
             id: 1,
