@@ -600,6 +600,9 @@ pub struct IndexMgrUi {
     pub tab: MgmtTab,
     /// 来源页底部「任务历史」是否展开（默认收起）。
     pub history_open: bool,
+    /// 失败分类是否展开（默认收起，与原型 `.alert` 的「展开分类」一致；
+    /// 从角标进来时自动展开，保证失败仍然「不静默」）。
+    pub failures_open: bool,
     /// 打开时的一次性焦点（`docs/32` §5）：高亮出问题的那一行，画过一帧就清掉。
     pub focus: Focus,
     pub confirm: Confirm,
@@ -623,7 +626,10 @@ impl IndexMgrUi {
         // 只有一个主页面：不再「跳标签」，而是把出问题的那一行置为焦点（docs/32 §5）。
         self.tab = MgmtTab::Sources;
         self.focus = match snap.attention(failed_tasks) {
-            picasa_core::Attention::Failures => Focus::Failures,
+            picasa_core::Attention::Failures => {
+                self.failures_open = true;
+                Focus::Failures
+            }
             picasa_core::Attention::Root(id) => Focus::Root(id),
             picasa_core::Attention::Exclusions => {
                 // 规则在维护页；这是唯一需要换页的焦点。
@@ -969,17 +975,21 @@ pub fn show(
     .stroke(egui::Stroke::new(1.0, theme.hairline))
     .corner_radius(theme.radius_card)
     .inner_margin(egui::Margin::same(24));
+    let center = ctx.content_rect().center() - egui::vec2(500.0, 332.0);
     egui::Window::new("索引管理")
         // ⚠️ 非模态（`04` §2.1）：关闭**不影响后台任务**——这不是"取消"，
         // 只是把窗口收起来。用户关掉页面后索引必须继续跑。
         .title_bar(false)
         .frame(frame)
-        .resizable(true)
+        .resizable(false)
         .collapsible(false)
-        .default_size([980.0, 640.0])
-        .min_width(980.0)
+        // 原型是固定尺寸卡片（1000×664）；egui 的 Window 只有在
+        // 「不可缩放 + 固定尺寸」时才会严格服从，否则内容宽度会把窗口撑满。
+        .fixed_size([1000.0, 664.0])
+        .current_pos(center)
         .min_height(480.0)
         .show(ctx, |ui| {
+            ui.set_width(952.0);
             // ---- 头：标题 + 副题 + 圆形关闭（原型 `.m-head`）
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
@@ -989,7 +999,7 @@ pub fn show(
                             .strong()
                             .color(theme.text_primary),
                     );
-                    ui.add_space(3.0);
+                    ui.add_space(5.0);
                     ui.label(
                         RichText::new("管理文件夹索引：重建、导入导出、清空与恢复。照片文件永远不改动。")
                             .size(11.5)
@@ -1021,10 +1031,10 @@ pub fn show(
                     },
                 );
             });
-            ui.add_space(14.0);
+            ui.add_space(16.0);
             // ---- 工具行（原型 `.m-tools`）：四个按钮 + 右侧标签切换
             ui.horizontal(|ui| {
-                use crate::icons::{self, Icon};
+                use crate::icons::Icon;
                 if tool_button(ui, theme, "添加文件夹", Some(Icon::AddFolder), true) {
                     actions.push(MgrAction::AddFolder);
                 }
@@ -1040,13 +1050,8 @@ pub fn show(
                     tab = MgmtTab::Maintenance;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    for t in MgmtTab::ALL.iter().rev() {
-                        if tab_pill(ui, theme, t.label(), tab == *t) {
-                            tab = *t;
-                        }
-                    }
+                    tab_switch(ui, theme, &mut tab);
                 });
-                let _ = icons::Icon::Folder;
             });
             if snap.badge > 0 {
                 ui.add_space(6.0);
@@ -1056,17 +1061,23 @@ pub fn show(
                         .color(theme.warn),
                 );
             }
-            ui.add_space(10.0);
-            let hair = egui::Stroke::new(1.0, theme.separator);
+            ui.add_space(14.0);
             let r = ui.available_rect_before_wrap();
-            ui.painter().hline(r.x_range(), r.top(), hair);
-            ui.add_space(8.0);
+            ui.painter().hline(
+                egui::Rangef::new(r.left() - 24.0, r.right() + 24.0),
+                r.top(),
+                egui::Stroke::new(1.0, theme.separator),
+            );
+            ui.add_space(12.0);
 
             // ScrollArea 用 egui 自带的视觉（全局是暗色默认值），在浅色卡面上会画出
             // 一条近黑的滚动条；这里按主题改成本地浅色滑块（`docs/32` §7）。
             {
                 let st = ui.style_mut();
                 st.spacing.scroll.bar_width = 6.0;
+                // egui 0.37 默认用 `fg_stroke` 画滑块（近黑）；改用 bg_fill，
+                // 这样下面的浅色覆盖才生效（docs/32 §7）。
+                st.spacing.scroll.foreground_color = false;
                 st.spacing.scroll.bar_inner_margin = 2.0;
                 st.spacing.scroll.bar_outer_margin = 2.0;
                 st.visuals.widgets.inactive.bg_fill = theme.separator.gamma_multiply(0.85);
@@ -1075,7 +1086,7 @@ pub fn show(
             }
             egui::ScrollArea::vertical()
                 .id_salt("index-mgr-scroll")
-                .max_height(470.0)
+                .max_height(432.0)
                 .auto_shrink([false, false])
                 .show(ui, |ui| match tab {
                     MgmtTab::Sources => sources_page(
@@ -1085,6 +1096,7 @@ pub fn show(
                         now,
                         &mut focus,
                         &mut state.history_open,
+                        &mut state.failures_open,
                         &mut actions,
                         &mut confirm,
                     ),
@@ -1099,16 +1111,16 @@ pub fn show(
                     ),
                 });
             // ---- 底栏（原型 `.m-foot`）：一行汇总 + 右侧安全说明
-            ui.add_space(10.0);
+            ui.add_space(12.0);
             let r = ui.available_rect_before_wrap();
             ui.painter().hline(r.x_range(), r.top(), egui::Stroke::new(1.0, theme.separator));
-            ui.add_space(8.0);
+            ui.add_space(10.0);
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(format!(
                         "共 {} 个来源 · 已索引 {} 张 · 索引 {} · 最近更新 {}",
                         snap.roots.len(),
-                        snap.all_photos,
+                        group_thousands(snap.all_photos as u64),
                         human_bytes(snap.storage.db_bytes + snap.storage.wal_bytes),
                         match snap
                             .roots
@@ -1128,7 +1140,7 @@ pub fn show(
                     ui.label(
                         RichText::new("关闭根不删照片；删除索引只删记录")
                             .size(11.0)
-                            .color(theme.text_secondary),
+                            .color(theme.text_disabled),
                     );
                 });
             });
@@ -1159,20 +1171,63 @@ fn tool_button(
     icon: Option<crate::icons::Icon>,
     primary: bool,
 ) -> bool {
+    tool_button_h(ui, theme, label, icon, primary, 30.0)
+}
+
+/// 同 [`tool_button`]，但高度可调（原型里的空态 CTA 是 32 高）。
+fn tool_button_h(
+    ui: &mut Ui,
+    theme: &Theme,
+    label: &str,
+    icon: Option<crate::icons::Icon>,
+    primary: bool,
+    h: f32,
+) -> bool {
+    action_button_h(ui, theme, label, icon, primary, h, true)
+}
+
+/// 同 [`tool_button_h`]，带 `enabled`（禁用时灰字、不响应点击）。
+fn action_button_h(
+    ui: &mut Ui,
+    theme: &Theme,
+    label: &str,
+    icon: Option<crate::icons::Icon>,
+    primary: bool,
+    h: f32,
+    enabled: bool,
+) -> bool {
     let font = egui::FontId::proportional(12.0);
     let text = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), theme.text_primary);
     let tw = text.size().x;
     let w = 12.0 + if icon.is_some() { 20.0 } else { 0.0 } + tw + 12.0;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 30.0), egui::Sense::click());
-    let hovered = resp.hovered();
-    let (bg, fg, border) = if primary {
-        (theme.selected, Color32::WHITE, theme.selected)
+    let (rect, resp) = ui.allocate_exact_size(
+        egui::vec2(w, h),
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    let hovered = enabled && resp.hovered();
+    let (bg, fg, border) = if !enabled {
+        (theme.chip_bg, theme.text_disabled, theme.hairline)
+    } else if primary {
+        let on_accent = if theme.dark {
+            theme.grid_bg
+        } else {
+            Color32::WHITE
+        };
+        (theme.selected, on_accent, theme.selected)
     } else if hovered {
         (theme.cell_hover, theme.text_primary, theme.hairline)
     } else {
-        (theme.menu_bg, theme.text_primary, theme.hairline)
+        (
+            if theme.dark { theme.chip_bg } else { theme.menu_bg },
+            theme.text_primary,
+            theme.hairline,
+        )
     };
     ui.painter().rect_filled(rect, 8.0, bg);
     ui.painter()
@@ -1195,88 +1250,226 @@ fn tool_button(
         font,
         fg,
     );
-    resp.clicked()
+    enabled && resp.clicked()
 }
 
-/// 原型 `.m-tools .sel`：28 高、8 圆角标签切换片。
-fn tab_pill(ui: &mut Ui, theme: &Theme, label: &str, selected: bool) -> bool {
+/// 原型 `.seg`：灰底轨道 + 白色选中片（`docs/32` §6 工具行右侧）。
+fn tab_switch(ui: &mut Ui, theme: &Theme, current: &mut MgmtTab) {
     let font = egui::FontId::proportional(11.5);
+    let items: Vec<(String, MgmtTab)> = MgmtTab::ALL
+        .iter()
+        .map(|t| (t.label().to_owned(), *t))
+        .collect();
+    let widths: Vec<f32> = items
+        .iter()
+        .map(|(l, _)| {
+            ui.painter()
+                .layout_no_wrap(l.clone(), font.clone(), theme.text_primary)
+                .size()
+                .x
+                + 28.0
+        })
+        .collect();
+    let total: f32 = widths.iter().sum::<f32>() + 4.0 + 2.0 * (items.len() as f32 - 1.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(total, 30.0), egui::Sense::hover());
+    let track = if theme.dark {
+        theme.grid_bg
+    } else {
+        theme.track_bg
+    };
+    let selected_bg = if theme.dark {
+        theme.chip_bg
+    } else {
+        theme.menu_bg
+    };
+    ui.painter().rect_filled(rect, 9.0, track);
+    let mut x = rect.left() + 2.0;
+    for ((label, tab), w) in items.iter().zip(widths.iter()) {
+        let area = egui::Rect::from_min_size(
+            egui::pos2(x, rect.top() + 2.0),
+            egui::vec2(*w, 26.0),
+        );
+        let resp = ui.interact(area, ui.scope_id().with(("tab-switch", label)), egui::Sense::click());
+        let selected = *current == *tab;
+        if selected {
+            ui.painter().rect_filled(area, 7.0, selected_bg);
+            ui.painter().rect_stroke(
+                area,
+                7.0,
+                egui::Stroke::new(1.0, theme.hairline),
+                egui::StrokeKind::Inside,
+            );
+        } else if resp.hovered() {
+            ui.painter()
+                .rect_filled(area, 7.0, theme.cell_hover.gamma_multiply(0.6));
+        }
+        ui.painter().text(
+            area.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            font.clone(),
+            if selected {
+                theme.text_primary
+            } else {
+                theme.text_secondary
+            },
+        );
+        if resp.clicked() {
+            *current = *tab;
+        }
+        x += w + 2.0;
+    }
+}
+
+/// 千分位：原型里所有张数都是 `4,204` 这种写法。
+fn group_thousands(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, ch) in s.chars().rev().enumerate() {
+        if i > 0 && i % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out.chars().rev().collect()
+}
+
+/// 半透明染色：`tint(c, 24)` 叠在卡片底上就是原型里的状态柔底。
+fn tint(c: Color32, a: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
+}
+
+/// 原型 `.chip`：20 高、全圆角、10.5 字、左侧 5px 圆点。
+fn status_chip(ui: &mut Ui, _theme: &Theme, label: &str, fg: Color32) {
+    let font = egui::FontId::proportional(10.5);
     let tw = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), font.clone(), theme.text_primary)
+        .layout_no_wrap(label.to_owned(), font.clone(), fg)
         .size()
         .x;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(tw + 20.0, 28.0), egui::Sense::click());
-    let bg = if selected {
-        theme.accent_soft
-    } else if resp.hovered() {
-        theme.cell_hover
-    } else {
-        Color32::TRANSPARENT
-    };
-    ui.painter().rect_filled(rect, 8.0, bg);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(tw + 20.0, 20.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 10.0, tint(fg, 24));
+    let dot = egui::pos2(rect.left() + 8.0, rect.center().y);
+    ui.painter().circle_filled(dot, 2.5, fg);
     ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
+        egui::pos2(dot.x + 6.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
         label,
         font,
-        if selected {
-            theme.selected
-        } else {
-            theme.text_secondary
-        },
+        fg,
     );
+}
+
+/// 原型 `.link`：无框文字按钮，可带强调色与加粗。
+fn link_button(ui: &mut Ui, _theme: &Theme, label: &str, color: Color32, size: f32) -> bool {
+    let font = egui::FontId::proportional(size);
+    let tw = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), color)
+        .size()
+        .x;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(tw + 2.0, size + 6.0), egui::Sense::click());
+    let c = if resp.hovered() { color.gamma_multiply(0.75) } else { color };
+    ui.painter()
+        .text(rect.center(), egui::Align2::CENTER_CENTER, label, font, c);
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     resp.clicked()
 }
 
 /// 失败分类条：只在真有失败时出现，永远画在来源页最上面（R-M2-4 失败不静默）。
+///
+/// 视觉对齐原型 `.alert`：暖色柔底 + 1px 暖边 + 10 圆角；默认一行摘要，
+/// 「展开分类」后才列各分类与批量动作（从角标进入时自动展开）。
 fn failures_block(
     ui: &mut Ui,
     theme: &Theme,
     snap: &MgmtSnapshot,
+    open: &mut bool,
     actions: &mut Vec<MgrAction>,
 ) {
     let rows = failure_rows(snap);
     if rows.is_empty() {
         return;
     }
-    ui.label(
-        RichText::new("索引失败")
-            .size(12.5)
-            .strong()
-            .color(theme.text_primary),
-    );
-    for r in &rows {
+    let total: u64 = rows.iter().map(|r| r.count).sum();
+    let kinds: Vec<String> = rows
+        .iter()
+        .filter(|r| r.count > 0)
+        .map(|r| format!("{} ×{}", r.kind.label(), r.count))
+        .collect();
+    let frame = egui::Frame::new()
+        .fill(tint(theme.warn, 16))
+        .stroke(egui::Stroke::new(1.0, tint(theme.warn, 64)))
+        .corner_radius(10)
+        .inner_margin(egui::Margin::symmetric(12, 10));
+    frame.show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(r.kind.label()).strong());
-            ui.label(format!("{} 条", r.count));
-            if r.ignored > 0 {
+            let dot = egui::pos2(ui.cursor().left() + 3.0, ui.cursor().top() + 9.0);
+            ui.painter().circle_filled(dot, 3.0, theme.warn);
+            ui.add_space(12.0);
+            ui.label(
+                RichText::new(format!(
+                    "{} 张读取失败（{}）· 不影响已索引照片",
+                    total,
+                    kinds.join("，")
+                ))
+                .size(11.5)
+                .color(theme.text_secondary),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let label = if *open { "收起分类" } else { "展开分类" };
+                if link_button(ui, theme, label, theme.accent_ink, 11.5) {
+                    *open = !*open;
+                }
+            });
+        });
+        if !*open {
+            return;
+        }
+        ui.add_space(6.0);
+        for r in &rows {
+            ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(format!("已忽略 {}（仍可见）", r.ignored))
+                    RichText::new(r.kind.label())
+                        .size(11.5)
+                        .color(theme.text_primary),
+                );
+                ui.label(
+                    RichText::new(format!("{} 条", r.count))
                         .size(11.0)
                         .color(theme.text_secondary),
                 );
-            }
-            if r.retry_all {
-                if ui.button("重试全部").clicked() {
-                    actions.push(MgrAction::RetryKind(r.kind));
+                if r.ignored > 0 {
+                    ui.label(
+                        RichText::new(format!("已忽略 {}（仍可见）", r.ignored))
+                            .size(10.5)
+                            .color(theme.text_disabled),
+                    );
                 }
-            } else if r.unsupported_hint {
-                // 不可重试的分类也**必须给出口**（R-M2-4）：给「忽略」而不是留空
-                ui.label(
-                    RichText::new("不支持重试")
-                        .size(11.0)
-                        .color(theme.text_disabled),
-                );
-            }
-            if r.count > 0 && ui.button("忽略全部").clicked() {
-                actions.push(MgrAction::IgnoreKind(r.kind));
-            }
-            if r.ignored > 0 && ui.button("取消忽略").clicked() {
-                actions.push(MgrAction::UnignoreKind(r.kind));
-            }
-        });
-    }
+                if r.retry_all {
+                    if link_button(ui, theme, "重试全部", theme.accent_ink, 11.0) {
+                        actions.push(MgrAction::RetryKind(r.kind));
+                    }
+                } else if r.unsupported_hint {
+                    // 不可重试的分类也**必须给出口**（R-M2-4）：给「忽略」而不是留空
+                    ui.label(
+                        RichText::new("不支持重试")
+                            .size(10.5)
+                            .color(theme.text_disabled),
+                    );
+                }
+                if r.count > 0 && link_button(ui, theme, "忽略全部", theme.text_secondary, 11.0) {
+                    actions.push(MgrAction::IgnoreKind(r.kind));
+                }
+                if r.ignored > 0 && link_button(ui, theme, "取消忽略", theme.text_secondary, 11.0)
+                {
+                    actions.push(MgrAction::UnignoreKind(r.kind));
+                }
+            });
+        }
+    });
 }
 
 /// 任务历史：收进可展开区，不再单独成页。正在跑的任务已经画在来源行里。
@@ -1298,44 +1491,59 @@ fn history_block(
     if history.is_empty() && !snap.paused_by_system {
         return;
     }
+    ui.add_space(16.0);
+    let r = ui.available_rect_before_wrap();
+    ui.painter()
+        .hline(r.x_range(), r.top(), egui::Stroke::new(1.0, theme.hairline));
     ui.add_space(10.0);
-    let arrow = if *open { "\u{25be}" } else { "\u{25b8}" };
-    let header = format!("{arrow} 任务历史（{}）", history.len());
-    if ui
-        .add(
-            egui::Button::new(RichText::new(header).size(11.0).color(theme.text_secondary))
-                .frame(false),
-        )
-        .clicked()
-    {
-        *open = !*open;
-    }
+    let header = format!("任务历史（{}）", history.len());
+    let tri = if *open { "v" } else { ">" };
+    let _ = tri;
+    // `▾` 在部分系统字体里缺字，会渲染成细条；改用画出来的实心三角。
+    ui.horizontal(|ui| {
+        let (r, resp) = ui.allocate_exact_size(egui::vec2(12.0, 18.0), egui::Sense::click());
+        let c = r.center();
+        let pts = if *open {
+            vec![c + egui::vec2(-4.0, -2.0), c + egui::vec2(4.0, -2.0), c + egui::vec2(0.0, 3.0)]
+        } else {
+            vec![c + egui::vec2(-2.0, -4.0), c + egui::vec2(-2.0, 4.0), c + egui::vec2(3.0, 0.0)]
+        };
+        ui.painter().add(egui::Shape::convex_polygon(
+            pts,
+            theme.text_secondary,
+            egui::Stroke::NONE,
+        ));
+        let clicked_tri = resp.clicked();
+        let clicked_text = link_button(ui, theme, &header, theme.text_secondary, 11.5);
+        if clicked_tri || clicked_text {
+            *open = !*open;
+        }
+    });
     if *open {
+        ui.add_space(2.0);
         for t in &history {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(&t.scope).size(11.0).color(theme.text_primary));
                 ui.label(
-                    RichText::new(format!("{} · {}", t.kind, t.status))
-                        .size(10.5)
-                        .color(theme.text_secondary),
+                    RichText::new(&t.scope)
+                        .size(11.5)
+                        .color(theme.text_primary),
                 );
+                ui.add_space(6.0);
                 ui.label(
-                    RichText::new(task_end_summary(t))
-                        .size(10.5)
-                        .color(theme.text_secondary),
+                    RichText::new(format!(
+                        "{} · {} · {}",
+                        t.kind,
+                        t.status,
+                        task_end_summary(t)
+                    ))
+                    .size(10.5)
+                    .color(theme.text_disabled),
                 );
             });
+            ui.add_space(2.0);
         }
         if has_history_rows(snap)
-            && ui
-                .add(
-                    egui::Button::new(
-                        RichText::new("清空任务历史…").size(11.0).color(theme.text_secondary),
-                    )
-                    .frame(false),
-                )
-                .on_hover_text("删除这里已结束的记录；正在跑的任务不受影响")
-                .clicked()
+            && link_button(ui, theme, "清空任务历史…", theme.text_disabled, 11.0)
         {
             *confirm = Confirm::ClearTaskHistory;
         }
@@ -1362,16 +1570,13 @@ fn sources_page(
     now: i64,
     focus: &mut Focus,
     history_open: &mut bool,
+    failures_open: &mut bool,
     actions: &mut Vec<MgrAction>,
     confirm: &mut Confirm,
 ) {
-    failures_block(ui, theme, snap, actions);
+    failures_block(ui, theme, snap, failures_open, actions);
     if !failure_rows(snap).is_empty() {
-        ui.add_space(8.0);
-        let r = ui.available_rect_before_wrap();
-        ui.painter()
-            .hline(r.x_range(), r.top(), egui::Stroke::new(1.0, theme.separator));
-        ui.add_space(8.0);
+        ui.add_space(14.0);
     }
     let focus_root = match *focus {
         Focus::Root(id) => Some(id),
@@ -1425,8 +1630,9 @@ fn page_section(ui: &mut Ui, theme: &Theme, title: &str, desc: &str) {
             .strong()
             .color(theme.text_primary),
     );
+    ui.add_space(4.0);
     ui.label(RichText::new(desc).size(11.5).color(theme.text_secondary));
-    ui.add_space(6.0);
+    ui.add_space(8.0);
 }
 
 fn folders_table(
@@ -1438,21 +1644,68 @@ fn folders_table(
     actions: &mut Vec<MgrAction>,
 ) {
     if snap.roots.is_empty() {
-        ui.add_space(6.0);
-        ui.label(
-            RichText::new("还没有关注任何文件夹")
-                .size(13.0)
-                .color(theme.text_secondary),
-        );
-        ui.label(
-            RichText::new("关注一个文件夹后会在后台建立索引；照片原文件永远不会被改动。")
-                .size(11.0)
-                .color(theme.text_secondary.gamma_multiply(0.85)),
-        );
-        ui.add_space(10.0);
-        if tool_button(ui, theme, "添加照片文件夹…", Some(crate::icons::Icon::AddFolder), true) {
-            actions.push(MgrAction::AddFolder);
-        }
+        // 原型空态：96 圆角图标块 + 17 号标题 + 说明 + 两枚 32 高按钮 + 提示。
+        ui.add_space(40.0);
+        ui.vertical_centered(|ui| {
+            let (tile, _) = ui.allocate_exact_size(egui::vec2(96.0, 96.0), egui::Sense::hover());
+            ui.painter().rect_filled(tile, 24.0, theme.chip_bg);
+            crate::icons::draw(
+                ui.painter(),
+                crate::icons::Icon::Folder,
+                tile.shrink(28.0),
+                theme.text_disabled,
+                1.4,
+            );
+            ui.add_space(16.0);
+            ui.label(
+                RichText::new("还没有关注任何文件夹")
+                    .size(17.0)
+                    .strong()
+                    .color(theme.text_primary),
+            );
+            ui.add_space(6.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(470.0, 34.0),
+                egui::Layout::top_down(egui::Align::Center),
+                |ui| {
+                    ui.label(
+                        RichText::new("关注一个文件夹后，OpenPicasa 会在后台为照片建立索引。\n照片原文件永远不会被移动、改名或删除。")
+                            .size(12.0)
+                            .color(theme.text_secondary),
+                    );
+                },
+            );
+            ui.add_space(18.0);
+            let font = egui::FontId::proportional(12.0);
+            let measure = |label: &str| {
+                ui.painter()
+                    .layout_no_wrap(label.to_owned(), font.clone(), theme.text_primary)
+                    .size()
+                    .x
+                    + 44.0
+            };
+            let total = measure("添加照片文件夹…") + 8.0 + measure("导入索引…");
+            ui.allocate_ui_with_layout(
+                egui::vec2(total, 32.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    if tool_button_h(ui, theme, "添加照片文件夹…", Some(crate::icons::Icon::AddFolder), true, 32.0) {
+                        actions.push(MgrAction::AddFolder);
+                    }
+                    ui.add_space(8.0);
+                    if tool_button_h(ui, theme, "导入索引…", Some(crate::icons::Icon::Import), false, 32.0) {
+                        actions.push(MgrAction::PickImportFile);
+                    }
+                },
+            );
+            ui.add_space(10.0);
+            ui.label(
+                RichText::new("支持 JPG / PNG / HEIC / WebP，也可在后续随时添加更多文件夹。")
+                    .size(10.5)
+                    .color(theme.text_disabled),
+            );
+        });
+        ui.add_space(40.0);
         return;
     }
     // 角标里监视分量的来源说明（R-M3-7：降级必须在页面可见，不能只在 tooltip 里）
@@ -1465,56 +1718,59 @@ fn folders_table(
             .size(11.0)
             .color(theme.warn),
         );
-        ui.add_space(4.0);
+        ui.add_space(6.0);
     }
 
-    // 原型 `.tbl`：四列（来源 44% / 状态 14% / 进度 26% / 操作 16%），
-    // th 10.5/600 muted + 一条发丝线，td 上下 12 留白、行间 `--hair2` 细线。
+    // 原型 `.tbl`：四列（来源 44% / 状态 14% / 进度 26% / 操作 16%），gap 12。
     let full_w = ui.available_width();
-    let c_src = (full_w * 0.44).max(220.0);
-    let c_status = (full_w * 0.14).max(96.0);
-    let c_prog = (full_w * 0.26).max(150.0);
-    let c_ops = (full_w - c_src - c_status - c_prog - 24.0).max(110.0);
+    let gap = 12.0;
+    let use_w = full_w - gap * 3.0;
+    let c_src = (use_w * 0.44).max(220.0);
+    let c_status = (use_w * 0.14).max(96.0);
+    let c_prog = (use_w * 0.26).max(150.0);
+    let c_ops = (use_w - c_src - c_status - c_prog).max(110.0);
     let head = |ui: &mut Ui, text: &str, w: f32| {
         ui.allocate_ui_with_layout(
-            egui::vec2(w, 18.0),
+            egui::vec2(w, 16.0),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.set_min_width(w);
+                ui.add_space(4.0);
                 ui.label(
                     RichText::new(text)
                         .size(10.5)
                         .strong()
-                        .color(theme.text_secondary),
+                        .color(theme.text_disabled),
                 );
             },
         );
     };
     ui.horizontal(|ui| {
         head(ui, "来源", c_src);
+        ui.add_space(gap);
         head(ui, "状态", c_status);
+        ui.add_space(gap);
         head(ui, "进度", c_prog);
+        ui.add_space(gap);
         ui.allocate_ui_with_layout(
-            egui::vec2(c_ops, 18.0),
+            egui::vec2(c_ops, 16.0),
             egui::Layout::right_to_left(egui::Align::Center),
             |ui| {
                 ui.set_min_width(c_ops);
+                ui.add_space(4.0);
                 ui.label(
                     RichText::new("操作")
                         .size(10.5)
                         .strong()
-                        .color(theme.text_secondary),
+                        .color(theme.text_disabled),
                 );
             },
         );
     });
     let hr = ui.available_rect_before_wrap();
-    ui.painter().hline(
-        hr.x_range(),
-        hr.top(),
-        egui::Stroke::new(1.0, theme.separator),
-    );
-    ui.add_space(6.0);
+    ui.painter()
+        .hline(hr.x_range(), hr.top(), egui::Stroke::new(1.0, theme.separator));
+    ui.add_space(8.0);
 
     for (idx, r) in snap.roots.iter().enumerate() {
         let is_focus = focus == Some(r.id);
@@ -1524,34 +1780,36 @@ fn folders_table(
             .find(|t| t.root_id == Some(r.id) && t.running);
         let running = running_task.is_some();
         let row = ui.horizontal(|ui| {
-            // ---- 来源：32×32 圆角文件夹 tile + 名称 + 路径 ----
+            // ---- 来源：32×32 圆角文件夹 tile + 名称 + 路径 · 最近索引 ----
             ui.allocate_ui_with_layout(
                 egui::vec2(c_src, 46.0),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     ui.set_min_width(c_src);
+                    ui.add_space(4.0);
                     let (tile, _) =
                         ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::hover());
                     ui.painter().rect_filled(tile, 8.0, theme.chip_bg);
                     crate::icons::draw(
                         ui.painter(),
                         crate::icons::Icon::Folder,
-                        tile.shrink(9.0),
+                        tile.shrink(8.0),
                         theme.text_secondary,
                         1.5,
                     );
-                    ui.add_space(4.0);
+                    ui.add_space(10.0);
                     ui.vertical(|ui| {
                         let name = std::path::Path::new(&r.path)
                             .file_name()
                             .map(|n| n.to_string_lossy().into_owned())
                             .unwrap_or_else(|| r.path.clone());
                         ui.add(
-                            egui::Label::new(RichText::new(name).size(12.5))
+                            egui::Label::new(RichText::new(name).size(12.5).color(theme.text_primary))
                                 .truncate()
                                 .sense(egui::Sense::hover()),
                         )
                         .on_hover_text(&r.path);
+                        ui.add_space(2.0);
                         ui.add(
                             egui::Label::new(
                                 RichText::new(format!(
@@ -1560,7 +1818,7 @@ fn folders_table(
                                     relative_time(r.last_indexed_at, now)
                                 ))
                                 .size(10.5)
-                                .color(theme.text_secondary),
+                                .color(theme.text_disabled),
                             )
                             .truncate()
                             .sense(egui::Sense::hover()),
@@ -1569,169 +1827,211 @@ fn folders_table(
                     });
                 },
             );
+            ui.add_space(gap);
 
-            // ---- 状态：chip + 监视状态 ----
-            let status_color = if r.offline {
-                theme.danger
+            // ---- 状态：chip + 监视状态（原型 `.st` / `.sub`）----
+            let (chip_label, chip_color) = if r.offline {
+                ("离线".to_string(), theme.text_disabled)
             } else if r.index_removed {
-                theme.warn
+                ("索引已移除".to_string(), theme.text_disabled)
             } else if r.closed {
-                theme.text_disabled
+                ("已关闭".to_string(), theme.text_disabled)
+            } else if r.failed > 0 {
+                (format!("{} 张失败", r.failed), theme.warn)
+            } else if running {
+                ("索引中".to_string(), theme.accent_ink)
             } else {
-                theme.ok
+                ("正常".to_string(), theme.ok)
             };
             ui.allocate_ui_with_layout(
                 egui::vec2(c_status, 46.0),
                 egui::Layout::top_down(egui::Align::LEFT),
                 |ui| {
                     ui.set_min_width(c_status);
-                    ui.add_space(2.0);
-                    let label = r.status_text();
-                    let font = egui::FontId::proportional(10.5);
-                    let tw = ui
-                        .painter()
-                        .layout_no_wrap(label.to_owned(), font.clone(), status_color)
-                        .size()
-                        .x;
-                    let (rect, _) = ui
-                        .allocate_exact_size(egui::vec2(tw + 16.0, 20.0), egui::Sense::hover());
-                    ui.painter().rect_filled(
-                        rect,
-                        6.0,
-                        Color32::from_rgba_unmultiplied(
-                            status_color.r(),
-                            status_color.g(),
-                            status_color.b(),
-                            26,
-                        ),
-                    );
-                    ui.painter().text(
-                        rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        label,
-                        font,
-                        status_color,
-                    );
-                    ui.add_space(3.0);
-                    if r.index_removed {
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new("可在下方「⋯」里重新索引恢复；原图与磁盘文件从未被动过")
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(4.0);
+                        status_chip(ui, theme, &chip_label, chip_color);
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(4.0);
+                        if r.index_removed {
+                            ui.label(
+                                RichText::new("可在下方「⋯」里重新索引恢复 · 原图与磁盘文件从未被动过")
                                     .size(10.0)
-                                    .color(theme.warn),
-                            )
-                            .truncate(),
-                        );
-                    } else {
-                        // R-M3-7：监视状态逐行可见，Active 也画。
-                        let watch_color = if r.watch.is_active() {
-                            theme.ok
-                        } else if r.watch.counts_for_badge() {
-                            theme.warn
+                                    .color(theme.text_disabled),
+                            );
+                        } else if running {
+                            ui.label(
+                                RichText::new(format!("监视 {}", r.watch.label()))
+                                    .size(10.0)
+                                    .color(theme.text_disabled),
+                            );
                         } else {
-                            theme.text_disabled
-                        };
-                        let resp = ui.label(
-                            RichText::new(format!("监视 {}", r.watch.label()))
-                                .size(10.0)
-                                .color(watch_color),
-                        );
-                        if r.watch.counts_for_badge()
-                            && let Some(advice) = r.watch.advice()
-                        {
-                            resp.on_hover_text(advice);
+                            let watch_color = if r.watch.counts_for_badge() {
+                                theme.warn
+                            } else {
+                                theme.text_disabled
+                            };
+                            let resp = ui.label(
+                                RichText::new(format!("监视 {}", r.watch.label()))
+                                    .size(10.0)
+                                    .color(watch_color),
+                            );
+                            if r.watch.counts_for_badge()
+                                && let Some(advice) = r.watch.advice()
+                            {
+                                resp.on_hover_text(advice);
+                            }
                         }
-                    }
+                    });
                 },
             );
+            ui.add_space(gap);
 
-            // ---- 进度：张数 + 缩略图/失败 ----
+            // ---- 进度：张数 + 说明；运行中再加 4px 进度条（原型 `.prog`）----
             ui.allocate_ui_with_layout(
                 egui::vec2(c_prog, 46.0),
                 egui::Layout::top_down(egui::Align::LEFT),
                 |ui| {
                     ui.set_min_width(c_prog);
-                    ui.add_space(2.0);
-                    ui.label(
-                        RichText::new(format!("{} 张", r.photo_count))
-                            .size(11.5)
-                            .color(theme.text_primary),
-                    );
-                    let mut sub = String::new();
-                    if r.thumb_bytes > 0 {
-                        sub.push_str(&format!("缩略图 {}", human_bytes(r.thumb_bytes)));
-                    }
-                    if r.failed > 0 {
-                        if !sub.is_empty() {
-                            sub.push_str(" · ");
-                        }
-                        sub.push_str(&format!("失败 {}", r.failed));
-                    }
-                    if sub.is_empty() {
-                        sub.push('—');
-                    }
-                    ui.label(RichText::new(sub).size(10.0).color(theme.text_secondary));
+                    ui.add_space(4.0);
                     if let Some(t) = running_task {
-                        ui.label(
-                            RichText::new(format!("索引中 · {}", task_progress_text(t)))
-                                .size(10.0)
-                                .color(theme.selected),
+                        let processed = t.completed.saturating_add(t.failed);
+                        let total = t.discovered.max(processed);
+                        ui.horizontal(|ui| {
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(format!("{}", group_thousands(processed)))
+                                    .size(11.5)
+                                    .strong()
+                                    .color(theme.text_primary),
+                            );
+                            ui.label(
+                                RichText::new(format!("/ {} 张 · 已用 {}", group_thousands(total), t.elapsed_text))
+                                    .size(11.5)
+                                    .color(theme.text_secondary),
+                            );
+                        });
+                        ui.add_space(4.0);
+                        let (bar, _) = ui.allocate_exact_size(
+                            egui::vec2(c_prog - 8.0, 6.0),
+                            egui::Sense::hover(),
                         );
+                        let track = egui::Rect::from_min_size(
+                            egui::pos2(bar.left() + 4.0, bar.center().y - 2.0),
+                            egui::vec2(bar.width() - 8.0, 4.0),
+                        );
+                        ui.painter().rect_filled(track, 2.0, theme.track_bg);
+                        let pct = if total == 0 {
+                            0.0
+                        } else {
+                            (processed as f32 / total as f32).clamp(0.0, 1.0)
+                        };
+                        let fill = egui::Rect::from_min_size(
+                            track.min,
+                            egui::vec2(track.width() * pct, track.height()),
+                        );
+                        if pct > 0.0 {
+                            ui.painter().rect_filled(fill, 2.0, theme.selected);
+                        }
+                    } else {
+                        ui.horizontal(|ui| {
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(format!("{} 张", group_thousands(r.photo_count)))
+                                    .size(11.5)
+                                    .strong()
+                                    .color(theme.text_primary),
+                            );
+                            let sub = if r.index_removed {
+                                "—".to_string()
+                            } else if r.offline {
+                                "· 沿用上次索引".to_string()
+                            } else if r.closed {
+                                "· 不参与索引".to_string()
+                            } else if r.failed > 0 {
+                                format!("· 完成于 {}", relative_time(r.last_indexed_at, now))
+                            } else if r.thumb_bytes > 0 {
+                                format!("· 缩略图 {}", human_bytes(r.thumb_bytes))
+                            } else {
+                                format!("· 完成于 {}", relative_time(r.last_indexed_at, now))
+                            };
+                            ui.label(
+                                RichText::new(sub)
+                                    .size(11.5)
+                                    .color(theme.text_secondary),
+                            );
+                        });
                     }
                 },
             );
+            ui.add_space(gap);
 
-            // ---- 操作：一个状态驱动的主按钮 + `⋯` 低频菜单（docs/32 §3） ----
+            // ---- 操作：状态驱动的主动作（link）+ `⋯` 低频菜单（docs/32 §3） ----
             ui.allocate_ui_with_layout(
                 egui::vec2(c_ops, 46.0),
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
                     ui.set_min_width(c_ops);
-                    ui.menu_button("⋯", |ui| {
-                        if running
-                            && let Some(t) = running_task
-                            && t.task_id != 0
-                        {
-                            if t.user_paused {
-                                if ui.button("继续").clicked() {
-                                    actions.push(MgrAction::ResumeTask(t.task_id));
+                    ui.add_space(4.0);
+                    if r.offline && !running {
+                        ui.label(
+                            RichText::new("重连后操作")
+                                .size(10.5)
+                                .color(theme.text_disabled),
+                        );
+                        return;
+                    }
+                    // 原型里 ⋯ 是纯文字链：去掉按钮底（折叠菜单沿用卡片配色）。
+                    ui.scope(|ui| {
+                        ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+                        ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
+                        ui.menu_button("⋯", |ui| {
+                            if running
+                                && let Some(t) = running_task
+                                && t.task_id != 0
+                            {
+                                if t.user_paused {
+                                    if ui.button("继续").clicked() {
+                                        actions.push(MgrAction::ResumeTask(t.task_id));
+                                        ui.close();
+                                    }
+                                } else if ui.button("暂停").clicked() {
+                                    actions.push(MgrAction::PauseTask(t.task_id));
                                     ui.close();
                                 }
-                            } else if ui.button("暂停").clicked() {
-                                actions.push(MgrAction::PauseTask(t.task_id));
-                                ui.close();
                             }
-                        }
-                        for label in root_menu(r, running) {
-                            if label == "删除索引…" {
-                                if delete_index_available(r)
-                                    && ui
-                                        .button(RichText::new(label).color(theme.danger))
-                                        .clicked()
-                                {
-                                    actions.push(MgrAction::DeleteIndexRoot(r.id));
+                            for label in root_menu(r, running) {
+                                if label == "删除索引…" {
+                                    if delete_index_available(r)
+                                        && ui
+                                            .button(RichText::new(label).color(theme.danger))
+                                            .clicked()
+                                    {
+                                        actions.push(MgrAction::DeleteIndexRoot(r.id));
+                                        ui.close();
+                                    }
+                                    continue;
+                                }
+                                if ui.button(label).clicked() {
+                                    if let Some(a) = root_menu_action(label, r.id) {
+                                        actions.push(a);
+                                    }
                                     ui.close();
                                 }
-                                continue;
                             }
-                            if ui.button(label).clicked() {
-                                if let Some(a) = root_menu_action(label, r.id) {
-                                    actions.push(a);
-                                }
-                                ui.close();
-                            }
-                        }
+                        });
                     });
                     if let Some(primary) = root_primary_label(r, running) {
                         let task_id = running_task.map(|t| t.task_id).filter(|id| *id != 0);
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new(primary).size(11.5).color(theme.selected),
-                                )
-                                .frame(false),
-                            )
-                            .clicked()
+                        let color = if primary == "暂停" {
+                            theme.warn
+                        } else {
+                            theme.accent_ink
+                        };
+                        if link_button(ui, theme, primary, color, 11.5)
                             && let Some(a) = root_primary_action(r, running, task_id)
                         {
                             actions.push(a);
@@ -1751,8 +2051,14 @@ fn folders_table(
             let sel = theme.selected;
             ui.painter().rect_filled(
                 row.response.rect.expand2(egui::vec2(8.0, 2.0)),
-                8.0,
-                Color32::from_rgba_unmultiplied(sel.r(), sel.g(), sel.b(), 18),
+                10.0,
+                tint(sel, 16),
+            );
+            ui.painter().rect_stroke(
+                row.response.rect.expand2(egui::vec2(8.0, 2.0)),
+                10.0,
+                egui::Stroke::new(1.0, tint(sel, 72)),
+                egui::StrokeKind::Inside,
             );
             ui.scroll_to_rect(row.response.rect, Some(egui::Align::Center));
         }
@@ -1760,10 +2066,10 @@ fn folders_table(
         if idx + 1 < snap.roots.len() {
             ui.painter().hline(
                 row.response.rect.x_range(),
-                row.response.rect.bottom() + 6.0,
-                egui::Stroke::new(1.0, theme.hairline.gamma_multiply(0.6)),
+                row.response.rect.bottom() + 8.0,
+                egui::Stroke::new(1.0, theme.hairline),
             );
-            ui.add_space(7.0);
+            ui.add_space(9.0);
         }
     }
 }
@@ -1771,35 +2077,134 @@ fn folders_table(
 fn exclusions_tab(ui: &mut Ui, theme: &Theme, snap: &MgmtSnapshot, actions: &mut Vec<MgrAction>) {
     let (any, any_stale) = exclusion_bulk_state(&snap.exclusions);
     if !any {
-        ui.label(RichText::new("没有已关闭的子目录").color(theme.text_secondary));
+        ui.label(
+            RichText::new("没有已关闭的子目录")
+                .size(11.5)
+                .color(theme.text_secondary),
+        );
         return;
     }
+    // 原型 `.kv-2` 上方的一行批量动作（链接样式）
     ui.horizontal(|ui| {
-        // 批量恢复与清理失效项（§4.1 第三行）。
-        // 无失效项时**一个**禁用按钮（不是两个同名按钮）——源码里那两个同名
-        // 控件的其中一个根本不读点击，是历史遗留，不是设计目标（`IDX-A-EXCL`）。
-        if ui.button("全部恢复").clicked() {
+        if link_button(ui, theme, "全部恢复", theme.accent_ink, 11.5) {
             for e in &snap.exclusions {
                 actions.push(MgrAction::RestoreExclusion(e.id));
             }
         }
-        if ui
-            .add_enabled(any_stale, egui::Button::new("清理失效项"))
-            .clicked()
-        {
+        ui.add_space(12.0);
+        let color = if any_stale {
+            theme.text_secondary
+        } else {
+            theme.text_disabled
+        };
+        let prune = ui.add_enabled(
+            any_stale,
+            egui::Button::new(RichText::new("清理失效项").size(11.5).color(color))
+                .frame(false)
+                .min_size(egui::vec2(0.0, 18.0)),
+        );
+        if prune.clicked() {
             actions.push(MgrAction::PruneStaleExclusions);
         }
     });
+    ui.add_space(8.0);
+
+    // 表头：子目录 52% / 状态 22% / 操作 26%
+    let w = ui.available_width();
+    let c_path = w * 0.52;
+    let c_state = w * 0.22;
+    let head = |ui: &mut Ui, text: &str, w: f32| {
+        ui.allocate_ui_with_layout(
+            egui::vec2(w, 16.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_width(w);
+                ui.label(
+                    RichText::new(text)
+                        .size(10.5)
+                        .strong()
+                        .color(theme.text_disabled),
+                );
+            },
+        );
+    };
+    ui.horizontal(|ui| {
+        head(ui, "子目录", c_path);
+        head(ui, "状态", c_state);
+        ui.allocate_ui_with_layout(
+            egui::vec2(w - c_path - c_state, 16.0),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                ui.label(
+                    RichText::new("操作")
+                        .size(10.5)
+                        .strong()
+                        .color(theme.text_disabled),
+                );
+            },
+        );
+    });
+    let hr = ui.available_rect_before_wrap();
+    ui.painter()
+        .hline(hr.x_range(), hr.top(), egui::Stroke::new(1.0, theme.separator));
+    ui.add_space(4.0);
     for e in &snap.exclusions {
-        ui.horizontal(|ui| {
-            ui.label(&e.path);
-            if e.path_missing {
-                ui.label(RichText::new("已失效").size(11.0).color(theme.warn));
-            }
-            if ui.button("恢复").clicked() {
-                actions.push(MgrAction::RestoreExclusion(e.id));
-            }
+        let row = ui.horizontal(|ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(c_path, 40.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_min_width(c_path);
+                    ui.vertical(|ui| {
+                        let name = std::path::Path::new(&e.path)
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| e.path.clone());
+                        ui.label(
+                            RichText::new(name)
+                                .size(12.0)
+                                .color(theme.text_primary),
+                        );
+                        ui.add_space(2.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&e.path)
+                                    .size(10.5)
+                                    .color(theme.text_disabled),
+                            )
+                            .truncate(),
+                        );
+                    });
+                },
+            );
+            ui.allocate_ui_with_layout(
+                egui::vec2(c_state, 40.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_min_width(c_state);
+                    if e.path_missing {
+                        status_chip(ui, theme, "已失效", theme.warn);
+                    } else {
+                        status_chip(ui, theme, "已关闭", theme.text_disabled);
+                    }
+                },
+            );
+            ui.allocate_ui_with_layout(
+                egui::vec2(w - c_path - c_state, 40.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    if link_button(ui, theme, "恢复索引", theme.accent_ink, 11.5) {
+                        actions.push(MgrAction::RestoreExclusion(e.id));
+                    }
+                },
+            );
         });
+        ui.painter().hline(
+            row.response.rect.x_range(),
+            row.response.rect.bottom() + 4.0,
+            egui::Stroke::new(1.0, theme.hairline),
+        );
+        ui.add_space(5.0);
     }
 }
 
@@ -1812,24 +2217,72 @@ fn storage_tab(
     confirm: &mut Confirm,
 ) {
     let s = &snap.storage;
-    section(ui, theme, "占用");
-    row(ui, theme, "索引库文件", &human_bytes(s.db_bytes));
-    row(ui, theme, "WAL", &human_bytes(s.wal_bytes));
-    row(
-        ui,
-        theme,
-        "缩略图",
-        // 未算完必须说「计算中」，**不能显示 0**：0 会被读成「我没缩略图」，
-        // 而真相只是后台线程还没跑完（冷缓存下要 1 秒）。
-        &if s.thumb_stats_known {
-            format!("{} 条 · {}", s.thumb_count, human_bytes(s.thumb_bytes))
-        } else {
-            "计算中…".to_string()
-        },
-    );
-    row(ui, theme, "照片", &format!("{} 张", s.photo_count));
+    // 原型 `.kv`：两列成对排布（左列 key，右列 value），行距 7。
+    let items: Vec<(String, String)> = vec![
+        (
+            "索引库文件".to_string(),
+            format!(
+                "{}（WAL {}）",
+                human_bytes(s.db_bytes),
+                human_bytes(s.wal_bytes)
+            ),
+        ),
+        (
+            "缩略图".to_string(),
+            // 未算完必须说「计算中」，**不能显示 0**：0 会被读成「我没缩略图」，
+            // 而真相只是后台线程还没跑完（冷缓存下要 1 秒）。
+            if s.thumb_stats_known {
+                format!(
+                    "{} 条 · {}",
+                    group_thousands(s.thumb_count),
+                    human_bytes(s.thumb_bytes)
+                )
+            } else {
+                "计算中…".to_string()
+            },
+        ),
+        (
+            "照片记录".to_string(),
+            format!("{} 张", group_thousands(s.photo_count)),
+        ),
+        (
+            "运行日志".to_string(),
+            "~/Library/Logs/app.openpicasa".to_string(),
+        ),
+    ];
+    let cols = 2;
+    let cell_w = ui.available_width() / cols as f32;
+    for chunk in items.chunks(cols) {
+        ui.horizontal(|ui| {
+            for (k, v) in chunk {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(cell_w, 18.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_min_width(cell_w);
+                        ui.label(RichText::new(k).size(11.5).color(theme.text_secondary));
+                        ui.add_space(6.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(v).size(11.5).color(theme.text_primary),
+                            )
+                            .truncate(),
+                        );
+                    },
+                );
+            }
+        });
+        ui.add_space(4.0);
+    }
 
-    section(ui, theme, "按根目录分布");
+    ui.add_space(8.0);
+    ui.label(
+        RichText::new("按根目录分布")
+            .size(11.5)
+            .strong()
+            .color(theme.text_secondary),
+    );
+    ui.add_space(4.0);
     if s.by_root.is_empty() {
         // B4′：统计还没回来时也不能给一块空白。用快照里已有的根先占行，
         // 值明确写「计算中…」，算完后由 `apply_storage` 换成真实字节数。
@@ -1851,33 +2304,44 @@ fn storage_tab(
         }
     } else {
         for (path, bytes) in &s.by_root {
-            row(ui, theme, path, &human_bytes(*bytes));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(path).size(11.5).color(theme.text_secondary));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(human_bytes(*bytes))
+                            .size(11.5)
+                            .color(theme.text_primary),
+                    );
+                });
+            });
+            ui.add_space(2.0);
         }
     }
 
-    section(ui, theme, "操作");
+    ui.add_space(10.0);
     ui.horizontal(|ui| {
-        if ui.button("清理缩略图").clicked() {
+        if tool_button(ui, theme, "清理缩略图…", None, false) {
             *confirm = Confirm::ClearThumbs;
         }
-        if ui.button("VACUUM").clicked() {
+        if tool_button(ui, theme, "VACUUM", None, false) {
             actions.push(MgrAction::Vacuum);
         }
-        if ui
-            .button("清空运行日志")
-            .on_hover_text(
-                "清空 ~/Library/Logs/app.openpicasa/openpicasa.log（不影响索引库与任务历史）",
-            )
-            .clicked()
-        {
+        if tool_button(ui, theme, "清空运行日志…", None, false) {
             *confirm = Confirm::ClearRunLog;
         }
-        if ui.button("导出诊断日志").clicked() {
+        if tool_button(ui, theme, "导出诊断日志", None, false) {
             actions.push(MgrAction::ExportDiagLog);
         }
     });
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new("清理缩略图不影响照片与原图；清空日志只删 ~/Library/Logs/app.openpicasa/openpicasa.log。")
+            .size(10.5)
+            .color(theme.text_disabled),
+    );
     // PERF-18：帧时间直方图开关
-    ui.checkbox(frame_stats, "显示帧时间直方图（p50/p95/p99/max）");
+    ui.add_space(4.0);
+    ui.checkbox(frame_stats, RichText::new("显示帧时间直方图（p50/p95/p99/max）").size(11.0));
 }
 
 fn confirm_dialog(
@@ -2073,7 +2537,7 @@ fn import_export_tab(
     ui.horizontal(|ui| {
         ui.checkbox(&mut io.export_with_thumbs, "包含缩略图（生成索引包）");
     });
-    if ui.button("导出索引文件…").clicked() {
+    if tool_button(ui, theme, "导出索引文件…", Some(crate::icons::Icon::Share), true) {
         actions.push(MgrAction::ExportIndex {
             with_thumbs: io.export_with_thumbs,
         });
@@ -2100,7 +2564,7 @@ fn import_export_tab(
                     .color(theme.text_secondary)
                     .size(10.5),
             );
-            if ui.button(reveal_label()).clicked() {
+            if link_button(ui, theme, reveal_label(), theme.accent_ink, 11.5) {
                 actions.push(MgrAction::RevealBackup);
             }
         });
@@ -2113,7 +2577,7 @@ fn import_export_tab(
             .color(theme.text_secondary)
             .size(11.5),
     );
-    if ui.button("选择索引文件…").clicked() {
+    if tool_button(ui, theme, "选择索引文件…", Some(crate::icons::Icon::Import), false) {
         actions.push(MgrAction::PickImportFile);
     }
 
@@ -2372,10 +2836,7 @@ fn import_step_strategy(ui: &mut Ui, theme: &Theme, io: &mut IoUi, actions: &mut
     ui.checkbox(&mut io.understood, "我已了解上述影响范围");
     ui.horizontal(|ui| {
         let enabled = io.understood && io.state != IoState::Running;
-        if ui
-            .add_enabled(enabled, egui::Button::new("开始导入"))
-            .clicked()
-        {
+        if action_button_h(ui, theme, "开始导入", None, true, 30.0, enabled) {
             actions.push(MgrAction::StartImport);
             io.import_step = ImportStep::Execute;
         }
