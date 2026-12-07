@@ -40,6 +40,9 @@ pub struct Capture {
     /// `OPENPICASA_SCREENSHOT_INDEX_MGR=1`：截图前打开索引管理（M7 S3 对拍用）。
     index_mgr: bool,
     index_mgr_opened: bool,
+    /// `OPENPICASA_SCREENSHOT_PROGRESS=1`：截图前打开索引进度浮窗（M7 S6 对拍用）。
+    progress: bool,
+    progress_opened: bool,
 }
 
 impl Capture {
@@ -59,6 +62,9 @@ impl Capture {
         let index_mgr = std::env::var("OPENPICASA_SCREENSHOT_INDEX_MGR")
             .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
             .unwrap_or(false);
+        let progress = std::env::var("OPENPICASA_SCREENSHOT_PROGRESS")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
         Some(Self {
             path: PathBuf::from(path),
             warmup,
@@ -70,6 +76,8 @@ impl Capture {
             settings_opened: false,
             index_mgr,
             index_mgr_opened: false,
+            progress,
+            progress_opened: false,
         })
     }
 
@@ -94,6 +102,15 @@ impl Capture {
     }
 
     /// 截图模式是否要先打开索引管理（只返回一次）。
+    /// 截图模式是否要先打开索引进度浮窗（只返回一次）。
+    pub fn take_progress_request(&mut self) -> bool {
+        if self.progress && !self.progress_opened {
+            self.progress_opened = true;
+            return true;
+        }
+        false
+    }
+
     pub fn take_index_mgr_request(&mut self) -> bool {
         if self.index_mgr && !self.index_mgr_opened {
             self.index_mgr_opened = true;

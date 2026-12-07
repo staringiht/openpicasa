@@ -5787,21 +5787,32 @@ impl OpenPicasaApp {
             let mut open = true;
             let mut pending: Option<String> = None;
             let mut cancel = false;
+            // M7 S6：卡片化改名弹窗（标题 + 输入框 + 右对齐按钮）。
             egui::Window::new("相册改名")
-                .open(&mut open)
+                .id(egui::Id::unique("m7-rename-album"))
+                .title_bar(false)
+                .frame(confirm_frame(&ctx, &theme))
                 .collapsible(false)
                 .resizable(false)
                 .order(egui::Order::Foreground)
+                .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
                 .show(&ctx, |ui| {
-                    ui.text_edit_singleline(&mut self.rename_album_buf);
-                    ui.horizontal(|ui| {
-                        if ui.button("保存").clicked() {
-                            pending = Some(self.rename_album_buf.trim().to_string());
-                        }
-                        if ui.button("取消").clicked() {
-                            cancel = true;
-                        }
-                    });
+                    ui.set_min_width(400.0);
+                    confirm_title(ui, &theme, &format!("重命名相册「{old_name}」"));
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut self.rename_album_buf)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("相册名称"),
+                    );
+                    resp.request_focus();
+                    ui.add_space(14.0);
+                    let (go, no) = confirm_footer(ui, &theme, "保存", false);
+                    if go {
+                        pending = Some(self.rename_album_buf.trim().to_string());
+                    }
+                    if no {
+                        cancel = true;
+                    }
                 });
             if let Some(new_name) = pending {
                 if !new_item_name_valid(&new_name) {
@@ -5831,24 +5842,30 @@ impl OpenPicasaApp {
             let mut open = true;
             let mut confirm = false;
             let mut cancel = false;
+            // M7 S6：与索引删除确认同一套卡片语言。
             egui::Window::new("删除相册？")
+                .id(egui::Id::unique("m7-confirm-album"))
+                .title_bar(false)
+                .frame(confirm_frame(&ctx, &theme))
                 .collapsible(false)
                 .resizable(false)
                 .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
-                .open(&mut open)
                 .show(&ctx, |ui| {
-                    ui.label(format!(
-                        "删除相册「{name}」？\n\n只解除相册关联，不会删除照片文件。取消零副作用。"
-                    ));
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("取消").clicked() {
-                            cancel = true;
-                        }
-                        if ui.button("删除").clicked() {
-                            confirm = true;
-                        }
-                    });
+                    ui.set_min_width(400.0);
+                    confirm_title(ui, &theme, &format!("删除相册「{name}」？"));
+                    ui.label(
+                        RichText::new("只解除相册关联，不会删除照片文件。取消零副作用。")
+                            .size(12.0)
+                            .color(theme.text_secondary),
+                    );
+                    ui.add_space(14.0);
+                    let (go, no) = confirm_footer(ui, &theme, "删除", true);
+                    if go {
+                        confirm = true;
+                    }
+                    if no {
+                        cancel = true;
+                    }
                 });
             if confirm {
                 if let Some(id) = album_id_by_name(&self.sidebar_album_ids, &name) {
@@ -7587,6 +7604,12 @@ impl eframe::App for OpenPicasaApp {
             && cap.take_index_mgr_request()
         {
             self.index_mgr.open = true;
+        }
+        // 调试：`OPENPICASA_SCREENSHOT_PROGRESS=1` 直接摆出索引进度浮窗（M7 S6 对拍）。
+        if let Some(cap) = &mut self.capture
+            && cap.take_progress_request()
+        {
+            self.progress.open_panel();
         }
         // 调试：`OPENPICASA_SCREENSHOT_CONFIRM=delete` 直接把「删除索引」确认卡摆出来，
         // 用来对拍原型 S6（正常入口是关注文件夹行里的 ⋯ → 删除索引）。

@@ -420,18 +420,52 @@ impl IndexProgressUi {
         let mut add_folder = false;
         let mut ask_delete = false;
 
+        // 原型 S6 语言：无标题条卡片（26 圆角、18 内边距、发丝边），
+        // 顶部自绘一行「索引进度 + 圆形关闭」，与索引管理/确认卡同一套。
+        let frame = egui::Frame::window(&ctx.style_of(if theme.dark {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        }))
+        .fill(theme.menu_bg)
+        .stroke(Stroke::new(1.0, theme.hairline))
+        .corner_radius(theme.radius_card)
+        .inner_margin(egui::Margin::same(18));
         egui::Window::new("索引进度")
             .id(egui::Id::unique("index-progress-panel"))
-            .open(&mut open)
+            .title_bar(false)
+            .frame(frame)
             .collapsible(false)
             .resizable(false)
-            .default_width(440.0)
+            .default_width(444.0)
             .default_pos(pos2(
-                (ctx.content_rect().right() - 470.0).max(40.0),
-                Metrics::TOOLBAR_H + 42.0,
+                (ctx.content_rect().right() - 474.0).max(40.0),
+                Metrics::TOOLBAR_H + 18.0,
             ))
             .show(ctx, |ui| {
-                ui.set_width(430.0);
+                ui.set_width(408.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("索引进度")
+                            .size(13.0)
+                            .strong()
+                            .color(theme.text_primary),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let r = ui.add(
+                            egui::Button::new(RichText::new("×").size(13.0))
+                                .fill(Color32::TRANSPARENT)
+                                .stroke(Stroke::NONE)
+                                .corner_radius(egui::CornerRadius::same(14)),
+                        );
+                        if r.clicked() {
+                            self.panel_open = false;
+                            open = false;
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                ui.separator();
                 if snap.tasks.is_empty() {
                     // M2-FD-44：明确空态，不显示空白列表、不留骨架、不出"未知错误"
                     ui.add_space(6.0);
@@ -447,7 +481,7 @@ impl IndexProgressUi {
                             .color(theme.text_secondary),
                     );
                     ui.add_space(8.0);
-                    if ui.button("添加关注文件夹").clicked() {
+                    if card_button(ui, theme, "添加关注文件夹", true) {
                         add_folder = true;
                     }
                     // 没有任务 ≠ 没有索引数据：上次扫完、任务被清空之后，
@@ -644,20 +678,20 @@ impl IndexProgressUi {
                 ui.horizontal(|ui| {
                     // 暂停/继续：只有真的在跑（或有任务）时才给，空闲时按了没意义
                     if paused {
-                        if ui.button("继续索引").clicked() {
+                        if card_button(ui, theme, "继续索引", true) {
                             action = Some(ProgressAction::ResumeIndex);
                         }
                     } else if (snap.running() || !snap.tasks.is_empty())
-                        && ui.button("暂停索引").clicked()
+                        && card_button(ui, theme, "暂停索引", false)
                     {
                         action = Some(ProgressAction::PauseIndex);
                     }
-                    if snap.has_failures() && ui.button("全部重试").clicked() {
+                    if snap.has_failures() && card_button(ui, theme, "全部重试", false) {
                         retry_all = true;
                     }
                     // M2.2 §2.6：弹框保留，但加一个去索引管理页的链接——
                     // 「暂停/删除」这类操作已经搬到那边了，用户从弹框必须能过去。
-                    if ui.button("打开索引管理").clicked() {
+                    if card_button(ui, theme, "打开索引管理", false) {
                         action = Some(ProgressAction::OpenManager);
                     }
                     // 放最右：破坏性操作不跟常用按钮挨着
@@ -674,7 +708,7 @@ impl IndexProgressUi {
                         {
                             ask_delete = true;
                         }
-                        if ui.button("关闭").clicked() {
+                        if card_button(ui, theme, "关闭", false) {
                             self.panel_open = false;
                         }
                     });
@@ -787,6 +821,22 @@ fn state_color(state: IndexState, theme: &Theme) -> Color32 {
 
 /// 进度条。`frac == None` 是**不确定态**（扫描阶段），画一条来回扫动的块，
 /// 绝不用固定的 0% / 100% 冒充（`04` §3.3）。
+/// 卡片语言的 30 高按钮（原型 `.btn`：8 圆角、11.5 字；主按钮用强调底白字）。
+fn card_button(ui: &mut Ui, theme: &Theme, label: &str, primary: bool) -> bool {
+    let (fill, fg) = if primary {
+        (theme.selected, Color32::WHITE)
+    } else {
+        (theme.chip_bg, theme.text_primary)
+    };
+    ui.add(
+        egui::Button::new(RichText::new(label).size(11.5).color(fg))
+            .fill(fill)
+            .corner_radius(egui::CornerRadius::same(8))
+            .min_size(egui::vec2(0.0, 30.0)),
+    )
+    .clicked()
+}
+
 fn progress_bar(ui: &mut Ui, frac: Option<f32>, theme: &Theme, time: f64) {
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(w, 6.0), Sense::hover());
