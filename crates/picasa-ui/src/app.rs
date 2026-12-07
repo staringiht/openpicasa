@@ -5782,7 +5782,6 @@ impl OpenPicasaApp {
 
         // M4.2 `M42-UI-05`：相册改名（行内输入窗口）。
         if let Some(old_name) = self.rename_album.clone() {
-            let mut open = true;
             let mut pending: Option<String> = None;
             let mut cancel = false;
             // M7 S6：卡片化改名弹窗（标题 + 输入框 + 右对齐按钮）。
@@ -5830,14 +5829,13 @@ impl OpenPicasaApp {
                     self.lib.toast = Some(("找不到该相册，请刷新后重试".into(), 3.0));
                 }
             }
-            if cancel || !open {
+            if cancel {
                 self.rename_album = None;
             }
         }
 
         // M4.2 `M42-UI-05`：删除相册二次确认（只解除关联，不删照片文件）。
         if let Some(name) = self.confirm_delete_album.clone() {
-            let mut open = true;
             let mut confirm = false;
             let mut cancel = false;
             // M7 S6：与索引删除确认同一套卡片语言。
@@ -5882,7 +5880,7 @@ impl OpenPicasaApp {
                 }
                 self.confirm_delete_album = None;
             }
-            if cancel || !open {
+            if cancel {
                 self.confirm_delete_album = None;
             }
         }

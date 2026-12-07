@@ -747,26 +747,6 @@ pub fn visible_tasks(snap: &MgmtSnapshot) -> Vec<&TaskView> {
     out
 }
 
-/// 「删除索引」按钮的唯一构造点。
-///
-/// m10756 起这是**彻底删除**：确认后连 `roots` 行一起删，索引管理里不再留空壳，
-/// 所以不需要第二个「彻底删除」按钮——两个按钮一个留空壳一个删干净，
-/// 用户反而要在两个都叫「删除」的东西之间做选择。
-///
-/// 抽出来是因为有**两个**绘制位置：正常行底部的按钮区，和「索引已移除」
-/// 那一行的早退分支（它在到达底部按钮区之前就 `return` 了）。
-/// 文案与 hover 提示只有一份，才不会出现两个位置承诺不一致——这个操作
-/// 不可逆，承诺必须处处相同。
-fn delete_index_button(ui: &mut Ui, id: i64, actions: &mut Vec<MgrAction>) {
-    if ui
-        .button("删除索引")
-        .on_hover_text("彻底删除该根的索引与缩略图，并从索引管理里移除这一行（原图不动、不能撤销）")
-        .clicked()
-    {
-        actions.push(MgrAction::DeleteIndexRoot(id));
-    }
-}
-
 /// 「关注文件夹」每张卡片的按钮表（`IDX-A-BTNS` / `IDX-A-REMOVED` / `AC-IDX-ROOTS`）。
 ///
 /// 四种状态四套按钮，**不能互相借**：
@@ -2356,7 +2336,7 @@ fn confirm_dialog(
         return;
     }
     let dangerous = matches!(confirm, Confirm::DeleteIndex { .. });
-    let mut open = true;
+    let open = true;
     let frame = egui::Frame::window(&ctx.style_of(if theme.dark {
         egui::Theme::Dark
     } else {
