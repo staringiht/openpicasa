@@ -77,6 +77,7 @@ pub fn show(
         return None;
     }
     let mut action = None;
+    // `window_open` 只是「本帧的举起状态」：关闭必须写回 `*open`，否则下一帧又画出来。
     let mut window_open = *open;
     // M7-UI-03：无标题条卡片，与索引管理、主界面同一套圆角/内边距/字号。
     let frame = egui::Frame::window(&ctx.style_of(if theme.dark {
@@ -211,6 +212,10 @@ pub fn show(
             setrow(ui, theme, "版本", VERSION_LINE, |_ui| {});
             ui.add_space(2.0);
         });
+    // M7：关闭是**写回**，不是本帧局部变量——上一版忘了写回，按钮点了没反应。
+    if !window_open {
+        *open = false;
+    }
     action
 }
 
@@ -349,6 +354,70 @@ fn tool_button(ui: &mut egui::Ui, theme: &Theme, label: &str, primary: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 回归（真点击）：窗口右上角的圆形关闭必须真的关掉窗口。
+    #[test]
+    fn settings_close_button_actually_closes_the_window() {
+        use eframe::egui::{self, Event, PointerButton};
+        let ctx = egui::Context::default();
+        let raw = |events: Vec<Event>| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1162.0, 760.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut open = true;
+        let theme = Theme::light();
+        // 第一帧：先把窗口画出来、量到它的矩形。
+        // 两帧暖机：字体/行高稳定后窗口高度才定，锚点居中会带动位置。
+        for _ in 0..2 {
+            let mut out = ctx.run_pass(raw(vec![]), |ctx| {
+                crate::settings::show(ctx, &theme, Appearance::System, false, &mut open);
+            });
+            out.textures_delta.clear();
+        }
+        let rect = ctx
+            .memory(|m| m.area_rect(egui::Id::unique("m5-settings")))
+            .expect("设置窗口应当已经画出并登记了矩形");
+        // 关闭钮 = 右内边距 24 + 28 圆钮的中心。
+        let pos = egui::pos2(rect.right() - 24.0 - 14.0, rect.top() + 24.0 + 14.0);
+        let press = vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            },
+        ];
+        let release = vec![Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        }];
+        let mut out = ctx.run_pass(raw(press), |ctx| {
+            crate::settings::show(ctx, &theme, Appearance::System, false, &mut open);
+        });
+        out.textures_delta.clear();
+        let mut out = ctx.run_pass(raw(release), |ctx| {
+            crate::settings::show(ctx, &theme, Appearance::System, false, &mut open);
+        });
+        out.textures_delta.clear();
+        assert!(!open, "点右上角关闭后 open 必须变 false");
+    }
+
+    /// 回归：关闭按钮必须**写回** `open`——曾经只改本帧局部量，点了没反应。
+    #[test]
+    fn settings_close_button_writes_back_to_open() {
+        let src = include_str!("settings.rs");
+        assert!(
+            src.contains("if !window_open {\n        *open = false;"),
+            "关闭状态必须写回 `*open`，否则窗口关不掉"
+        );
+    }
 
     /// `M5-IA-04` / `AC-IA-MORE`：设置壳必须有「打开索引管理」与同源「图库来源」
     /// 入口；页内不得出现「演示与数据」。
