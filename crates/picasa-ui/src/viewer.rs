@@ -1097,16 +1097,9 @@ pub fn show(
         ui.scope_id().with("viewer-canvas"),
         Sense::click_and_drag(),
     );
-    // 解锁后右图自己能拖：指针在右窗格时，拖动归右图，主图不再跟着动。
-    let over_compare = lay.compare_pane.is_some_and(|r| {
-        !viewer.compare_sync && viewer.compare_active(photos.len()) && r.contains(
-            ui.input(|i| i.pointer.interact_pos()).unwrap_or(pos2(0.0, 0.0)),
-        )
-    });
-    if canvas_resp.dragged() && viewer.zoom > fit * 1.01 && !over_compare {
-        viewer.pan += canvas_resp.drag_delta();
-        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-    }
+    // 解锁后右图自己能拖。拖动归属看「是从哪按下的」：按下在右窗格就一路归右图，
+    // 即使指针中途滑出窗格也不抢主图的平移。
+    let mut cmp_dragging = false;
     if let Some(cr) = lay
         .compare_pane
         .filter(|_| !viewer.compare_sync && viewer.compare_active(photos.len()))
@@ -1117,9 +1110,19 @@ pub fn show(
             Sense::click_and_drag(),
         );
         if cmp_resp.dragged() && viewer.compare_rel > 1.01 {
+            cmp_dragging = true;
             viewer.compare_pan += cmp_resp.drag_delta();
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         }
+    }
+    let over_compare = lay.compare_pane.is_some_and(|r| {
+        !viewer.compare_sync
+            && viewer.compare_active(photos.len())
+            && r.contains(ui.input(|i| i.pointer.press_origin()).unwrap_or(pos2(0.0, 0.0)))
+    });
+    if canvas_resp.dragged() && viewer.zoom > fit * 1.01 && !over_compare && !cmp_dragging {
+        viewer.pan += canvas_resp.drag_delta();
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
     }
 
     // ---- 左右翻页热区（端点不画箭头） ----
