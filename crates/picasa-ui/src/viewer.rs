@@ -2380,16 +2380,6 @@ fn compare_badge(
     painter.galley(rect.min + vec2(7.0, 3.0), galley, ink);
 }
 
-/// 顶栏的小图标按钮。`label` 为 `None` 时只画图标（原型 `.ib` 的纯图标按钮，
-/// 如「显示位置」），否则图标在左、文字在右。
-#[allow(clippy::too_many_arguments)]
-
-/// 缩放轨道里的单元格：激活态是**白色胶囊**（原型里「适合」的选中形状），
-/// 未激活时透明、悬停给一点浅底。
-#[allow(clippy::too_many_arguments)]
-
-#[allow(clippy::too_many_arguments)]
-
 /// `object-fit: cover` 的 UV 子矩形：保持图片比例、按目标框**裁切**而不是内缩。
 pub(crate) fn cover_uv(outer: Rect, tex: Vec2) -> Rect {
     let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
