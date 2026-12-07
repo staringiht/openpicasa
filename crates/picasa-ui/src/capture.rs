@@ -40,6 +40,11 @@ pub struct Capture {
     /// `OPENPICASA_SCREENSHOT_INDEX_MGR=1`：截图前打开索引管理（M7 S3 对拍用）。
     index_mgr: bool,
     index_mgr_opened: bool,
+    /// `OPENPICASA_SCREENSHOT_COMPARE=1`：截图前打开并排比较；
+    /// `OPENPICASA_SCREENSHOT_COMPARE_ZOOM=<倍数>` 同时解锁并把右图设到该倍数。
+    compare: bool,
+    compare_zoom: Option<f32>,
+    compare_taken: bool,
     /// `OPENPICASA_SCREENSHOT_PROGRESS=1`：截图前打开索引进度浮窗（M7 S6 对拍用）。
     progress: bool,
     progress_opened: bool,
@@ -62,6 +67,12 @@ impl Capture {
         let index_mgr = std::env::var("OPENPICASA_SCREENSHOT_INDEX_MGR")
             .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
             .unwrap_or(false);
+        let compare = std::env::var("OPENPICASA_SCREENSHOT_COMPARE")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+        let compare_zoom = std::env::var("OPENPICASA_SCREENSHOT_COMPARE_ZOOM")
+            .ok()
+            .and_then(|s| s.parse::<f32>().ok());
         let progress = std::env::var("OPENPICASA_SCREENSHOT_PROGRESS")
             .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
             .unwrap_or(false);
@@ -76,6 +87,9 @@ impl Capture {
             settings_opened: false,
             index_mgr,
             index_mgr_opened: false,
+            compare,
+            compare_zoom,
+            compare_taken: false,
             progress,
             progress_opened: false,
         })
@@ -88,6 +102,15 @@ impl Capture {
         {
             self.viewer_opened = true;
             return Some(i);
+        }
+        None
+    }
+
+    /// 截图模式是否要先打开并排比较（只返回一次；`Some(None)` = 上锁状态）。
+    pub fn take_compare_request(&mut self) -> Option<Option<f32>> {
+        if self.compare && !self.compare_taken {
+            self.compare_taken = true;
+            return Some(self.compare_zoom);
         }
         None
     }

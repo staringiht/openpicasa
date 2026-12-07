@@ -468,6 +468,13 @@ pub struct Viewer {
     /// 用户裁决（2026-11-29）「默认锁上」；解锁只在本次会话内保留，
     /// 不写进偏好（S8 裁决记录）。
     pub compare_sync: bool,
+    /// 解锁后**右图自己的**缩放倍数（相对右窗格适屏，1.0 = 适屏）。
+    ///
+    /// 上锁时这个值不参与绘制（右图跟随主图）；解锁那一下会把当前主图的
+    /// 「相对倍数 + 平移」继承过来，避免一按就跳回适屏。
+    pub compare_rel: f32,
+    /// 解锁后右图自己的像素平移。
+    pub compare_pan: Vec2,
     /// M6 P1 S14：幻灯片播放中（全屏黑底、隐藏一切控件、按秒自动翻页）。
     pub slideshow: bool,
     /// 幻灯片是否暂停（暂停时 HUD 常显）。
@@ -514,6 +521,8 @@ impl Viewer {
             compare_tex: None,
             compare_requested: None,
             compare_sync: true,
+            compare_rel: 1.0,
+            compare_pan: Vec2::ZERO,
             slideshow: false,
             slideshow_paused: false,
             slideshow_secs: 5.0,
@@ -574,6 +583,9 @@ impl Viewer {
         self.histogram = None;
         self.compare_tex = None;
         self.compare_requested = None;
+        // 换页后右图恢复到适屏；否则上一张的放大倍数会带到下一张。
+        self.compare_rel = 1.0;
+        self.compare_pan = Vec2::ZERO;
         self.tags.clear();
         self.tags_for = None;
         self.caption_text.clear();
@@ -589,6 +601,15 @@ impl Viewer {
         self.zoom = (self.zoom / 1.25).max(ZOOM_MIN);
         self.fit_pending = false;
         self.user_zoomed = true;
+    }
+
+    /// 解锁右图：把主图当前的「相对倍数 + 平移」变成右图的起点。
+    ///
+    /// 不这么做的话，主图放大到 3× 时一解锁，右图会瞬间缩回适屏，视野跳变。
+    pub fn unlock_compare(&mut self, main_fit: f32) {
+        let rel = self.zoom / main_fit.max(1e-6);
+        self.compare_rel = rel.clamp(ZOOM_MIN, ZOOM_MAX);
+        self.compare_pan = self.pan;
     }
 
     /// PageDown：下一帧按「适合窗口」重新计算。
@@ -964,15 +985,13 @@ pub fn show(
             // M6 P1 S8：同步时用「相对适屏的倍数」跟随主图 —— 两边都在「适合」时
             // 各自适屏，主图放大到 2×，右图也跟着 2×，平移量按像素直接跟。
             // 解锁时退回原来的「永远适屏」。
-            let crect = compare_rect(
-                viewer.compare_sync,
-                viewer.zoom,
-                fit_zoom(pane, iw, ih, theme),
-                right,
-                *csize,
-                viewer.pan,
-                theme,
-            );
+            // 上锁：右图与主图共用「相对倍数 + 平移」；解锁：用右图自己的。
+            let (crel, cpan) = if viewer.compare_sync {
+                (viewer.zoom / fit_zoom(pane, iw, ih, theme).max(1e-6), viewer.pan)
+            } else {
+                (viewer.compare_rel, viewer.compare_pan)
+            };
+            let crect = compare_rect(crel, cpan, right, *csize);
             right_painter.add(photo_shadow.as_shape(crect, photo_r));
             paint_rounded_image(&right_painter, tex.id(), crect, photo_r, full_uv);
             if let Some(next) = photos.get(viewer.index + 1) {
@@ -1028,6 +1047,10 @@ pub fn show(
             let lock_rect = Rect::from_center_size(lock_c, Vec2::splat(lock_r * 2.0));
             let lock_resp = ui.interact(lock_rect, ui.scope_id().with("cmp-sync"), Sense::click());
             if lock_resp.clicked() {
+                // 解锁这一下先继承主图视野，再由 app 层翻 `compare_sync`。
+                if viewer.compare_sync {
+                    viewer.unlock_compare(fit);
+                }
                 action = Some(ViewerAction::ToggleCompareSync);
             }
             let on = viewer.compare_sync;
@@ -1061,9 +1084,9 @@ pub fn show(
             }
             painter.add(egui::Shape::line(pts, Stroke::new(1.6, ink)));
             lock_resp.clone().on_hover_text(if on {
-                "缩放/平移已同步（点击解锁）"
+                "右图跟随左图缩放/平移（点击改为各自缩放）"
             } else {
-                "缩放/平移未同步（点击锁定）"
+                "右图各自缩放：滚轮放大、拖动平移（点击改回跟随）"
             });
         }
     }
@@ -1074,9 +1097,29 @@ pub fn show(
         ui.scope_id().with("viewer-canvas"),
         Sense::click_and_drag(),
     );
-    if canvas_resp.dragged() && viewer.zoom > fit * 1.01 {
+    // 解锁后右图自己能拖：指针在右窗格时，拖动归右图，主图不再跟着动。
+    let over_compare = lay.compare_pane.is_some_and(|r| {
+        !viewer.compare_sync && viewer.compare_active(photos.len()) && r.contains(
+            ui.input(|i| i.pointer.interact_pos()).unwrap_or(pos2(0.0, 0.0)),
+        )
+    });
+    if canvas_resp.dragged() && viewer.zoom > fit * 1.01 && !over_compare {
         viewer.pan += canvas_resp.drag_delta();
         ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+    }
+    if let Some(cr) = lay
+        .compare_pane
+        .filter(|_| !viewer.compare_sync && viewer.compare_active(photos.len()))
+    {
+        let cmp_resp = ui.interact(
+            cr.intersect(rect),
+            ui.scope_id().with("cmp-pan"),
+            Sense::click_and_drag(),
+        );
+        if cmp_resp.dragged() && viewer.compare_rel > 1.01 {
+            viewer.compare_pan += cmp_resp.drag_delta();
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        }
     }
 
     // ---- 左右翻页热区（端点不画箭头） ----
@@ -1157,6 +1200,14 @@ pub fn show(
                     viewer.scroll_acc = 0.0;
                     action = Some(ViewerAction::Next);
                 }
+            } else if lay.compare_pane.is_some_and(|r| {
+                !viewer.compare_sync
+                    && viewer.compare_active(photos.len())
+                    && ui.rect_contains_pointer(r)
+            }) {
+                // 解锁后滚轮落在右图上：缩放右图自己，不动左图。
+                let factor = 1.0 + scroll * 0.0015;
+                viewer.compare_rel = (viewer.compare_rel * factor).clamp(ZOOM_MIN, ZOOM_MAX);
             } else {
                 let factor = 1.0 + scroll * 0.0015;
                 viewer.zoom = (viewer.zoom * factor).clamp(ZOOM_MIN, ZOOM_MAX);
@@ -2300,24 +2351,14 @@ fn truncate_to_width(
 ///
 /// 同步的是「相对适屏的倍数」而不是绝对像素比 —— 两边各自「适合」时 `rel = 1`，
 /// 主图放大 2× 右图也 2×；平移量按像素直接跟。解锁时退回「永远适屏」。
-pub fn compare_rect(
-    sync: bool,
-    main_zoom: f32,
-    main_fit: f32,
-    right: Rect,
-    csize: Vec2,
-    pan: Vec2,
-    theme: &Theme,
-) -> Rect {
-    if !sync {
-        return fit_rect(right, csize);
-    }
-    let rel = main_zoom / main_fit.max(1e-6);
-    // 基准必须与解锁分支的 `fit_rect` 同一个算法（整格收缩，不留落影边距），
-    // 否则 rel = 1 时两边会有几像素的跳变。
-    let _ = theme;
+/// 右窗格里的图片矩形。`rel` = 相对右窗格适屏的倍数，`pan` = 像素平移。
+///
+/// 上锁时调用方传主图的 `zoom / fit` 与 `pan`；解锁时传右图自己的
+/// `compare_rel` / `compare_pan`。基准与 `fit_rect` 同一个算法（整格收缩），
+/// 否则 rel = 1 时两边会有几像素的跳变。
+pub fn compare_rect(rel: f32, pan: Vec2, right: Rect, csize: Vec2) -> Rect {
     let cfit = (right.width() / csize.x.max(1e-6)).min(right.height() / csize.y.max(1e-6));
-    let czoom = (cfit * rel).clamp(ZOOM_MIN, ZOOM_MAX);
+    let czoom = (cfit * rel.max(1e-6)).clamp(ZOOM_MIN, ZOOM_MAX);
     Rect::from_center_size(right.center() + pan, csize * czoom)
 }
 
@@ -3740,20 +3781,19 @@ mod tests {
         assert!(!v.slideshow_hud_visible());
     }
 
-    /// M6 P1 S8：默认上锁；同步时右图跟着主图放大，解锁后退回适屏。
+    /// M6 P1 S8：默认上锁；上锁时右图跟着主图的「相对倍数 + 平移」。
     #[test]
     fn compare_sync_follows_main_zoom() {
-        let theme = crate::theme::Theme::light();
         let right = Rect::from_min_size(pos2(100.0, 100.0), vec2(600.0, 450.0));
         let csize = vec2(1200.0, 900.0); // 4:3，与窗格同比例
 
-        let fit = compare_rect(false, 1.0, 1.0, right, csize, Vec2::ZERO, &theme);
-        let synced_fit = compare_rect(true, 2.0, 2.0, right, csize, Vec2::ZERO, &theme);
-        // 两边都在「适合」时，同步与不同步应得到同样大小。
+        let fit = compare_rect(1.0, Vec2::ZERO, right, csize);
+        // 主图 zoom=2 fit=2 → rel=1 → 与适屏同样大小。
+        let synced_fit = compare_rect(2.0 / 2.0, Vec2::ZERO, right, csize);
         assert!((fit.width() - synced_fit.width()).abs() < 0.01);
 
         // 主图放大到 2× 相对适屏 → 右图尺寸翻倍。
-        let synced_2x = compare_rect(true, 4.0, 2.0, right, csize, Vec2::ZERO, &theme);
+        let synced_2x = compare_rect(4.0 / 2.0, Vec2::ZERO, right, csize);
         assert!(
             (synced_2x.width() - fit.width() * 2.0).abs() < 0.5,
             "同步放大应为适屏的 2 倍：{} vs {}",
@@ -3761,13 +3801,49 @@ mod tests {
             fit.width() * 2.0
         );
 
-        // 解锁后无论主图怎么缩放，右图都保持适屏。
-        let unlocked = compare_rect(false, 4.0, 2.0, right, csize, Vec2::ZERO, &theme);
-        assert!((unlocked.width() - fit.width()).abs() < 0.01);
-
         // 平移按像素跟随。
-        let panned = compare_rect(true, 4.0, 2.0, right, csize, vec2(30.0, 0.0), &theme);
+        let panned = compare_rect(4.0 / 2.0, vec2(30.0, 0.0), right, csize);
         assert!((panned.center().x - synced_2x.center().x - 30.0).abs() < 0.01);
+    }
+
+    /// 解锁后右图用**自己**的倍数与平移（滚轮/拖动互不影响）。
+    #[test]
+    fn compare_unlocked_has_its_own_zoom_and_pan() {
+        let right = Rect::from_min_size(pos2(100.0, 100.0), vec2(600.0, 450.0));
+        let csize = vec2(1200.0, 900.0);
+        let fit = compare_rect(1.0, Vec2::ZERO, right, csize);
+        let own_3x = compare_rect(3.0, Vec2::ZERO, right, csize);
+        assert!(
+            (own_3x.width() - fit.width() * 3.0).abs() < 1.0,
+            "右图自己的 3 倍：{} vs {}",
+            own_3x.width(),
+            fit.width() * 3.0
+        );
+        // 自己平移 40px，中心跟着走。
+        let moved = compare_rect(3.0, vec2(40.0, 0.0), right, csize);
+        assert!((moved.center().x - own_3x.center().x - 40.0).abs() < 0.01);
+    }
+
+    /// 解锁继承当前主图视野，避免一按就跳回适屏。
+    #[test]
+    fn unlock_compare_inherits_main_view() {
+        let mut v = Viewer::new(0);
+        v.zoom = 3.0;
+        v.pan = vec2(12.0, -8.0);
+        v.unlock_compare(1.5); // 主图适屏倍数 1.5 → 相对 2×
+        assert!((v.compare_rel - 2.0).abs() < 1e-5, "{}", v.compare_rel);
+        assert_eq!(v.compare_pan, vec2(12.0, -8.0));
+    }
+
+    /// 换页要把右图自己的缩放/平移清掉，别把上一张的放大带过去。
+    #[test]
+    fn jump_to_resets_compare_view() {
+        let mut v = Viewer::new(0);
+        v.compare_rel = 4.0;
+        v.compare_pan = vec2(50.0, 20.0);
+        v.jump_to(1);
+        assert_eq!(v.compare_rel, 1.0);
+        assert_eq!(v.compare_pan, Vec2::ZERO);
     }
 
     #[test]

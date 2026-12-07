@@ -7585,11 +7585,24 @@ impl eframe::App for OpenPicasaApp {
 
         // 截图模式：预热到位后请求一帧，写在回调里，然后关窗。
         // `OPENPICASA_SCREENSHOT_VIEWER=<index>` 时先打开查看器，再等预热帧。
-        if let Some(cap) = &mut self.capture
-            && !self.lib.photos.is_empty()
-            && let Some(idx) = cap.take_viewer_request()
-        {
+        let has_photos = !self.lib.photos.is_empty();
+        let viewer_req = self.capture.as_mut().and_then(|cap| {
+            cap.take_viewer_request()
+                .filter(|_| has_photos)
+                .map(|idx| (idx, cap.take_compare_request()))
+        });
+        if let Some((idx, compare)) = viewer_req {
             self.open_viewer(idx);
+            // 截图：`OPENPICASA_SCREENSHOT_COMPARE[_ZOOM]` 把并排比较摆出来。
+            if let Some(zoom) = compare
+                && let Some(v) = self.viewer.as_mut()
+            {
+                v.compare = true;
+                if let Some(rel) = zoom {
+                    v.compare_sync = false;
+                    v.compare_rel = rel;
+                }
+            }
         }
         if let Some(cap) = &mut self.capture
             && cap.take_settings_request()
