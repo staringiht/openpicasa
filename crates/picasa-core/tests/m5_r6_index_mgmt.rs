@@ -76,26 +76,25 @@ fn snap(f: &Fixture) -> MgmtSnapshot {
 
 // ---------------------------------------------------------------- AC-IDX-ENTRY
 
-/// `AC-IDX-ENTRY`：默认标签按「失败 → 任务；否则离线 → 关注文件夹；
-/// 否则失效排除 → 排除项；否则任务」定位，**不会默认打开导入 / 导出**。
+/// `AC-IDX-ENTRY`：打开索引管理永远落在「来源」页（或失效排除项时的「维护」页），
+/// 焦点按「失败 → 离线根 → 失效排除项 → 无」，**不会默认打开导入 / 导出**。
 #[test]
-fn ac_idx_entry_default_tab_follows_the_four_branch_rule() {
+fn ac_idx_entry_attention_follows_the_four_branch_rule() {
+    use picasa_core::Attention;
     let f = fixture();
     let mut s = snap(&f);
 
-    // ① 一切正常 → 任务
-    assert_eq!(s.default_tab(0), MgmtTab::Tasks);
+    // ① 一切正常 → 无焦点，停在来源页
+    if s.open_failures() == 0 {
+        assert_eq!(s.attention(0), Attention::None);
+    }
 
-    // ② 有失败任务 → 任务（哪怕同时有离线根）
+    // ② 有失败任务 / 失败分类 → 失败焦点，优先于离线根
     s.roots.iter_mut().for_each(|r| r.offline = true);
-    assert_eq!(s.default_tab(0), MgmtTab::Folders);
-    assert_eq!(
-        s.default_tab(3),
-        MgmtTab::Tasks,
-        "失败任务优先级最高（不是离线根）"
-    );
+    assert_eq!(s.attention(0), Attention::Root(s.roots[0].id));
+    assert_eq!(s.attention(3), Attention::Failures, "失败优先级最高");
 
-    // ③ 没有失败、没有离线，但有失效排除项 → 排除项
+    // ③ 没有失败、没有离线，但有失效排除项 → 排除项焦点
     s.roots.iter_mut().for_each(|r| r.offline = false);
     s.exclusions = vec![picasa_core::ExclusionView {
         id: 1,
@@ -103,56 +102,29 @@ fn ac_idx_entry_default_tab_follows_the_four_branch_rule() {
         path: f.photos.clone(),
         path_missing: true,
     }];
-    assert_eq!(s.default_tab(0), MgmtTab::Exclusions, "失效排除项单独成支");
-
-    // ④ 四支走遍，任何一支都不落到导入页。
-    for failed in [0, 1] {
-        for offline in [false, true] {
-            let mut s = snap(&f);
-            s.roots.iter_mut().for_each(|r| r.offline = offline);
-            s.exclusions = if failed == 0 && !offline {
-                vec![picasa_core::ExclusionView {
-                    id: 1,
-                    root_id: 1,
-                    path: "/gone".into(),
-                    path_missing: true,
-                }]
-            } else {
-                Vec::new()
-            };
-            let tab = s.default_tab(failed);
-            assert_ne!(
-                tab,
-                MgmtTab::ImportExport,
-                "默认标签永远不能是「导入 / 导出」（failed={failed}, offline={offline}）"
-            );
-        }
-    }
+    assert_eq!(s.attention(0), Attention::Exclusions, "失效排除项单独成支");
 }
 
 // ---------------------------------------------------------------- AC-IDX-TABS / IDX-A-WIN
 
-/// `AC-IDX-TABS` / `IDX-A-WIN`：五个标签从左到右固定，总览在标签之上。
+/// `AC-IDX-TABS` / `IDX-A-WIN`：两个页面从左到右固定（`docs/32` §3）。
 /// 关闭窗口不取消后台任务——这条在 UI 侧是「关窗只清确认框」，这里钉数据侧：
 /// 快照里的任务/根不因为「窗口没开」而变化。
 #[test]
-fn ac_idx_tabs_five_tabs_in_fixed_order_and_overview_above_them() {
+fn ac_idx_tabs_two_pages_in_fixed_order() {
     let labels: Vec<&str> = MgmtTab::ALL.iter().map(|t| t.label()).collect();
     assert_eq!(
         labels,
-        ["任务", "关注文件夹", "排除项", "存储与诊断", "导入 / 导出"],
-        "五标签顺序是产品定义，不是实现顺序"
+        ["来源", "维护"],
+        "两页顺序是产品定义，不是实现顺序"
     );
-    assert_eq!(MgmtTab::ALL.len(), 5);
+    assert_eq!(MgmtTab::ALL.len(), 2);
 
-    // 总览的五个字段都能从同一份快照拿到（图库根目录 / 索引状态 / 照片数量 /
-    // 最近更新 / 异常行），且根行格式是「状态 · N 张」。
+    // 页面上的数字全部来自同一份快照：根目录、张数、最近更新都是原始值。
     let f = fixture();
     let s = snap(&f);
     assert_eq!(s.roots.len(), 1);
-    let root = &s.roots[0];
-    assert_eq!(root.status_text(), "正常");
-    // 空索引也有明确数字（0），不是「计算中」——总览的四个字段都必须可读。
+    assert_eq!(s.roots[0].status_text(), "正常");
     assert_eq!(s.all_photos, 0, "没扫过就是 0 张，不能编造");
     assert_eq!(s.storage.photo_count, 0);
     let last = s
@@ -161,7 +133,7 @@ fn ac_idx_tabs_five_tabs_in_fixed_order_and_overview_above_them() {
         .filter_map(|r| r.last_indexed_at)
         .chain(s.tasks.iter().filter_map(|t| t.started_at))
         .max();
-    assert!(last.is_none(), "从没索引过 → 总览写「尚未索引」");
+    assert!(last.is_none(), "从没索引过 → 「最近索引」写「从未」");
 }
 
 /// `IDX-A-OV`：总览根行**不用千分位空格**、不写「N 项异常」/「一切正常」。

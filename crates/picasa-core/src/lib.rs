@@ -50,7 +50,7 @@ pub use direct::{
 pub use index::{FailureItem, IndexBoard, IndexSnapshot, IndexState, TaskSnapshot};
 pub use library::{FolderNode, FolderRowView, Library, ScanIssues, View, year_range_seconds};
 pub use mgmt::{
-    DECODE_TIMEOUT_MS, ExclusionView, FolderState, HISTORY_KEEP, IndexEntryState, MgmtSnapshot,
+    Attention, DECODE_TIMEOUT_MS, ExclusionView, FolderState, HISTORY_KEEP, IndexEntryState, MgmtSnapshot,
     MgmtTab, OfflineProbe, RootView, SNAPSHOT_HZ_MAX, STARTUP_VERIFY_DELAY_MS, SnapshotInput,
     StorageView, TREE_COUNT_MODE, TaskView, ThumbStorage, TreeCountMode, VERIFY_DIR_INTERVAL_MS,
     VerifyPlan, VerifyProgress, anonymize_path, apply_diag_cache, apply_storage, build_snapshot,

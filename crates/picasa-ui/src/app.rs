@@ -776,11 +776,9 @@ impl OpenPicasaApp {
                 // 截图/验收用：`OPENPICASA_INDEX_TAB=folders` 直接落到某一标签。
                 if let Ok(tab) = std::env::var("OPENPICASA_INDEX_TAB") {
                     mgr.tab = match tab.as_str() {
-                        "folders" => picasa_core::MgmtTab::Folders,
-                        "exclusions" => picasa_core::MgmtTab::Exclusions,
-                        "storage" => picasa_core::MgmtTab::Storage,
-                        "io" => picasa_core::MgmtTab::ImportExport,
-                        _ => picasa_core::MgmtTab::Tasks,
+                        // 两个页面：来源 / 维护（docs/32）。旧的环境变量取值保留兼容。
+                        "tasks" | "folders" => picasa_core::MgmtTab::Sources,
+                        _ => picasa_core::MgmtTab::Maintenance,
                     };
                 }
                 mgr
@@ -4271,7 +4269,7 @@ impl OpenPicasaApp {
                 // 原型 S5：空库次按钮「导入索引」→ 索引管理的「导入 / 导出」标签。
                 if out.open_index_import {
                     self.index_mgr.open = true;
-                    self.index_mgr.tab = picasa_core::MgmtTab::ImportExport;
+                    self.index_mgr.tab = picasa_core::MgmtTab::Maintenance;
                 }
                 if out.clear_filters {
                     if let Err(e) = self.lib.set_filter(None) {
@@ -7617,7 +7615,7 @@ impl eframe::App for OpenPicasaApp {
             && self.index_mgr.open
             && self.index_mgr.confirm == crate::index_mgr::Confirm::None
         {
-            self.index_mgr.tab = picasa_core::MgmtTab::Folders;
+            self.index_mgr.tab = picasa_core::MgmtTab::Sources;
             let (id, path, photos) = match self.mgmt.roots.first() {
                 Some(root) => (root.id, root.path.clone(), Some(root.photo_count)),
                 // 空图库也能对拍卡片：用一个样例来源撑起确认框。

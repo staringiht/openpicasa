@@ -307,33 +307,35 @@ pub fn apply_storage(snap: &mut MgmtSnapshot, st: &ThumbStorage) {
 /// 索引管理页的五个标签（§4.1 + M4 第五标签「导入 / 导出」，docs/12 §0）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MgmtTab {
+    /// 来源：一行一个 Source（照片从哪来、索引状态、该点哪个按钮）。
     #[default]
-    Tasks,
-    Folders,
-    Exclusions,
-    Storage,
-    /// M4 新增：索引文件导入 / 导出（`M4-IDX-*`）。
-    ImportExport,
+    Sources,
+    /// 维护：规则（排除项）、磁盘（存储与诊断）、迁移（导入 / 导出）。
+    Maintenance,
 }
 
 impl MgmtTab {
-    pub const ALL: [Self; 5] = [
-        Self::Tasks,
-        Self::Folders,
-        Self::Exclusions,
-        Self::Storage,
-        Self::ImportExport,
-    ];
+    pub const ALL: [Self; 2] = [Self::Sources, Self::Maintenance];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Tasks => "任务",
-            Self::Folders => "关注文件夹",
-            Self::Exclusions => "排除项",
-            Self::Storage => "存储与诊断",
-            Self::ImportExport => "导入 / 导出",
+            Self::Sources => "来源",
+            Self::Maintenance => "维护",
         }
     }
+}
+
+/// 打开索引管理时的焦点（`docs/32` §5）。焦点是一次性的：画过一帧就消费掉。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Attention {
+    #[default]
+    None,
+    /// 有失败（失败任务或未忽略的失败分类）
+    Failures,
+    /// 某个离线/异常的来源
+    Root(i64),
+    /// 有失效的排除项
+    Exclusions,
 }
 
 /// §6.1 的 `MgmtSnapshot`——索引管理页、状态栏入口、右下角弹框的**同一份**数据源。
@@ -458,17 +460,21 @@ impl MgmtSnapshot {
     ///
     /// 优先级按用户处理动线排：先看是不是有任务挂了 → 再看盘是不是没插 →
     /// 再看排除项失效 → 都没有就停在任务页。
-    pub fn default_tab(&self, failed_task_count: u64) -> MgmtTab {
-        if failed_task_count > 0 {
-            return MgmtTab::Tasks;
+    /// 打开索引管理时，把注意力放到哪里（`docs/32` §5）。
+    ///
+    /// 「来源」是唯一主页面，所以这里不再返回标签，而是返回**焦点**：
+    /// 失败 → 离线根 → 失效排除项 → 无。页面据此高亮那一行，用户不必自己找。
+    pub fn attention(&self, failed_task_count: u64) -> Attention {
+        if failed_task_count > 0 || self.open_failures() > 0 {
+            return Attention::Failures;
         }
-        if self.roots.iter().any(|r| r.offline && !r.closed) {
-            return MgmtTab::Folders;
+        if let Some(r) = self.roots.iter().find(|r| r.offline && !r.closed) {
+            return Attention::Root(r.id);
         }
         if self.exclusions.iter().any(|e| e.path_missing) {
-            return MgmtTab::Exclusions;
+            return Attention::Exclusions;
         }
-        MgmtTab::Tasks
+        Attention::None
     }
 
     /// 未忽略的失败条数（五类合计）。
@@ -1195,18 +1201,18 @@ mod tests {
     }
 
     #[test]
-    fn default_tab_lands_on_the_broken_one() {
+    fn attention_lands_on_the_broken_one() {
         let mut s = MgmtSnapshot::default();
-        assert_eq!(s.default_tab(0), MgmtTab::Tasks, "都没问题 → 任务页");
+        assert_eq!(s.attention(0), Attention::None, "都没问题 → 无焦点");
 
-        // 有离线根 → 关注文件夹
+        // 有离线根 → 关注那个文件夹
         s.roots = vec![root(1, "/a", false, true)];
-        assert_eq!(s.default_tab(0), MgmtTab::Folders);
+        assert_eq!(s.attention(0), Attention::Root(1));
 
         // 失败任务优先级更高
-        assert_eq!(s.default_tab(2), MgmtTab::Tasks);
+        assert_eq!(s.attention(2), Attention::Failures);
 
-        // 只有失效排除项 → 排除项页
+        // 只有失效排除项 → 排除项
         let s2 = MgmtSnapshot {
             exclusions: vec![ExclusionView {
                 id: 1,
@@ -1216,7 +1222,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert_eq!(s2.default_tab(0), MgmtTab::Exclusions);
+        assert_eq!(s2.attention(0), Attention::Exclusions);
     }
 
     // ---- §2.6 状态栏四态

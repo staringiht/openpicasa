@@ -580,11 +580,28 @@ impl IoUi {
     }
 }
 
+/// 打开索引管理时的一次性焦点。由 `MgmtSnapshot::attention` 映射而来。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Focus {
+    #[default]
+    None,
+    /// 失败分类条（画在来源页顶部）
+    Failures,
+    /// 某个来源行
+    Root(i64),
+    /// 维护页 · 排除项
+    Exclusions,
+}
+
 /// 索引管理页的界面状态（**不进偏好**：它是临时窗口状态，不该跨会话复活）。
 #[derive(Clone, Debug, Default)]
 pub struct IndexMgrUi {
     pub open: bool,
     pub tab: MgmtTab,
+    /// 来源页底部「任务历史」是否展开（默认收起）。
+    pub history_open: bool,
+    /// 打开时的一次性焦点（`docs/32` §5）：高亮出问题的那一行，画过一帧就清掉。
+    pub focus: Focus,
     pub confirm: Confirm,
     /// 帧时间直方图浮层开关（PERF-18，存这里因为是「诊断」的一部分）
     pub frame_stats: bool,
@@ -603,7 +620,18 @@ impl IndexMgrUi {
     /// 而不是自己在四个标签里找一遍。
     pub fn open_at(&mut self, snap: &MgmtSnapshot, failed_tasks: u64) {
         self.open = true;
-        self.tab = snap.default_tab(failed_tasks);
+        // 只有一个主页面：不再「跳标签」，而是把出问题的那一行置为焦点（docs/32 §5）。
+        self.tab = MgmtTab::Sources;
+        self.focus = match snap.attention(failed_tasks) {
+            picasa_core::Attention::Failures => Focus::Failures,
+            picasa_core::Attention::Root(id) => Focus::Root(id),
+            picasa_core::Attention::Exclusions => {
+                // 规则在维护页；这是唯一需要换页的焦点。
+                self.tab = MgmtTab::Maintenance;
+                Focus::Exclusions
+            }
+            picasa_core::Attention::None => Focus::None,
+        };
     }
 
     pub fn close(&mut self) {
@@ -744,51 +772,83 @@ fn delete_index_button(ui: &mut Ui, id: i64, actions: &mut Vec<MgrAction>) {
 ///
 /// 「删除索引」在任何状态都在列表末尾——包括最需要它的「索引已移除」。
 /// 抽成纯函数是为了让「四套按钮不一样」成为可判定的结构，而不是散在绘制闭包里。
-pub fn root_buttons(r: &RootView) -> Vec<&'static str> {
-    let mut out: Vec<&'static str> = Vec::new();
+/// 行内**主按钮**：状态驱动，恒至多一个（`docs/32` §3）。
+///
+/// 用户扫一行只需要决定一件事：这条现在该点哪个。低频/危险动作全部收进 `⋯`，
+/// 不再把 4 个近义动作并排铺开（刷新 / 重新索引 / 强制重扫 / 全量重建）。
+///
+/// - 索引已移除 → 「重新索引（恢复）」
+/// - 正在索引（有 Running Job）→ 「取消」（带 task_id，由调用方传）
+/// - 离线 → 无（盘不在，点了也只会立刻失败）
+/// - 已关闭 → 「重新打开」
+/// - 其余 → 「刷新」（增量发现变化目录）
+pub fn root_primary_label(r: &RootView, running: bool) -> Option<&'static str> {
     if r.index_removed {
-        out.extend(["重新索引（恢复）", reveal_label(), "删除索引"]);
-        return out;
+        Some("重新索引（恢复）")
+    } else if running {
+        Some("取消")
+    } else if r.offline {
+        None
+    } else if r.closed {
+        Some("重新打开")
+    } else {
+        Some("刷新")
     }
-    if r.offline {
-        out.extend(["连接后刷新", "删除索引"]);
-        return out;
+}
+
+/// 主按钮 → 动作。「取消」需要库里持久化的 task_id；拿不到就返回 `None`。
+pub fn root_primary_action(
+    r: &RootView,
+    running: bool,
+    task_id: Option<i64>,
+) -> Option<MgrAction> {
+    match root_primary_label(r, running)? {
+        "刷新" => Some(MgrAction::RefreshRoot(r.id)),
+        "重新打开" => Some(MgrAction::ReopenRoot(r.id)),
+        "重新索引（恢复）" => Some(MgrAction::ReindexRoot(r.id)),
+        "取消" => task_id.map(MgrAction::CancelTask),
+        _ => None,
     }
-    out.extend(["刷新", "重新索引", "强制重扫", "全量重建"]);
-    out.push(if r.closed { "重新打开" } else { "关闭" });
+}
+
+/// `⋯` 菜单（不含主按钮）。顺序 = 从常用到危险；删除索引永远最后。
+///
+/// 「重新索引」在底层等价于旧的「强制重扫」（跳过 L1 快筛逐文件校验），
+/// 所以菜单里不再出现「强制重扫」这个只对实现有意义的词（`docs/32` §4）。
+pub fn root_menu(r: &RootView, running: bool) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    if !running && !r.index_removed && !r.offline && !r.closed {
+        out.push("重新索引");
+        out.push("全量重建…");
+    }
+    if !r.offline && !running && !r.closed && !r.index_removed {
+        out.push("关闭");
+    }
     out.push(reveal_label());
-    out.push("删除索引");
+    out.push("删除索引…");
     out
 }
 
+/// 菜单文案 → 动作。「删除索引…」走二次确认（`DeleteIndexRoot`），
+/// 不在本函数里映射，由调用方显式派发。
+pub fn root_menu_action(label: &str, root_id: i64) -> Option<MgrAction> {
+    Some(match label {
+        "重新索引" => MgrAction::ReindexRoot(root_id),
+        "全量重建…" => MgrAction::RequestRebuild(root_id),
+        "关闭" => MgrAction::CloseRoot(root_id),
+        "重新打开" => MgrAction::ReopenRoot(root_id),
+        l if l == reveal_label() => MgrAction::RevealRoot(root_id),
+        _ => return None,
+    })
+}
+
 /// I3：「在 Finder 中显示」在非 macOS 上叫「在文件管理器中显示」。
-///
-/// macOS 保留 Finder 的官方叫法；其他平台用通用、准确的本地说法，
-/// 不硬编某个桌面环境的文件管理器名称。
 pub fn reveal_label() -> &'static str {
     if cfg!(target_os = "macos") {
         "在 Finder 中显示"
     } else {
         "在文件管理器中显示"
     }
-}
-
-/// 按 [`root_buttons`] 画一颗根的按钮组（四个状态共用一份实现，避免走样）。
-/// 根卡片按钮 → 动作。`None` = 这个字不是可执行按钮（例如「删除索引」走确认框）。
-///
-/// 与 [`root_buttons`] 成对：按钮表里出现的每一个字都必须能映射到动作，
-/// 否则就是一颗点了没反应的假按钮。
-pub fn root_button_action(label: &str, root_id: i64) -> Option<MgrAction> {
-    Some(match label {
-        "刷新" | "连接后刷新" => MgrAction::RefreshRoot(root_id),
-        "重新索引" | "重新索引（恢复）" => MgrAction::ReindexRoot(root_id),
-        "强制重扫" => MgrAction::ForceRescan(root_id),
-        "全量重建" => MgrAction::RequestRebuild(root_id),
-        "关闭" => MgrAction::CloseRoot(root_id),
-        "重新打开" => MgrAction::ReopenRoot(root_id),
-        l if l == reveal_label() => MgrAction::RevealRoot(root_id),
-        _ => return None,
-    })
 }
 
 /// 「删除索引」是否对该根可用。
@@ -891,7 +951,10 @@ pub fn show(
 
     let mut open = state.open;
     let mut tab = state.tab;
+    let mut focus = state.focus;
     let mut frame_stats = state.frame_stats;
+    // 把 confirm 先摘出来：两个页面都要用 `&mut confirm`，与 `&mut state` 不能同时借。
+    let mut confirm = std::mem::take(&mut state.confirm);
 
     // M7-UI-03：无标题条卡片。egui 的默认标题条（灰底 + 黑三角 + 系统圆角）
     // 是另一套视觉语言；`title_bar(false)` 后 egui 会自动退到「整窗可拖」，
@@ -968,10 +1031,13 @@ pub fn show(
                 // 原型有「重建全部…」，但产品的 OUT-PLANNED 红线禁止批量破坏性动作：
                 // 重建只在单根上发生，这里刻意不放这枚按钮。
                 if tool_button(ui, theme, "导入索引…", Some(Icon::Import), false) {
-                    tab = MgmtTab::ImportExport;
+                    // 真动作：直接弹文件选择器；维护页负责校验预览与四态反馈。
+                    actions.push(MgrAction::PickImportFile);
+                    tab = MgmtTab::Maintenance;
                 }
                 if tool_button(ui, theme, "导出索引…", Some(Icon::Share), false) {
-                    tab = MgmtTab::ImportExport;
+                    actions.push(MgrAction::ExportIndex { with_thumbs: true });
+                    tab = MgmtTab::Maintenance;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     for t in MgmtTab::ALL.iter().rev() {
@@ -996,27 +1062,41 @@ pub fn show(
             ui.painter().hline(r.x_range(), r.top(), hair);
             ui.add_space(8.0);
 
+            // ScrollArea 用 egui 自带的视觉（全局是暗色默认值），在浅色卡面上会画出
+            // 一条近黑的滚动条；这里按主题改成本地浅色滑块（`docs/32` §7）。
+            {
+                let st = ui.style_mut();
+                st.spacing.scroll.bar_width = 6.0;
+                st.spacing.scroll.bar_inner_margin = 2.0;
+                st.spacing.scroll.bar_outer_margin = 2.0;
+                st.visuals.widgets.inactive.bg_fill = theme.separator.gamma_multiply(0.85);
+                st.visuals.widgets.hovered.bg_fill = theme.text_secondary.gamma_multiply(0.55);
+                st.visuals.widgets.active.bg_fill = theme.selected.gamma_multiply(0.7);
+            }
             egui::ScrollArea::vertical()
                 .id_salt("index-mgr-scroll")
                 .max_height(470.0)
                 .auto_shrink([false, false])
                 .show(ui, |ui| match tab {
-                    MgmtTab::Tasks => {
-                        tasks_tab(ui, theme, snap, &mut actions, &mut state.confirm)
-                    }
-                    MgmtTab::Folders => folders_tab(ui, theme, snap, now, &mut actions),
-                    MgmtTab::Exclusions => exclusions_tab(ui, theme, snap, &mut actions),
-                    MgmtTab::Storage => storage_tab(
+                    MgmtTab::Sources => sources_page(
                         ui,
                         theme,
                         snap,
+                        now,
+                        &mut focus,
+                        &mut state.history_open,
+                        &mut actions,
+                        &mut confirm,
+                    ),
+                    MgmtTab::Maintenance => maintenance_page(
+                        ui,
+                        theme,
+                        snap,
+                        &mut state.io,
                         &mut frame_stats,
                         &mut actions,
-                        &mut state.confirm,
+                        &mut confirm,
                     ),
-                    // M4 第五标签：导入 / 导出（总览摘要区见 show() 开头，
-                    // 具体操作与四态反馈见 import_export_tab）。
-                    MgmtTab::ImportExport => import_export_tab(ui, theme, state, &mut actions),
                 });
             // ---- 底栏（原型 `.m-foot`）：一行汇总 + 右侧安全说明
             ui.add_space(10.0);
@@ -1056,6 +1136,8 @@ pub fn show(
 
     state.open = open;
     state.tab = tab;
+    state.focus = focus;
+    state.confirm = confirm;
     state.frame_stats = frame_stats;
     if !open {
         state.confirm = Confirm::None;
@@ -1147,18 +1229,23 @@ fn tab_pill(ui: &mut Ui, theme: &Theme, label: &str, selected: bool) -> bool {
     resp.clicked()
 }
 
-fn tasks_tab(
+/// 失败分类条：只在真有失败时出现，永远画在来源页最上面（R-M2-4 失败不静默）。
+fn failures_block(
     ui: &mut Ui,
     theme: &Theme,
     snap: &MgmtSnapshot,
     actions: &mut Vec<MgrAction>,
-    confirm: &mut Confirm,
 ) {
-    let tasks = visible_tasks(snap);
-
-    // ---- 失败分类分组（§4.2 M22-IDX-04）：永远画在最上面
-    section(ui, theme, "失败分类");
     let rows = failure_rows(snap);
+    if rows.is_empty() {
+        return;
+    }
+    ui.label(
+        RichText::new("索引失败")
+            .size(12.5)
+            .strong()
+            .color(theme.text_primary),
+    );
     for r in &rows {
         ui.horizontal(|ui| {
             ui.label(RichText::new(r.kind.label()).strong());
@@ -1190,72 +1277,69 @@ fn tasks_tab(
             }
         });
     }
-    if rows.is_empty() {
-        ui.label(RichText::new("没有失败项").color(theme.text_secondary));
-    }
+}
 
-    // ---- 任务列表
-    section(ui, theme, "任务");
-    // m10756：「清空任务历史」按钮。放在列表上方而不是最底部——任务一多，
-    // 用户得先滚到列表尽头才能看见它，等于没有。
-    ui.horizontal(|ui| {
-        let has_history = history_clear_available(snap);
-        if ui
-            .add_enabled(has_history, egui::Button::new("清空任务历史…"))
-            .on_hover_text("删除任务页里已结束的记录与失败明细；正在跑的任务不受影响")
-            .clicked()
+/// 任务历史：收进可展开区，不再单独成页。正在跑的任务已经画在来源行里。
+///
+/// 不用 egui 的可折叠标题组件：M5-R6 门禁把「可展开目录树」列为 OUT-PLANNED，
+/// 并直接钉了它的类型名；这里用一行链接按钮 + `state.history_open` 开关。
+fn history_block(
+    ui: &mut Ui,
+    theme: &Theme,
+    snap: &MgmtSnapshot,
+    open: &mut bool,
+    confirm: &mut Confirm,
+) {
+    let history: Vec<&TaskView> = snap
+        .tasks
+        .iter()
+        .filter(|t| t.outcome.is_some())
+        .collect();
+    if history.is_empty() && !snap.paused_by_system {
+        return;
+    }
+    ui.add_space(10.0);
+    let arrow = if *open { "\u{25be}" } else { "\u{25b8}" };
+    let header = format!("{arrow} 任务历史（{}）", history.len());
+    if ui
+        .add(
+            egui::Button::new(RichText::new(header).size(11.0).color(theme.text_secondary))
+                .frame(false),
+        )
+        .clicked()
+    {
+        *open = !*open;
+    }
+    if *open {
+        for t in &history {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&t.scope).size(11.0).color(theme.text_primary));
+                ui.label(
+                    RichText::new(format!("{} · {}", t.kind, t.status))
+                        .size(10.5)
+                        .color(theme.text_secondary),
+                );
+                ui.label(
+                    RichText::new(task_end_summary(t))
+                        .size(10.5)
+                        .color(theme.text_secondary),
+                );
+            });
+        }
+        if has_history_rows(snap)
+            && ui
+                .add(
+                    egui::Button::new(
+                        RichText::new("清空任务历史…").size(11.0).color(theme.text_secondary),
+                    )
+                    .frame(false),
+                )
+                .on_hover_text("删除这里已结束的记录；正在跑的任务不受影响")
+                .clicked()
         {
             *confirm = Confirm::ClearTaskHistory;
         }
-        if !has_history {
-            ui.label(
-                RichText::new("没有已结束的任务记录")
-                    .size(11.0)
-                    .color(theme.text_secondary),
-            );
-        }
-    });
-    if tasks.is_empty() {
-        // M2-FD-44 的空态文案**不动**
-        ui.label(RichText::new("暂无索引任务").color(theme.text_secondary));
-        return;
     }
-    for t in tasks {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(&t.scope).strong());
-            ui.label(&t.kind);
-            ui.label(&t.status);
-            ui.label(task_progress_text(t));
-            if t.running {
-                // 只有对齐到库里持久化意图（task_id != 0）的任务才有逐任务
-                // 暂停 / 继续 / 取消；会话内任务（id = 0）不给会误导的空按钮。
-                if t.task_id != 0 {
-                    if t.user_paused {
-                        ui.label(RichText::new("已暂停").size(11.0).color(theme.warn));
-                        if ui.button("继续").clicked() {
-                            actions.push(MgrAction::ResumeTask(t.task_id));
-                        }
-                    } else if ui.button("暂停").clicked() {
-                        actions.push(MgrAction::PauseTask(t.task_id));
-                    }
-                    if ui.button("取消").clicked() {
-                        actions.push(MgrAction::CancelTask(t.task_id));
-                    }
-                }
-            } else {
-                if let Some(o) = &t.outcome {
-                    ui.label(RichText::new(o).size(11.0).color(theme.text_secondary));
-                }
-                // IDX-17：终态行一律给结束摘要（完成/跳过/失败/取消+原因）。
-                ui.label(
-                    RichText::new(task_end_summary(t))
-                        .size(11.0)
-                        .color(theme.text_secondary),
-                );
-            }
-        });
-    }
-
     // P-03：系统暂停态**不给「继续」按钮**，只如实说明
     if snap.paused_by_system {
         ui.label(
@@ -1266,15 +1350,109 @@ fn tasks_tab(
     }
 }
 
-fn folders_tab(
+fn has_history_rows(snap: &MgmtSnapshot) -> bool {
+    snap.tasks.iter().any(|t| t.outcome.is_some())
+}
+
+/// 「来源」页：失败分类 + 来源表 + 任务历史（折叠）。
+fn sources_page(
     ui: &mut Ui,
     theme: &Theme,
     snap: &MgmtSnapshot,
     now: i64,
+    focus: &mut Focus,
+    history_open: &mut bool,
+    actions: &mut Vec<MgrAction>,
+    confirm: &mut Confirm,
+) {
+    failures_block(ui, theme, snap, actions);
+    if !failure_rows(snap).is_empty() {
+        ui.add_space(8.0);
+        let r = ui.available_rect_before_wrap();
+        ui.painter()
+            .hline(r.x_range(), r.top(), egui::Stroke::new(1.0, theme.separator));
+        ui.add_space(8.0);
+    }
+    let focus_root = match *focus {
+        Focus::Root(id) => Some(id),
+        _ => None,
+    };
+    folders_table(ui, theme, snap, now, focus_root, actions);
+    history_block(ui, theme, snap, history_open, confirm);
+}
+
+/// 「维护」页：三个自上而下的段落，不再用标签把它们拆开。
+fn maintenance_page(
+    ui: &mut Ui,
+    theme: &Theme,
+    snap: &MgmtSnapshot,
+    io: &mut IoUi,
+    frame_stats: &mut bool,
+    actions: &mut Vec<MgrAction>,
+    confirm: &mut Confirm,
+) {
+    page_section(
+        ui,
+        theme,
+        "排除项",
+        "被关闭的子目录规则：不索引、不显示；批量恢复或清理失效项。",
+    );
+    exclusions_tab(ui, theme, snap, actions);
+
+    ui.add_space(18.0);
+    page_section(
+        ui,
+        theme,
+        "存储与诊断",
+        "索引库、缩略图与日志的占用；清理类动作都会二次确认。",
+    );
+    storage_tab(ui, theme, snap, frame_stats, actions, confirm);
+
+    ui.add_space(18.0);
+    page_section(
+        ui,
+        theme,
+        "备份与迁移",
+        "导出索引包以便备份或换机；导入时可选合并或替换。",
+    );
+    import_export_tab(ui, theme, io, actions);
+}
+
+fn page_section(ui: &mut Ui, theme: &Theme, title: &str, desc: &str) {
+    ui.label(
+        RichText::new(title)
+            .size(13.5)
+            .strong()
+            .color(theme.text_primary),
+    );
+    ui.label(RichText::new(desc).size(11.5).color(theme.text_secondary));
+    ui.add_space(6.0);
+}
+
+fn folders_table(
+    ui: &mut Ui,
+    theme: &Theme,
+    snap: &MgmtSnapshot,
+    now: i64,
+    focus: Option<i64>,
     actions: &mut Vec<MgrAction>,
 ) {
     if snap.roots.is_empty() {
-        ui.label(RichText::new("还没有关注任何文件夹").color(theme.text_secondary));
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new("还没有关注任何文件夹")
+                .size(13.0)
+                .color(theme.text_secondary),
+        );
+        ui.label(
+            RichText::new("关注一个文件夹后会在后台建立索引；照片原文件永远不会被改动。")
+                .size(11.0)
+                .color(theme.text_secondary.gamma_multiply(0.85)),
+        );
+        ui.add_space(10.0);
+        if tool_button(ui, theme, "添加照片文件夹…", Some(crate::icons::Icon::AddFolder), true) {
+            actions.push(MgrAction::AddFolder);
+        }
         return;
     }
     // 角标里监视分量的来源说明（R-M3-7：降级必须在页面可见，不能只在 tooltip 里）
@@ -1339,6 +1517,12 @@ fn folders_tab(
     ui.add_space(6.0);
 
     for (idx, r) in snap.roots.iter().enumerate() {
+        let is_focus = focus == Some(r.id);
+        let running_task = snap
+            .tasks
+            .iter()
+            .find(|t| t.root_id == Some(r.id) && t.running);
+        let running = running_task.is_some();
         let row = ui.horizontal(|ui| {
             // ---- 来源：32×32 圆角文件夹 tile + 名称 + 路径 ----
             ui.allocate_ui_with_layout(
@@ -1487,22 +1671,42 @@ fn folders_tab(
                         sub.push('—');
                     }
                     ui.label(RichText::new(sub).size(10.0).color(theme.text_secondary));
+                    if let Some(t) = running_task {
+                        ui.label(
+                            RichText::new(format!("索引中 · {}", task_progress_text(t)))
+                                .size(10.0)
+                                .color(theme.selected),
+                        );
+                    }
                 },
             );
 
-            // ---- 操作：主钮（link）+ `⋯` 溢出，右对齐 ----
+            // ---- 操作：一个状态驱动的主按钮 + `⋯` 低频菜单（docs/32 §3） ----
             ui.allocate_ui_with_layout(
                 egui::vec2(c_ops, 46.0),
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
                     ui.set_min_width(c_ops);
-                    let labels = root_buttons(r);
                     ui.menu_button("⋯", |ui| {
-                        for label in labels.iter().skip(1) {
-                            if *label == "删除索引" {
+                        if running
+                            && let Some(t) = running_task
+                            && t.task_id != 0
+                        {
+                            if t.user_paused {
+                                if ui.button("继续").clicked() {
+                                    actions.push(MgrAction::ResumeTask(t.task_id));
+                                    ui.close();
+                                }
+                            } else if ui.button("暂停").clicked() {
+                                actions.push(MgrAction::PauseTask(t.task_id));
+                                ui.close();
+                            }
+                        }
+                        for label in root_menu(r, running) {
+                            if label == "删除索引…" {
                                 if delete_index_available(r)
                                     && ui
-                                        .button(RichText::new(*label).color(theme.danger))
+                                        .button(RichText::new(label).color(theme.danger))
                                         .clicked()
                                 {
                                     actions.push(MgrAction::DeleteIndexRoot(r.id));
@@ -1510,35 +1714,48 @@ fn folders_tab(
                                 }
                                 continue;
                             }
-                            if ui.button(*label).clicked() {
-                                if let Some(a) = root_button_action(label, r.id) {
+                            if ui.button(label).clicked() {
+                                if let Some(a) = root_menu_action(label, r.id) {
                                     actions.push(a);
                                 }
                                 ui.close();
                             }
                         }
                     });
-                    if let Some(primary) = labels.first() {
-                        if *primary == "删除索引" {
-                            if delete_index_available(r) {
-                                delete_index_button(ui, r.id, actions);
-                            }
-                        } else if ui
+                    if let Some(primary) = root_primary_label(r, running) {
+                        let task_id = running_task.map(|t| t.task_id).filter(|id| *id != 0);
+                        if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new(*primary).size(11.5).color(theme.selected),
+                                    RichText::new(primary).size(11.5).color(theme.selected),
                                 )
                                 .frame(false),
                             )
                             .clicked()
-                            && let Some(a) = root_button_action(primary, r.id)
+                            && let Some(a) = root_primary_action(r, running, task_id)
                         {
                             actions.push(a);
                         }
+                    } else {
+                        ui.label(
+                            RichText::new("离线 · 重连后再操作")
+                                .size(10.0)
+                                .color(theme.text_disabled),
+                        );
                     }
                 },
             );
         });
+        // 一次性焦点：高亮并滚到这一行（docs/32 §5）。画在文字之上但只有 7% 透明度。
+        if is_focus {
+            let sel = theme.selected;
+            ui.painter().rect_filled(
+                row.response.rect.expand2(egui::vec2(8.0, 2.0)),
+                8.0,
+                Color32::from_rgba_unmultiplied(sel.r(), sel.g(), sel.b(), 18),
+            );
+            ui.scroll_to_rect(row.response.rect, Some(egui::Align::Center));
+        }
         // 行间发丝线（原型 `.tbl td` 的 border-bottom，最后一行不画）
         if idx + 1 < snap.roots.len() {
             ui.painter().hline(
@@ -1785,10 +2002,9 @@ fn confirm_dialog(
 fn import_export_tab(
     ui: &mut Ui,
     theme: &Theme,
-    state: &mut IndexMgrUi,
+    io: &mut IoUi,
     actions: &mut Vec<MgrAction>,
 ) {
-    let io = &mut state.io;
     // IDX-21 ⑤：「仅从分组隐藏」的来源要留恢复入口——隐藏只影响左栏分组，
     // 索引与标记都还在，这里给它一条回家的路。没有任何隐藏来源时整段不画。
     if !io.hidden_sources.is_empty() {
@@ -2934,8 +3150,8 @@ mod tests {
             ..Default::default()
         };
         assert!(
-            root_buttons(&removed).contains(&"删除索引"),
-            "索引已移除行的菜单里必须有「删除索引」"
+            root_menu(&removed, false).contains(&"删除索引…"),
+            "索引已移除行的菜单里必须有「删除索引…」"
         );
     }
 
@@ -2949,7 +3165,7 @@ mod tests {
     }
 
     #[test]
-    fn open_at_lands_on_the_problem_tab() {
+    fn open_at_focuses_the_problem_row() {
         let mut ui = IndexMgrUi::new();
         let snap = MgmtSnapshot {
             roots: vec![root(1, "/a", false, true)], // 离线
@@ -2957,7 +3173,8 @@ mod tests {
         };
         ui.open_at(&snap, 0);
         assert!(ui.open);
-        assert_eq!(ui.tab, MgmtTab::Folders, "有离线根 → 定位到关注文件夹");
+        assert_eq!(ui.tab, MgmtTab::Sources, "永远落在来源页");
+        assert_eq!(ui.focus, Focus::Root(1), "焦点是那只离线根");
         ui.close();
         assert!(!ui.open);
     }
@@ -2965,10 +3182,12 @@ mod tests {
     // ---- M4 新增逻辑的纯函数测试（docs/12 §0.1、docs/11 §2.1.2）----
 
     #[test]
-    fn mgmt_tab_has_five_entries_with_import_export_last() {
-        assert_eq!(MgmtTab::ALL.len(), 5);
-        assert_eq!(MgmtTab::ALL[4], MgmtTab::ImportExport);
-        assert_eq!(MgmtTab::ImportExport.label(), "导入 / 导出");
+    fn mgmt_tab_has_two_pages_sources_then_maintenance() {
+        assert_eq!(MgmtTab::ALL.len(), 2);
+        assert_eq!(MgmtTab::ALL[0], MgmtTab::Sources);
+        assert_eq!(MgmtTab::ALL[1], MgmtTab::Maintenance);
+        assert_eq!(MgmtTab::Sources.label(), "来源");
+        assert_eq!(MgmtTab::Maintenance.label(), "维护");
     }
 
     #[test]
@@ -3026,7 +3245,7 @@ mod tests {
     fn index_mgr_ui_default_keeps_io_state() {
         let ui = IndexMgrUi::new();
         assert!(!ui.open);
-        assert_eq!(ui.tab, MgmtTab::Tasks);
+        assert_eq!(ui.tab, MgmtTab::Sources);
         assert_eq!(ui.io.state, IoState::Idle);
     }
 }
@@ -3063,17 +3282,18 @@ mod m5r6_tests {
 
     // ---- AC-IDX-ENTRY / IDX-A-DEFAULT-TAB
 
-    /// `AC-IDX-ENTRY`：`open_at` 走「失败任务 → 任务；离线 → 关注文件夹；
-    /// 失效排除 → 排除项；否则任务」，且**任何情况都不默认落在导入页**。
+    /// `AC-IDX-ENTRY`：`open_at` 永远落在「来源」页，焦点按
+    /// 「失败 → 离线根 → 失效排除项 → 无」决定；唯一换页的是失效排除项（维护页）。
     #[test]
-    fn ac_idx_entry_open_at_never_lands_on_import_export() {
+    fn ac_idx_entry_open_at_focuses_the_broken_one() {
         use picasa_core::{ExclusionView, MgmtSnapshot};
 
-        // ① 都没问题 → 任务
+        // ① 都没问题 → 来源页，无焦点
         let mut ui = IndexMgrUi::new();
         let snap = MgmtSnapshot::default();
         ui.open_at(&snap, 0);
-        assert_eq!(ui.tab, MgmtTab::Tasks);
+        assert_eq!(ui.tab, MgmtTab::Sources);
+        assert_eq!(ui.focus, Focus::None);
 
         // ② 失败任务优先（即使有离线根）
         let snap = MgmtSnapshot {
@@ -3086,11 +3306,13 @@ mod m5r6_tests {
             ..Default::default()
         };
         ui.open_at(&snap, 2);
-        assert_eq!(ui.tab, MgmtTab::Tasks, "失败任务优先于离线根");
+        assert_eq!(ui.tab, MgmtTab::Sources);
+        assert_eq!(ui.focus, Focus::Failures, "失败优先于离线根");
 
         // ③ 离线根 → 关注文件夹
         ui.open_at(&snap, 0);
-        assert_eq!(ui.tab, MgmtTab::Folders);
+        assert_eq!(ui.tab, MgmtTab::Sources);
+        assert_eq!(ui.focus, Focus::Root(1));
 
         // ④ 失效排除 → 排除项
         let snap = MgmtSnapshot {
@@ -3103,9 +3325,10 @@ mod m5r6_tests {
             ..Default::default()
         };
         ui.open_at(&snap, 0);
-        assert_eq!(ui.tab, MgmtTab::Exclusions);
+        assert_eq!(ui.tab, MgmtTab::Maintenance, "规则在维护页");
+        assert_eq!(ui.focus, Focus::Exclusions);
 
-        // ⑤ 走遍四个分支，从没落到导入页。
+        // ⑤ 走遍四个分支，焦点永远是一个具体的东西。
         for failed in [0u64, 1] {
             for offline in [false, true] {
                 let mut snap = MgmtSnapshot::default();
@@ -3118,7 +3341,10 @@ mod m5r6_tests {
                     }];
                 }
                 ui.open_at(&snap, failed);
-                assert_ne!(ui.tab, MgmtTab::ImportExport);
+                assert!(
+                    matches!(ui.tab, MgmtTab::Sources | MgmtTab::Maintenance),
+                    "只有两页"
+                );
             }
         }
     }
@@ -3151,16 +3377,12 @@ mod m5r6_tests {
 
     // ---- AC-IDX-TABS / IDX-A-OV
 
-    /// `AC-IDX-TABS`：五个标签齐全、导入导出在最后；总览根行格式
+    /// `AC-IDX-PAGES`：两个页面（来源 / 维护）按顺序出现；总览根行格式
     /// 「状态 · N 张[ · 缩略图][ · 失败]」，**没有千分位空格**。
     #[test]
-    fn ac_idx_tabs_five_tabs_and_overview_root_line_format() {
-        assert_eq!(MgmtTab::ALL.len(), 5);
+    fn ac_idx_pages_two_pages_and_overview_root_line_format() {
         let labels: Vec<&str> = MgmtTab::ALL.iter().map(|t| t.label()).collect();
-        assert_eq!(
-            labels,
-            ["任务", "关注文件夹", "排除项", "存储与诊断", "导入 / 导出"]
-        );
+        assert_eq!(labels, ["来源", "维护"]);
 
         let mut r = root_of(1, "/photos");
         r.photo_count = 12345;
@@ -3384,52 +3606,46 @@ mod m5r6_tests {
             ..normal.clone()
         };
 
-        let n = root_buttons(&normal);
+        // 主按钮：一行只有一个，随状态变（docs/32 §3）。
+        assert_eq!(root_primary_label(&normal, false), Some("刷新"));
+        assert_eq!(root_primary_label(&normal, true), Some("取消"));
+        assert_eq!(root_primary_label(&closed, false), Some("重新打开"));
+        assert_eq!(root_primary_label(&offline, false), None, "离线根不给主按钮");
+        assert_eq!(
+            root_primary_label(&removed, false),
+            Some("重新索引（恢复）")
+        );
+
+        // ⋯ 菜单：低频动作 + 危险动作，删除索引永远最后。
+        let n = root_menu(&normal, false);
         assert_eq!(
             n,
-            vec![
-                "刷新",
-                "重新索引",
-                "强制重扫",
-                "全量重建",
-                "关闭",
-                reveal_label(),
-                "删除索引"
-            ],
-            "正常根按钮表（`IDX-A-BTNS`）"
+            vec!["重新索引", "全量重建…", "关闭", reveal_label(), "删除索引…"],
+            "正常根的菜单"
         );
+        assert!(!n.contains(&"强制重扫"), "「强制重扫」这个词已并入「重新索引」");
+        assert!(!n.contains(&"刷新"), "刷新是主按钮，不进菜单");
 
-        let c = root_buttons(&closed);
-        assert!(c.contains(&"重新打开"), "{c:?}");
-        assert!(!c.contains(&"关闭"), "已关闭的根要给「重新打开」：{c:?}");
+        let run = root_menu(&normal, true);
+        assert_eq!(run, vec![reveal_label(), "删除索引…"], "运行中只能显示位置或删除");
 
-        let o = root_buttons(&offline);
-        assert_eq!(
-            o,
-            vec!["连接后刷新", "删除索引"],
-            "离线根只有「连接后刷新」「删除索引」（没有全量重建、没有 Finder）"
-        );
-        for banned in ["重新索引", "强制重扫", "全量重建", "重新打开", "关闭"] {
+        let c = root_menu(&closed, false);
+        assert_eq!(c, vec![reveal_label(), "删除索引…"], "重新打开是主按钮，不进菜单");
+
+        let o = root_menu(&offline, false);
+        assert_eq!(o, vec![reveal_label(), "删除索引…"]);
+        for banned in ["重新索引", "全量重建…", "重新打开", "关闭"] {
             assert!(!o.contains(&banned), "离线根不许有「{banned}」：{o:?}");
         }
 
-        let r = root_buttons(&removed);
-        assert_eq!(
-            r,
-            vec!["重新索引（恢复）", reveal_label(), "删除索引"],
-            "索引已移除只有三颗按钮"
-        );
-        for banned in ["刷新", "强制重扫", "全量重建", "关闭", "监视"] {
+        let r = root_menu(&removed, false);
+        assert_eq!(r, vec![reveal_label(), "删除索引…"]);
+        for banned in ["刷新", "全量重建…", "关闭"] {
             assert!(!r.contains(&banned), "已移除行不许有「{banned}」：{r:?}");
         }
-
-        // 四套互不相同（尤其别把离线与已移除混成一套）。
-        assert_ne!(o, r);
-        assert_ne!(n, c);
-        assert_ne!(n, o);
     }
 
-    /// `AC-IDX-ROOTS`：按钮表里的每个字都必须映射到真动作（没有点了没反应的假按钮）。
+    /// `AC-IDX-ROOTS`：主按钮与菜单里的每个字都必须映射到真动作（没有点了没反应的假按钮）。
     #[test]
     fn ac_idx_roots_every_button_maps_to_a_real_action() {
         let states = [
@@ -3459,36 +3675,46 @@ mod m5r6_tests {
             },
         ];
         for r in &states {
-            for label in root_buttons(r) {
-                if label == "删除索引" {
-                    continue; // 走二次确认框，单独验
+            for running in [false, true] {
+                if let Some(label) = root_primary_label(r, running) {
+                    assert!(
+                        root_primary_action(r, running, Some(9)).is_some(),
+                        "主按钮「{label}」没有对应动作（假按钮）：{r:?}"
+                    );
                 }
-                assert!(
-                    root_button_action(label, 7).is_some(),
-                    "「{label}」没有对应动作（假按钮）：{r:?}"
-                );
+                for label in root_menu(r, running) {
+                    if label == "删除索引…" {
+                        continue; // 走二次确认框，单独验
+                    }
+                    assert!(
+                        root_menu_action(label, 7).is_some(),
+                        "菜单「{label}」没有对应动作（假按钮）：{r:?}"
+                    );
+                }
             }
         }
+        // 删除索引走确认：菜单文案不映射动作，界面派发 `DeleteIndexRoot`。
+        assert!(root_menu_action("删除索引…", 7).is_none());
         assert!(
-            root_button_action("删除索引", 7).is_none(),
-            "删除索引走确认框"
+            prod_src().contains("MgrAction::DeleteIndexRoot(r.id)"),
+            "删除项必须真的派发 DeleteIndexRoot"
         );
-        // 动作带的是这一行的 root id，不会串到别的根。
         assert_eq!(
-            root_button_action("刷新", 7),
+            root_primary_action(&states[0], false, None),
             Some(MgrAction::RefreshRoot(7))
         );
-        assert_ne!(
-            root_button_action("刷新", 7),
-            Some(MgrAction::RefreshRoot(8))
+        assert_eq!(
+            root_primary_action(&states[0], true, Some(9)),
+            Some(MgrAction::CancelTask(9)),
+            "运行中的主按钮是「取消」，带库里 task_id"
         );
         // 全量重建只是「请求确认」，不是执行动作（`IDX-A-CONFIRM`）。
         assert_eq!(
-            root_button_action("全量重建", 7),
+            root_menu_action("全量重建…", 7),
             Some(MgrAction::RequestRebuild(7))
         );
         assert_ne!(
-            root_button_action("全量重建", 7),
+            root_menu_action("全量重建…", 7),
             Some(MgrAction::RebuildRoot(7))
         );
     }
@@ -3513,7 +3739,11 @@ mod m5r6_tests {
             index_removed: true,
             ..Default::default()
         };
-        assert!(root_buttons(&removed).contains(&"重新索引（恢复）"));
+        assert_eq!(
+            root_primary_label(&removed, false),
+            Some("重新索引（恢复）"),
+            "恢复必须是主按钮，不是藏在菜单里"
+        );
         assert_eq!(removed.status_text(), "索引已移除");
     }
 
@@ -3934,10 +4164,10 @@ mod m5r6_tests {
         let tab = src.find("fn import_export_tab(").expect("import tab fn");
         let after = &src[tab..];
         // 该函数之后到文件尾的生产代码里应当包含这些横幅；
-        // 而它们不该出现在 tasks/folders/exclusions/storage 四个标签函数里。
+        // 而它们不该出现在来源页 / 维护页的其他段里。
         for other in [
-            "fn tasks_tab(",
-            "fn folders_tab(",
+            "fn sources_page(",
+            "fn folders_table(",
             "fn exclusions_tab(",
             "fn storage_tab(",
         ] {

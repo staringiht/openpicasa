@@ -305,8 +305,11 @@ fn tc_m22_idx_004_failures_are_grouped_and_batch_actionable() {
             .unwrap();
     assert_eq!(ids.len(), 1, "必须能取到待重试的照片 id");
 
-    // 默认分页到有问题的标签
-    assert_eq!(snap.default_tab(snap.failed_task_count), MgmtTab::Tasks);
+    // 有失败 → 打开索引管理时焦点落在失败分类上（docs/32 §5）
+    assert_eq!(
+        snap.attention(snap.failed_task_count),
+        picasa_core::Attention::Failures
+    );
 }
 
 // ---------------------------------------------------------------- TC-M22-IDX-003
