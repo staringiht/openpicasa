@@ -1016,6 +1016,32 @@ impl OpenPicasaApp {
                 }
                 Err(e) => tracing::warn!(error = %e, "索引管理快照刷新失败"),
             }
+            // IDX-06：任务页的数据（筛选 / 翻页 / 勾选都在 UI 侧，这里只重查当前页）。
+            // 只在任务页打开时查，来源 / 维护页不付这笔查询代价。
+            if self.index_mgr.open && self.index_mgr.tab == picasa_core::MgmtTab::Tasks {
+                let page = self.index_mgr.task_page;
+                let offset = page.saturating_mul(crate::index_mgr::TASKS_PER_PAGE);
+                match db.tasks_filtered(
+                    &self.index_mgr.task_filter,
+                    offset,
+                    crate::index_mgr::TASKS_PER_PAGE,
+                ) {
+                    Ok((rows, total)) => {
+                        self.index_mgr.task_rows = rows
+                            .iter()
+                            .map(|r| picasa_core::task_view(r, None))
+                            .collect();
+                        self.index_mgr.task_total = total;
+                        let max_page = (total as usize)
+                            .div_ceil(crate::index_mgr::TASKS_PER_PAGE)
+                            .saturating_sub(1);
+                        if self.index_mgr.task_page > max_page {
+                            self.index_mgr.task_page = max_page;
+                        }
+                    }
+                    Err(e) => tracing::warn!(error = %e, "任务页查询失败"),
+                }
+            }
         }
     }
 
@@ -1403,6 +1429,38 @@ impl OpenPicasaApp {
         }
     }
 
+    /// IDX-06：任务页「重试所选」。
+    ///
+    /// 按任务行记的 kind 分流：重建（kind 2）回 `enqueue_rebuild`，其余回
+    /// `enqueue_scan`（扫描会复用同一条任务行、从 checkpoint 续跑）。
+    /// 只对**已结束**的失败任务有意义；未结束的行会被扫描入口自身去重。
+    fn retry_tasks(&mut self, ids: &[i64]) {
+        let Ok(db) = self.lib.db() else { return };
+        let mut scan: Vec<std::path::PathBuf> = Vec::new();
+        let mut rebuild: Vec<std::path::PathBuf> = Vec::new();
+        for id in ids {
+            let Ok(Some(t)) = db.task(*id) else { continue };
+            let p = std::path::PathBuf::from(&t.scope_path);
+            if t.kind == picasa_db::TaskKind::Reindex.code() {
+                rebuild.push(p);
+            } else {
+                scan.push(p);
+            }
+        }
+        drop(db);
+        let mut n = 0;
+        if !scan.is_empty() {
+            n += self.index.enqueue_scan(&scan);
+        }
+        if !rebuild.is_empty() {
+            n += self.index.enqueue_rebuild(&rebuild);
+        }
+        if n > 0 {
+            self.lib.toast = Some((format!("已重新排队 {n} 个索引任务"), 3.0));
+            self.mgmt_next_refresh = std::time::Instant::now();
+        }
+    }
+
     /// 索引管理页点出的动作。
     ///
     /// 本方法**只调已有能力**，不在这里写 SQL——与 `diagnostics` 一样，
@@ -1430,6 +1488,41 @@ impl OpenPicasaApp {
                         self.lib.toast =
                             Some(("该索引任务已取消（已建索引与用户标记保留）".into(), 3.0));
                         self.mgmt_next_refresh = std::time::Instant::now();
+                    }
+                }
+                // IDX-06：任务页批量取消。逐条走 `cancel_task`（取消 A 不动 B），
+                // 只数真正落库的那几条——已结束的行点不动时不能假装取消了。
+                MgrAction::CancelTasks(ids) => {
+                    let n = ids
+                        .iter()
+                        .filter(|id| self.index.cancel_task(**id, "用户批量取消"))
+                        .count();
+                    if n > 0 {
+                        self.lib.toast = Some((
+                            format!("已取消 {n} 个索引任务（已建索引与标记保留）"),
+                            3.0,
+                        ));
+                        self.mgmt_next_refresh = std::time::Instant::now();
+                    }
+                }
+                MgrAction::RetryTasks(ids) => self.retry_tasks(&ids),
+                // 筛选 / 翻页 / 勾选：UI 已把状态写进 `IndexMgrUi`，这里只负责
+                // 「立刻重查」，不必等下一个 1 Hz 刷新点。
+                MgrAction::SetTaskFilter(_) | MgrAction::SetTaskPage(_) => {
+                    self.mgmt_next_refresh = std::time::Instant::now();
+                }
+                MgrAction::ToggleTaskSelected(id) => {
+                    if !self.index_mgr.task_selected.remove(&id) {
+                        self.index_mgr.task_selected.insert(id);
+                    }
+                }
+                MgrAction::SetPageSelection(ids, on) => {
+                    for id in ids {
+                        if on {
+                            self.index_mgr.task_selected.insert(id);
+                        } else {
+                            self.index_mgr.task_selected.remove(&id);
+                        }
                     }
                 }
                 MgrAction::RetryKind(kind) => self.retry_failure_kind(kind),
@@ -2326,7 +2419,7 @@ impl OpenPicasaApp {
     fn finish_root_purge(&mut self, root: &str) {
         self.lib.purge_root(std::path::Path::new(&root));
         // 索引面板里该根的任务行（运行中/等待中）也要撤掉，否则它会一直占着一行。
-        self.board.forget(&root);
+        self.board.forget(root);
         // m10756：彻底删除导入根后，来源节点可能已经不剩任何根了，
         // 左栏「导入的索引」分组必须重算——否则那个节点会留在树上（点开是空的）。
         // 脏标记只负责「下一帧重取」，真正的裁剪在 DB 层 `purge_index_for_root`。
@@ -7674,6 +7767,11 @@ impl eframe::App for OpenPicasaApp {
             && cap.take_index_mgr_request()
         {
             self.index_mgr.open = true;
+            // IDX-06 对拍：`OPENPICASA_SCREENSHOT_INDEX_TAB=tasks` 直接落到任务页。
+            if std::env::var("OPENPICASA_SCREENSHOT_INDEX_TAB").as_deref() == Ok("tasks") {
+                self.index_mgr.tab = picasa_core::MgmtTab::Tasks;
+            }
+            self.mgmt_next_refresh = std::time::Instant::now();
         }
         // 调试：`OPENPICASA_SCREENSHOT_PROGRESS=1` 直接摆出索引进度浮窗（M7 S6 对拍）。
         if let Some(cap) = &mut self.capture

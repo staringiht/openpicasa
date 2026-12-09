@@ -312,15 +312,18 @@ pub enum MgmtTab {
     Sources,
     /// 维护：规则（排除项）、磁盘（存储与诊断）、迁移（导入 / 导出）。
     Maintenance,
+    /// 任务：历史 + 进行中任务的筛选 / 检索 / 分页 / 批量操作（IDX-06）。
+    Tasks,
 }
 
 impl MgmtTab {
-    pub const ALL: [Self; 2] = [Self::Sources, Self::Maintenance];
+    pub const ALL: [Self; 3] = [Self::Sources, Self::Maintenance, Self::Tasks];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Sources => "来源",
             Self::Maintenance => "维护",
+            Self::Tasks => "任务",
         }
     }
 }
@@ -871,7 +874,7 @@ pub fn live_task_views(board: &crate::index::IndexSnapshot) -> Vec<TaskView> {
 ///
 /// `elapsed_override`：活任务由调用方给（会话内算的已用时长），
 /// 历史任务用 `duration_ms`。
-fn task_view(t: &TaskRow, elapsed_override: Option<i64>) -> TaskView {
+pub fn task_view(t: &TaskRow, elapsed_override: Option<i64>) -> TaskView {
     let elapsed_ms = elapsed_override.or(t.duration_ms).unwrap_or(0).max(0);
     let state = IndexState::from_code(t.status);
     TaskView {

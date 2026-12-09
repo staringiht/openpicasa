@@ -115,10 +115,10 @@ fn ac_idx_tabs_two_pages_in_fixed_order() {
     let labels: Vec<&str> = MgmtTab::ALL.iter().map(|t| t.label()).collect();
     assert_eq!(
         labels,
-        ["来源", "维护"],
-        "两页顺序是产品定义，不是实现顺序"
+        ["来源", "维护", "任务"],
+        "三页顺序是产品定义，不是实现顺序（任务页是 IDX-06 新增的第三个）"
     );
-    assert_eq!(MgmtTab::ALL.len(), 2);
+    assert_eq!(MgmtTab::ALL.len(), 3);
 
     // 页面上的数字全部来自同一份快照：根目录、张数、最近更新都是原始值。
     let f = fixture();

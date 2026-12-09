@@ -22,6 +22,57 @@ use rusqlite::{OptionalExtension, params};
 /// 与 `lib.rs::photo_cols()` 同样的道理：`recent_tasks` / `task` / `unfinished_tasks`
 /// / `finished_tasks` 四处 SELECT 各写一遍列，加字段时漏改一处就只在运行期炸。
 /// 收口之后 `map_task` 的下标与它是一对。
+/// 任务页筛选条件（IDX-06）。
+///
+/// 空集合 = 不限制该维度；三个字段都空 = 全部任务。`query` 对 `scope` 做子串匹配。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TaskFilter {
+    pub statuses: Vec<i64>,
+    pub kinds: Vec<i64>,
+    pub query: String,
+}
+
+impl TaskFilter {
+    /// 不限制任何维度（「全部状态 / 全部类型 / 不检索」）。
+    pub fn is_empty(&self) -> bool {
+        self.statuses.is_empty() && self.kinds.is_empty() && self.query.trim().is_empty()
+    }
+
+    /// 用于「筛选条件是否变了」的缓存键（UI 侧防抖用）。
+    pub fn cache_key(&self) -> String {
+        format!(
+            "{}|{}|{}",
+            self.statuses
+                .iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>()
+                .join(","),
+            self.kinds
+                .iter()
+                .map(|k| k.to_string())
+                .collect::<Vec<_>>()
+                .join(","),
+            self.query.trim()
+        )
+    }
+}
+
+fn placeholders(n: usize) -> String {
+    (1..=n).map(|_| "?").collect::<Vec<_>>().join(",")
+}
+
+/// SQL `LIKE` 的通配符转义（配 `ESCAPE '\'` 使用）。
+fn escape_like(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 const TASK_COLS: &str = "task_id, root_id, scope_path, kind, status, started_at, finished_at,
                          error_code, outcome, processed, failed, duration_ms,
                          cancel_reason, user_paused, scope_kind, generation";
@@ -215,6 +266,67 @@ impl Db {
         ))?;
         let rows = st.query_map(params![limit as i64], map_task)?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    /// 任务页（IDX-06）：按状态/类型筛选 + 范围子串检索，**可分页**，不再硬截 50。
+    ///
+    /// 返回 `(本页行, 命中总数)`。排序按 `task_id` 倒序（与 `recent_tasks` 一致），
+    /// 分页由调用方给 `offset/limit`；`limit == 0` 表示只数总数。
+    ///
+    /// 检索串按 SQL `LIKE` 匹配 `scope`（大小写不敏感取决于 collation，这里按
+    /// `LIKE` 默认的 ASCII 不敏感行为），`%`/`_`/`\` 会转义，不当通配符。
+    pub fn tasks_filtered(
+        &self,
+        filter: &TaskFilter,
+        offset: usize,
+        limit: usize,
+    ) -> Result<(Vec<TaskRow>, u64)> {
+        let mut where_sql = String::from("1=1");
+        let mut values: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+        if !filter.statuses.is_empty() {
+            where_sql.push_str(&format!(
+                " AND status IN ({})",
+                placeholders(filter.statuses.len())
+            ));
+            for s in &filter.statuses {
+                values.push(Box::new(*s));
+            }
+        }
+        if !filter.kinds.is_empty() {
+            where_sql.push_str(&format!(
+                " AND kind IN ({})",
+                placeholders(filter.kinds.len())
+            ));
+            for k in &filter.kinds {
+                values.push(Box::new(*k));
+            }
+        }
+        let q = filter.query.trim();
+        if !q.is_empty() {
+            where_sql.push_str(" AND scope_path LIKE ? ESCAPE '\\'");
+            values.push(Box::new(format!("%{}%", escape_like(q))));
+        }
+
+        let total: i64 = self.conn.query_row(
+            &format!("SELECT COUNT(*) FROM index_tasks WHERE {where_sql}"),
+            rusqlite::params_from_iter(values.iter().map(|v| v.as_ref())),
+            |r| r.get(0),
+        )?;
+
+        let mut rows_out = Vec::new();
+        if limit > 0 {
+            values.push(Box::new(limit as i64));
+            values.push(Box::new(offset as i64));
+            let mut st = self.conn.prepare(&format!(
+                "SELECT {TASK_COLS} FROM index_tasks WHERE {where_sql} ORDER BY task_id DESC LIMIT ? OFFSET ?"
+            ))?;
+            let rows = st.query_map(
+                rusqlite::params_from_iter(values.iter().map(|v| v.as_ref())),
+                map_task,
+            )?;
+            rows_out = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        }
+        Ok((rows_out, total.max(0) as u64))
     }
 
     /// 某个任务的任务行（测试与「恢复未完成任务」用）。

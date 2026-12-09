@@ -37,6 +37,18 @@ pub enum MgrAction {
     /// 用户逐任务继续（M4.3 阶段 1，带库里的 task_id）
     ResumeTask(i64),
     CancelTask(i64),
+    /// IDX-06 任务页：批量取消所选（App 只取消其中未结束的）。
+    CancelTasks(Vec<i64>),
+    /// IDX-06 任务页：批量重试所选失败任务（按行 kind 回到扫描 / 重建入口）。
+    RetryTasks(Vec<i64>),
+    /// IDX-06 任务页：替换筛选条件（状态 / 类型 / 检索串三合一）。
+    SetTaskFilter(picasa_db::TaskFilter),
+    /// IDX-06 任务页：翻到第 n 页（0 起）。
+    SetTaskPage(usize),
+    /// IDX-06 任务页：勾选 / 取消勾选一行。
+    ToggleTaskSelected(i64),
+    /// IDX-06 任务页：当前页全选 / 全不选（带本页 task_id 列表）。
+    SetPageSelection(Vec<i64>, bool),
     RetryKind(FailureKind),
     IgnoreKind(FailureKind),
     UnignoreKind(FailureKind),
@@ -598,8 +610,16 @@ pub enum Focus {
 pub struct IndexMgrUi {
     pub open: bool,
     pub tab: MgmtTab,
-    /// 来源页底部「任务历史」是否展开（默认收起）。
-    pub history_open: bool,
+    /// IDX-06：任务页筛选（状态 / 类型 / 检索串）。改动后 App 会立刻重查当前页。
+    pub task_filter: picasa_db::TaskFilter,
+    /// IDX-06：任务页当前页码（0 起）。
+    pub task_page: usize,
+    /// IDX-06：任务页勾选的行（`task_id`）。翻页 / 换筛选时清空。
+    pub task_selected: std::collections::BTreeSet<i64>,
+    /// IDX-06：App 每次刷新写进来的「当前页行」（已按筛选分页）。
+    pub task_rows: Vec<TaskView>,
+    /// IDX-06：筛选命中的总条数（分页分母）。
+    pub task_total: u64,
     /// 失败分类是否展开（默认收起，与原型 `.alert` 的「展开分类」一致；
     /// 从角标进来时自动展开，保证失败仍然「不静默」）。
     pub failures_open: bool,
@@ -851,19 +871,6 @@ pub fn delete_index_available(_r: &RootView) -> bool {
     true
 }
 
-/// 「清空任务历史…」是否该给（m10756）。
-///
-/// 判据是「有没有已结束的记录」，而不是「任务列表空不空」：列表空但库里留着
-/// 一堆历史任务时，按钮仍然要有；列表里全是正在跑的任务时，按钮要灰掉
-/// ——点下去什么都不会发生，比不让点更让人困惑。
-///
-/// 「已结束」用 `outcome.is_some()` 判：只有终态才写 outcome，
-/// 运行/排队/暂停三种活任务的 outcome 都是 `None`。
-pub fn history_clear_available(snap: &MgmtSnapshot) -> bool {
-    snap.tasks.iter().any(|t| t.outcome.is_some())
-}
-
-/// 排除项标签里「批量恢复 / 清理失效项」是否可用。
 pub fn exclusion_bulk_state(items: &[ExclusionView]) -> (bool, bool) {
     (!items.is_empty(), items.iter().any(|e| e.path_missing))
 }
@@ -1075,10 +1082,8 @@ pub fn show(
                         snap,
                         now,
                         &mut focus,
-                        &mut state.history_open,
                         &mut state.failures_open,
                         &mut actions,
-                        &mut confirm,
                     ),
                     MgmtTab::Maintenance => maintenance_page(
                         ui,
@@ -1089,6 +1094,10 @@ pub fn show(
                         &mut actions,
                         &mut confirm,
                     ),
+                    // IDX-06：任务页（筛选 / 检索 / 分页 / 批量）。
+                    MgmtTab::Tasks => {
+                        tasks_page(ui, theme, snap, state, &mut actions, &mut confirm)
+                    }
                 });
             // ---- 底栏（原型 `.m-foot`）：一行汇总 + 右侧安全说明
             ui.add_space(12.0);
@@ -1452,84 +1461,321 @@ fn failures_block(
     });
 }
 
-/// 任务历史：收进可展开区，不再单独成页。正在跑的任务已经画在来源行里。
+/// IDX-06：任务页每页条数。100 条任务正好两页翻完（验收「两屏内可操作」）。
+pub const TASKS_PER_PAGE: usize = 50;
+
+/// 任务页状态筛选片（值 = `index_tasks.status` 码；空 = 全部）。
+const TASK_STATUS_FILTERS: [(&str, &[i64]); 7] = [
+    ("全部", &[]),
+    ("进行中", &[1, 2]),
+    ("等待", &[0]),
+    ("暂停", &[5]),
+    ("完成", &[3]),
+    ("部分失败", &[4]),
+    ("不可访问", &[6]),
+];
+
+/// 任务页类型下拉（值 = `TaskKind` 码；None = 全部）。
+const TASK_KIND_FILTERS: [(&str, Option<i64>); 7] = [
+    ("全部类型", None),
+    ("首次索引", Some(0)),
+    ("刷新", Some(1)),
+    ("重建", Some(2)),
+    ("恢复", Some(3)),
+    ("回填尺寸", Some(4)),
+    ("校验", Some(5)),
+];
+
+fn task_status_color(theme: &Theme, status: &str) -> Color32 {
+    match status {
+        "已完成" => theme.ok,
+        "部分失败" => theme.warn,
+        "不可访问" => theme.danger,
+        "扫描中" | "生成缩略图中" => theme.progress,
+        "暂停" => theme.warn,
+        _ => theme.text_disabled,
+    }
+}
+
+/// 「任务」页（IDX-06）：筛选 + 检索 + 分页 + 勾选批量操作。
 ///
-/// 不用 egui 的可折叠标题组件：M5-R6 门禁把「可展开目录树」列为 OUT-PLANNED，
-/// 并直接钉了它的类型名；这里用一行链接按钮 + `state.history_open` 开关。
-fn history_block(
+/// 数据由 App 在刷新时查好放进 `state.task_rows / task_total`（页面只画）。
+/// 所有动作都走 [`MgrAction`]，`App::handle_mgr_actions` 再落到 `IndexService`——
+/// 这一页不直接碰库、不自己开线程。
+fn tasks_page(
     ui: &mut Ui,
     theme: &Theme,
     snap: &MgmtSnapshot,
-    open: &mut bool,
+    state: &mut IndexMgrUi,
+    actions: &mut Vec<MgrAction>,
     confirm: &mut Confirm,
 ) {
-    let history: Vec<&TaskView> = snap
-        .tasks
-        .iter()
-        .filter(|t| t.outcome.is_some())
-        .collect();
-    if history.is_empty() && !snap.paused_by_system {
-        return;
-    }
-    ui.add_space(16.0);
-    let r = ui.available_rect_before_wrap();
-    ui.painter()
-        .hline(r.x_range(), r.top(), egui::Stroke::new(1.0, theme.hairline));
-    ui.add_space(10.0);
-    let header = format!("任务历史（{}）", history.len());
-    let tri = if *open { "v" } else { ">" };
-    let _ = tri;
-    // `▾` 在部分系统字体里缺字，会渲染成细条；改用画出来的实心三角。
+    page_section(
+        ui,
+        theme,
+        "任务",
+        "正在跑、排队中与已结束的索引任务；可按状态 / 类型 / 路径筛选，勾选后批量取消或重试。",
+    );
+
+    // ---- 筛选条：状态片 + 类型下拉
+    ui.horizontal_wrapped(|ui| {
+        for (label, codes) in TASK_STATUS_FILTERS {
+            let active = state.task_filter.statuses == codes;
+            let fg = if active {
+                theme.accent_ink
+            } else {
+                theme.text_secondary
+            };
+            let bg = if active {
+                theme.accent_soft
+            } else {
+                theme.chip_bg
+            };
+            let out = ui.add(
+                egui::Button::new(RichText::new(label).size(11.0).color(fg))
+                    .fill(bg)
+                    .corner_radius(11.0)
+                    .min_size(egui::vec2(0.0, 22.0))
+                    .stroke(egui::Stroke::NONE),
+            );
+            if out.clicked() {
+                state.task_filter.statuses = codes.to_vec();
+                state.task_page = 0;
+                state.task_selected.clear();
+                actions.push(MgrAction::SetTaskFilter(state.task_filter.clone()));
+            }
+        }
+        ui.add_space(6.0);
+        let current = state.task_filter.kinds.first().copied();
+        let selected_text = TASK_KIND_FILTERS
+            .iter()
+            .find(|(_, c)| *c == current)
+            .map(|(l, _)| *l)
+            .unwrap_or("全部类型");
+        egui::ComboBox::from_id_salt("m7-task-kind")
+            .width(96.0)
+            .selected_text(RichText::new(selected_text).size(11.0))
+            .show_ui(ui, |ui| {
+                for (label, code) in TASK_KIND_FILTERS {
+                    let hit = ui
+                        .selectable_label(current == code, RichText::new(label).size(11.0))
+                        .clicked();
+                    if hit {
+                        state.task_filter.kinds = code.into_iter().collect();
+                        state.task_page = 0;
+                        state.task_selected.clear();
+                        actions.push(MgrAction::SetTaskFilter(state.task_filter.clone()));
+                    }
+                }
+            });
+    });
+
+    // ---- 检索 + 页脚（共 N 条 / 翻页）
+    ui.add_space(8.0);
     ui.horizontal(|ui| {
-        let (r, resp) = ui.allocate_exact_size(egui::vec2(12.0, 18.0), egui::Sense::click());
-        let c = r.center();
-        let pts = if *open {
-            vec![c + egui::vec2(-4.0, -2.0), c + egui::vec2(4.0, -2.0), c + egui::vec2(0.0, 3.0)]
-        } else {
-            vec![c + egui::vec2(-2.0, -4.0), c + egui::vec2(-2.0, 4.0), c + egui::vec2(3.0, 0.0)]
-        };
-        ui.painter().add(egui::Shape::convex_polygon(
-            pts,
-            theme.text_secondary,
-            egui::Stroke::NONE,
-        ));
-        let clicked_tri = resp.clicked();
-        let clicked_text = link_button(ui, theme, &header, theme.text_secondary, 11.5);
-        if clicked_tri || clicked_text {
-            *open = !*open;
+        ui.label(RichText::new("检索").size(11.0).color(theme.text_secondary));
+        let resp = ui.add(
+            egui::TextEdit::singleline(&mut state.task_filter.query)
+                .hint_text("按路径检索…")
+                .desired_width(240.0),
+        );
+        if resp.changed() {
+            state.task_page = 0;
+            state.task_selected.clear();
+            actions.push(MgrAction::SetTaskFilter(state.task_filter.clone()));
+        }
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new(format!("共 {} 条", group_thousands(state.task_total)))
+                .size(11.0)
+                .color(theme.text_disabled),
+        );
+        let pages = (state.task_total as usize).div_ceil(TASKS_PER_PAGE).max(1);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let cur = state.task_page + 1;
+            ui.label(
+                RichText::new(format!("第 {cur} / {pages} 页"))
+                    .size(11.0)
+                    .color(theme.text_disabled),
+            );
+            if cur < pages && link_button(ui, theme, "下一页", theme.accent_ink, 11.0) {
+                state.task_page += 1;
+                state.task_selected.clear();
+                actions.push(MgrAction::SetTaskPage(state.task_page));
+            }
+            if state.task_page > 0 && link_button(ui, theme, "上一页", theme.accent_ink, 11.0) {
+                state.task_page -= 1;
+                state.task_selected.clear();
+                actions.push(MgrAction::SetTaskPage(state.task_page));
+            }
+        });
+    });
+
+    let selected_rows: Vec<TaskView> = state
+        .task_rows
+        .iter()
+        .filter(|t| state.task_selected.contains(&t.task_id))
+        .cloned()
+        .collect();
+    let cancelable: Vec<i64> = selected_rows
+        .iter()
+        .filter(|t| t.outcome.is_none())
+        .map(|t| t.task_id)
+        .collect();
+    let retryable: Vec<i64> = selected_rows
+        .iter()
+        .filter(|t| {
+            matches!(
+                t.outcome.as_deref(),
+                Some("部分失败") | Some("失败")
+            ) || (t.outcome.is_none() && t.status == "不可访问")
+        })
+        .map(|t| t.task_id)
+        .collect();
+    let page_ids: Vec<i64> = state.task_rows.iter().map(|t| t.task_id).collect();
+    let mut select_all =
+        !page_ids.is_empty() && page_ids.iter().all(|id| state.task_selected.contains(id));
+
+    // ---- 批量操作条（放在表格上方：不随 50 行滚出视野）
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(format!("已选 {} 条", state.task_selected.len()))
+                .size(11.0)
+                .color(theme.text_secondary),
+        );
+        ui.add_space(6.0);
+        if action_button_h(
+            ui,
+            theme,
+            &format!("取消所选（{}）", cancelable.len()),
+            None,
+            false,
+            26.0,
+            !cancelable.is_empty(),
+        ) {
+            actions.push(MgrAction::CancelTasks(cancelable.clone()));
+        }
+        ui.add_space(6.0);
+        if action_button_h(
+            ui,
+            theme,
+            &format!("重试所选（{}）", retryable.len()),
+            None,
+            true,
+            26.0,
+            !retryable.is_empty(),
+        ) {
+            actions.push(MgrAction::RetryTasks(retryable.clone()));
+        }
+        if snap.tasks.iter().any(|t| t.outcome.is_some()) {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if link_button(ui, theme, "清空历史…", theme.text_disabled, 11.0) {
+                    *confirm = Confirm::ClearTaskHistory;
+                }
+            });
         }
     });
-    if *open {
-        ui.add_space(2.0);
-        for t in &history {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(&t.scope)
-                        .size(11.5)
-                        .color(theme.text_primary),
-                );
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new(format!(
-                        "{} · {} · {}",
-                        t.kind,
-                        t.status,
-                        task_end_summary(t)
-                    ))
-                    .size(10.5)
-                    .color(theme.text_disabled),
-                );
-            });
-            ui.add_space(2.0);
-        }
-        if has_history_rows(snap)
+
+    // ---- 表格
+    ui.add_space(8.0);
+    if state.task_rows.is_empty() {
+        ui.add_space(10.0);
+        ui.label(
+            RichText::new("没有符合条件的任务。")
+                .size(11.5)
+                .color(theme.text_disabled),
+        );
+        if snap.tasks.iter().any(|t| t.outcome.is_some())
             && link_button(ui, theme, "清空任务历史…", theme.text_disabled, 11.0)
         {
             *confirm = Confirm::ClearTaskHistory;
         }
+        return;
     }
-    // P-03：系统暂停态**不给「继续」按钮**，只如实说明
+    egui::Grid::new("m7-task-grid")
+        .num_columns(7)
+        .spacing([14.0, 8.0])
+        .show(ui, |ui| {
+            if ui.add(egui::Checkbox::without_text(&mut select_all)).changed() {
+                actions.push(MgrAction::SetPageSelection(page_ids.clone(), select_all));
+            }
+            for label in ["范围", "类型", "状态", "进度 / 结局", "用时", "操作"] {
+                ui.label(RichText::new(label).size(10.5).color(theme.text_disabled));
+            }
+            ui.end_row();
+
+            for t in &state.task_rows {
+                let mut checked = state.task_selected.contains(&t.task_id);
+                if ui.add(egui::Checkbox::without_text(&mut checked)).changed() {
+                    actions.push(MgrAction::ToggleTaskSelected(t.task_id));
+                }
+                ui.scope(|ui| {
+                    ui.set_max_width(292.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&t.scope)
+                                .size(11.0)
+                                .color(theme.text_primary),
+                        )
+                        .truncate(),
+                    );
+                });
+                ui.add_sized(
+                    [76.0, 18.0],
+                    egui::Label::new(
+                        RichText::new(&t.kind).size(10.5).color(theme.text_secondary),
+                    )
+                    .truncate(),
+                );
+                ui.horizontal(|ui| {
+                    status_chip(ui, theme, &t.status, task_status_color(theme, &t.status));
+                });
+                let detail = match t.outcome.as_deref() {
+                    Some(_) => task_end_summary(t),
+                    None => task_progress_text(t),
+                };
+                ui.add_sized(
+                    [150.0, 18.0],
+                    egui::Label::new(
+                        RichText::new(detail).size(10.5).color(theme.text_secondary),
+                    )
+                    .truncate(),
+                );
+                ui.add_sized(
+                    [52.0, 18.0],
+                    egui::Label::new(
+                        RichText::new(&t.elapsed_text)
+                            .size(10.5)
+                            .color(theme.text_disabled),
+                    ),
+                );
+                ui.horizontal(|ui| {
+                    if t.user_paused {
+                        if link_button(ui, theme, "继续", theme.accent_ink, 10.5) {
+                            actions.push(MgrAction::ResumeTask(t.task_id));
+                        }
+                    } else if t.outcome.is_none() {
+                        if t.status == "等待" || t.status == "暂停" {
+                            if link_button(ui, theme, "取消", theme.text_secondary, 10.5) {
+                                actions.push(MgrAction::CancelTask(t.task_id));
+                            }
+                        } else if link_button(ui, theme, "暂停", theme.text_secondary, 10.5) {
+                            actions.push(MgrAction::PauseTask(t.task_id));
+                        }
+                        if t.status != "等待" && t.status != "暂停"
+                            && link_button(ui, theme, "取消", theme.text_secondary, 10.5)
+                        {
+                            actions.push(MgrAction::CancelTask(t.task_id));
+                        }
+                    }
+                });
+                ui.end_row();
+            }
+        });
+
     if snap.paused_by_system {
+        ui.add_space(6.0);
         ui.label(
             RichText::new("系统暂停中（休眠 / 低电量），恢复由系统事件自动发生")
                 .size(11.0)
@@ -1538,11 +1784,7 @@ fn history_block(
     }
 }
 
-fn has_history_rows(snap: &MgmtSnapshot) -> bool {
-    snap.tasks.iter().any(|t| t.outcome.is_some())
-}
-
-/// 「来源」页：失败分类 + 来源表 + 任务历史（折叠）。
+/// 「来源」页：失败分类 + 来源表。
 ///
 /// 参数都是「本页要画/要改的东西」：快照、焦点、折叠状态、动作出口、确认状态。
 #[allow(clippy::too_many_arguments)]
@@ -1552,10 +1794,8 @@ fn sources_page(
     snap: &MgmtSnapshot,
     now: i64,
     focus: &mut Focus,
-    history_open: &mut bool,
     failures_open: &mut bool,
     actions: &mut Vec<MgrAction>,
-    confirm: &mut Confirm,
 ) {
     failures_block(ui, theme, snap, failures_open, actions);
     if !failure_rows(snap).is_empty() {
@@ -1566,7 +1806,7 @@ fn sources_page(
         _ => None,
     };
     folders_table(ui, theme, snap, now, focus_root, actions);
-    history_block(ui, theme, snap, history_open, confirm);
+    // 任务历史已独立成「任务」页（IDX-06）：来源页只回答「照片从哪来」。
 }
 
 /// 「维护」页：三个自上而下的段落，不再用标签把它们拆开。
@@ -3636,12 +3876,14 @@ mod tests {
     // ---- M4 新增逻辑的纯函数测试（docs/12 §0.1、docs/11 §2.1.2）----
 
     #[test]
-    fn mgmt_tab_has_two_pages_sources_then_maintenance() {
-        assert_eq!(MgmtTab::ALL.len(), 2);
+    fn mgmt_tab_has_three_pages_sources_maintenance_tasks() {
+        assert_eq!(MgmtTab::ALL.len(), 3);
         assert_eq!(MgmtTab::ALL[0], MgmtTab::Sources);
         assert_eq!(MgmtTab::ALL[1], MgmtTab::Maintenance);
+        assert_eq!(MgmtTab::ALL[2], MgmtTab::Tasks);
         assert_eq!(MgmtTab::Sources.label(), "来源");
         assert_eq!(MgmtTab::Maintenance.label(), "维护");
+        assert_eq!(MgmtTab::Tasks.label(), "任务");
     }
 
     #[test]
@@ -3796,8 +4038,11 @@ mod m5r6_tests {
                 }
                 ui.open_at(&snap, failed);
                 assert!(
-                    matches!(ui.tab, MgmtTab::Sources | MgmtTab::Maintenance),
-                    "只有两页"
+                    matches!(
+                        ui.tab,
+                        MgmtTab::Sources | MgmtTab::Maintenance | MgmtTab::Tasks
+                    ),
+                    "只有三页"
                 );
             }
         }
@@ -3829,6 +4074,51 @@ mod m5r6_tests {
         }
     }
 
+    // ---- IDX-06：任务页筛选 / 分页的纯逻辑
+
+    /// `IDX-06`：状态筛选片必须**穷尽**七个状态码且两两不重叠——
+    /// 漏一个状态，用户就永远筛不出那类任务；重叠会让同一个任务出现在两个筛选里。
+    #[test]
+    fn idx06_task_status_filters_cover_every_code_without_overlap() {
+        let mut seen: Vec<i64> = Vec::new();
+        for (label, codes) in TASK_STATUS_FILTERS {
+            assert!(!label.is_empty());
+            for c in codes {
+                assert!(!seen.contains(c), "状态码 {c} 被两个筛选片重复覆盖");
+                seen.push(*c);
+            }
+        }
+        seen.sort_unstable();
+        assert_eq!(seen, [0, 1, 2, 3, 4, 5, 6], "七个状态码必须全覆盖");
+        // 第一片「全部」= 空筛选；其余每一片都带码。
+        assert!(TASK_STATUS_FILTERS[0].1.is_empty());
+        assert!(TASK_STATUS_FILTERS[1..].iter().all(|(_, c)| !c.is_empty()));
+    }
+
+    /// `IDX-06`：每页 50 条 → 100 条任务正好两页（验收「两屏内可操作」）。
+    #[test]
+    fn idx06_task_page_size_puts_hundred_items_in_two_screens() {
+        assert_eq!(TASKS_PER_PAGE, 50);
+        let pages = |total: usize| total.div_ceil(TASKS_PER_PAGE);
+        assert_eq!(pages(0), 0);
+        assert_eq!(pages(1), 1);
+        assert_eq!(pages(50), 1);
+        assert_eq!(pages(51), 2);
+        assert_eq!(pages(100), 2);
+    }
+
+    /// `IDX-06`：类型下拉必须覆盖六种 `TaskKind`，且 None（全部）只有一个。
+    #[test]
+    fn idx06_task_kind_filters_cover_all_task_kinds() {
+        let codes: Vec<i64> = TASK_KIND_FILTERS.iter().filter_map(|(_, c)| *c).collect();
+        assert_eq!(codes, [0, 1, 2, 3, 4, 5]);
+        assert_eq!(
+            TASK_KIND_FILTERS.iter().filter(|(_, c)| c.is_none()).count(),
+            1,
+            "「全部类型」只能有一个入口"
+        );
+    }
+
     // ---- AC-IDX-TABS / IDX-A-OV
 
     /// `AC-IDX-PAGES`：两个页面（来源 / 维护）按顺序出现；总览根行格式
@@ -3836,7 +4126,7 @@ mod m5r6_tests {
     #[test]
     fn ac_idx_pages_two_pages_and_overview_root_line_format() {
         let labels: Vec<&str> = MgmtTab::ALL.iter().map(|t| t.label()).collect();
-        assert_eq!(labels, ["来源", "维护"]);
+        assert_eq!(labels, ["来源", "维护", "任务"]);
 
         let mut r = root_of(1, "/photos");
         r.photo_count = 12345;
