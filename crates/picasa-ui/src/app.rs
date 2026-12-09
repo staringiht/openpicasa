@@ -439,6 +439,8 @@ pub struct OpenPicasaApp {
     rename_album: Option<String>,
     rename_album_buf: String,
     confirm_delete_album: Option<String>,
+    /// M7 IDX-04：侧栏「从图库移除」的二次确认（确认后 = 索引管理页「删除索引…」）。
+    confirm_remove_root: Option<String>,
     /// M4.2 `M42-UI-05`：相册 name→id 映射（`refresh_sidebar_groups` 维护）。
     /// `sidebar_albums` 只留 `(name,count)` 给左栏绘制，id 单独存这里供 CRUD。
     sidebar_album_ids: Vec<(String, i64)>,
@@ -757,6 +759,7 @@ impl OpenPicasaApp {
             rename_album: None,
             rename_album_buf: String::new(),
             confirm_delete_album: None,
+            confirm_remove_root: None,
             sidebar_album_ids: Vec::new(),
             reload_dirty: false,
             last_reload: Instant::now(),
@@ -2304,6 +2307,23 @@ impl OpenPicasaApp {
             self.lib.toast = Some(("已有删除任务在跑，请稍候".into(), 3.0));
             return;
         }
+        self.finish_root_purge(&root);
+    }
+
+    /// M7 IDX-04：侧栏「从图库移除」确认后执行——与索引管理页删除索引同一条路径。
+    fn purge_root_from_sidebar(&mut self, root: &str) {
+        match self.index.purge_index_for_path(root) {
+            Some(true) => self.finish_root_purge(root),
+            Some(false) => self.lib.toast = Some(("已有删除任务在跑，请稍候".into(), 3.0)),
+            None => {
+                self.lib.toast = Some(("该索引已经不存在".into(), 3.0));
+                self.mgmt_next_refresh = std::time::Instant::now();
+            }
+        }
+    }
+
+    /// 根索引已从 DB 删掉之后的统一收尾（两个入口共用，保证结果一致）。
+    fn finish_root_purge(&mut self, root: &str) {
         self.lib.purge_root(std::path::Path::new(&root));
         // 索引面板里该根的任务行（运行中/等待中）也要撤掉，否则它会一直占着一行。
         self.board.forget(&root);
@@ -2315,6 +2335,8 @@ impl OpenPicasaApp {
         self.cache.clear();
         self.reload_now = true;
         self.mgmt_next_refresh = std::time::Instant::now();
+        self.viewer = None;
+        self.restore_scroll = Some(0.0);
         self.lib.toast = Some((
             format!("已彻底删除「{root}」的索引（索引数据与缩略图已删除，原图未动）"),
             4.5,
@@ -5481,16 +5503,10 @@ impl OpenPicasaApp {
                                     )
                                     .clicked()
                                 {
-                                    self.lib.remove_root(std::path::Path::new(&path));
-                                    // 任务跟着关注文件夹一起撤掉，否则面板会留一行"幽灵任务"
-                                    self.board.forget(&path);
-                                    if let Err(e) = self.lib.reload_tree() {
-                                        tracing::warn!(error = %e, "刷新目录树失败");
-                                    }
-                                    let _ = self.lib.reload_photos();
-                                    self.refresh_view_header();
-                                    self.viewer = None;
-                                    self.restore_scroll = Some(0.0);
+                                    // M7 IDX-04：这里过去**无确认直接删**，与索引管理页
+                                    // 「删除索引…」（先确认 → purge）两套语义。现在两入口
+                                    // 统一：先弹同一套确认卡，确认后走同一条 purge 路径。
+                                    self.confirm_remove_root = Some(path.clone());
                                     close = true;
                                 }
                             } else {
@@ -5887,6 +5903,46 @@ impl OpenPicasaApp {
             }
             if cancel {
                 self.confirm_delete_album = None;
+            }
+        }
+
+        // M7 IDX-04：侧栏「从图库移除」二次确认。确认后的动作与索引管理页
+        // 「删除索引…」完全一致（`purge_index_for_path` → 同一个 `finish_root_purge`）。
+        if let Some(path) = self.confirm_remove_root.clone() {
+            let mut confirm = false;
+            let mut cancel = false;
+            egui::Window::new("从图库移除？")
+                .id(egui::Id::unique("m7-confirm-remove-root"))
+                .title_bar(false)
+                .frame(confirm_frame(&ctx, &theme))
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+                .show(&ctx, |ui| {
+                    ui.set_min_width(400.0);
+                    confirm_title(ui, &theme, "从图库移除？");
+                    ui.label(
+                        RichText::new(format!(
+                            "将删除「{path}」的索引与缩略图，磁盘上的原图不会动；之后可随时重新添加该文件夹。"
+                        ))
+                        .size(12.0)
+                        .color(theme.text_secondary),
+                    );
+                    ui.add_space(14.0);
+                    let (go, no) = confirm_footer(ui, &theme, "移除", true);
+                    if go {
+                        confirm = true;
+                    }
+                    if no {
+                        cancel = true;
+                    }
+                });
+            if confirm {
+                self.purge_root_from_sidebar(&path);
+                self.confirm_remove_root = None;
+            }
+            if cancel {
+                self.confirm_remove_root = None;
             }
         }
 

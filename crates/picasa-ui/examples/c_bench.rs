@@ -353,6 +353,12 @@ fn main() {
         );
     }
 
+    if gate {
+        println!(
+            "\n  {}",
+            if failed == 0 { "GATE PASS" } else { "GATE FAIL" }
+        );
+    }
     if failed > 0 {
         println!("\n{failed} 条未达标。");
         if check {

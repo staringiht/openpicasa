@@ -42,7 +42,10 @@ pub const PURGE_ROOT_BUTTON: &str = "确认";
 pub const PURGE_ALL_TITLE: &str = "删除索引";
 pub const PURGE_ALL_BUTTON: &str = "删除索引";
 
-/// ③ 左栏「从图库移除」是**无确认**的只删索引路径（`M5-IDX-06` ③ / `M5-SB-11`）。
+/// ③ 左栏「从图库移除」的菜单文案（`M5-IDX-06` ③ / `M5-SB-11`）。
+///
+/// M7 IDX-04 起这个动作**先过二次确认**，确认后与索引管理页「删除索引…」走同一条
+/// `purge` 路径（删索引与缩略图、不删磁盘文件），两入口结果一致。
 pub const REMOVE_ROOT_LABEL: &str = "从图库移除（删索引，不删文件）";
 
 /// 导入来源移除确认的按钮字（`M5-SB-15`：确认钮「移除」，默认焦点在取消）。

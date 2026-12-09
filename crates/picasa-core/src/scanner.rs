@@ -429,31 +429,9 @@ impl IndexService {
         })
     }
 
-    /// 删除**某一个关注文件夹（root）**的索引，其他 root 完全不动（M4.3 §3 / P-M43-04）。
-    ///
-    /// 与 [`IndexService::delete_index`] 共用同一套「暂停 → 抬世代 → 等队列安静 →
-    /// 持 db 锁删 → 收尾 → 广播」逻辑，只是把 DB 操作换成带稳定 `root_id` 的作用域版本。
-    /// 旧 UI 接线曾把 `DeleteIndexRoot(id)` 丢弃 id 后转全库 `delete_index()`，这是
-    /// 需求说明书 §0.1 点名的危险接线，本方法即为止血后的正确入口。
-    pub fn delete_index_for_root(&self, root_id: i64) -> bool {
-        // 作用域删除时把该 root 的规范化路径一起交给 spawn_delete：收尾只从面板
-        // forget 这一条路径，别把其它 root 正在显示的任务也一并清掉（IDX-11）。
-        let scope = self
-            .inner
-            .db
-            .lock()
-            .ok()
-            .and_then(|db| db.root(root_id).ok().flatten())
-            .map(|r| paths::canonical_string(std::path::Path::new(&r.path)));
-        self.spawn_delete("op-index-clear-root", scope, move |db| {
-            db.clear_index_for_root(root_id)
-                .map_err(|e| CoreError::Other(e.to_string()))
-        })
-    }
-
     /// **彻底**删除某个关注根的索引（m10218）：连 `roots` 行一起删。
     ///
-    /// 与 [`IndexService::delete_index_for_root`] 共用同一套后台骨架（连点保护、
+    /// 与 [`IndexService::delete_index`] 共用同一套后台骨架（连点保护、
     /// 抬世代、等队列安静、持锁删、收尾广播），区别只在 DB 侧多走一步
     /// [`Db::purge_index_for_root`]——那条路会连根行一起删掉，于是索引管理页
     /// 里这一行连同它的子树、缩略图一起消失，而不是留一个「索引已移除」的空壳。
@@ -471,6 +449,25 @@ impl IndexService {
             db.purge_index_for_root(root_id)
                 .map_err(|e| CoreError::Other(e.to_string()))
         })
+    }
+
+    /// 按路径查找根并彻底删除（侧栏「从图库移除」二次确认后调用，IDX-04）。
+    ///
+    /// 与 [`purge_index_for_root`](Self::purge_index_for_root) 走同一条安全骨架
+    /// （暂停 → 抬世代 → 等队列安静 → 持锁删 → 收尾广播），这里只多做一次
+    /// 路径 → root_id 的查表，避免 UI 侧再维护一份「路径 → id」缓存。
+    ///
+    /// 返回 `None` = 该路径已不是关注根（找不到 roots 行，可能刚被别处删掉）；
+    /// `Some(false)` = 已有删除任务在跑（连点保护）。
+    pub fn purge_index_for_path(&self, path: &str) -> Option<bool> {
+        let root_id = self
+            .inner
+            .db
+            .lock()
+            .ok()
+            .and_then(|db| db.root_by_path(path).ok().flatten())
+            .map(|r| r.id)?;
+        Some(self.purge_index_for_root(root_id))
     }
 
     /// 删除操作的公共后台骨架（连点保护、世代作废、收尾、事件广播）。
