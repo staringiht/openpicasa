@@ -209,6 +209,7 @@ pub struct Editor {
 
 /// 另存副本的参数（`docs/21` §P1：导出可缩放、可加文字水印）。
 #[derive(Clone, Debug, PartialEq)]
+#[derive(Default)]
 pub struct SaveParams {
     /// 长边上限，0 = 原尺寸。
     pub max_edge: u32,
@@ -216,14 +217,6 @@ pub struct SaveParams {
     pub watermark: String,
 }
 
-impl Default for SaveParams {
-    fn default() -> Self {
-        Self {
-            max_edge: 0,
-            watermark: String::new(),
-        }
-    }
-}
 
 impl Editor {
     pub fn new(photo_id: i64, name: String, src: image::RgbaImage) -> Self {
@@ -330,7 +323,7 @@ impl Editor {
             if dst == path {
                 stored = Some(dst);
             } else {
-                match std::fs::copy(&path, &dst) {
+                match std::fs::copy(path, &dst) {
                     Ok(_) => stored = Some(dst),
                     Err(e) => tracing::warn!(%e, "LUT 拷贝到偏好目录失败（本次仍可用）"),
                 }
@@ -384,7 +377,7 @@ impl Editor {
             self.lut_size.remove(i);
         }
         if let Some(p) = copy {
-            match std::fs::remove_file(&p) {
+            match remove_app_copy(&p) {
                 Ok(()) => tracing::info!(path = %p.display(), "已删除 LUT 副本"),
                 Err(e) => tracing::warn!(path = %p.display(), %e, "LUT 副本删不掉"),
             }
@@ -432,7 +425,7 @@ impl Editor {
             std::fs::write(&dst, retitle_cube(&text, new_name))
                 .map_err(|e| format!("写不进副本：{e}"))?;
             if dst != path
-                && let Err(e) = std::fs::remove_file(&path)
+                && let Err(e) = remove_app_copy(&path)
             {
                 tracing::warn!(path = %path.display(), %e, "旧 LUT 副本删不掉");
             }
@@ -995,10 +988,7 @@ fn draw_left_panel(
     let labels = ["基本修正", "微调", "特效"];
     let tab_w = (seg.width() - 4.0) / 3.0;
     for (i, label) in labels.iter().enumerate() {
-        let active = match (ed.tab, i) {
-            (Tab::Basic, 0) | (Tab::Fine, 1) | (Tab::Fx, 2) => true,
-            _ => false,
-        };
+        let active = matches!((ed.tab, i), (Tab::Basic, 0) | (Tab::Fine, 1) | (Tab::Fx, 2));
         let r = Rect::from_min_size(
             pos2(seg.left() + 2.0 + tab_w * i as f32, seg.top() + 2.0),
             vec2(tab_w, seg.height() - 4.0),
@@ -1199,8 +1189,8 @@ fn draw_panel_content(
                 .and_then(|i| ed.stack.ops().get(i))
                 .and_then(op_value)
                 .unwrap_or(0.0);
-            if visible(r) {
-                if let Some(ev) = slider_row(
+            if visible(r)
+                && let Some(ev) = slider_row(
                     ui,
                     painter,
                     r,
@@ -1214,7 +1204,6 @@ fn draw_panel_content(
                 ) {
                     apply_slider(ed, EditOp::FillLight(ev), ev.abs() < 0.005);
                 }
-            }
             y += 44.0 + 14.0;
 
             header(painter, &mut y, "旋转与翻转", "4 项");
@@ -1893,7 +1882,18 @@ fn ensure_fx_thumbnails(ctx: &egui::Context, ed: &mut Editor) {
     }
 }
 
+/// R-1 白名单：只删 AppPaths 下我们自己生成的 LUT 副本。
+///
+/// 照片目录零写入的红线不受影响——这里的路径全部来自 `AppPaths::luts_dir`，
+/// 是应用自己的数据副本，不是用户照片。clippy 的 `disallowed_methods` 是文件级
+/// 禁令，无法按路径区分，故在此单点豁免并留下审计注释。
+fn remove_app_copy(path: &std::path::Path) -> std::io::Result<()> {
+    #[allow(clippy::disallowed_methods)]
+    std::fs::remove_file(path)
+}
+
 /// 一个图标 + 文字的方形瓦片（基本修正页）。
+#[allow(clippy::too_many_arguments)] // 画布/主题/图标/文字/选中态/交互标识
 fn tile(
     ui: &egui::Ui,
     painter: &egui::Painter,
@@ -2058,6 +2058,7 @@ fn pencil_glyph(painter: &egui::Painter, c: egui::Pos2, color: Color32) {
 }
 
 /// 特效瓦片：照片缩略图 + 名字，应用后加蓝环与对勾。
+#[allow(clippy::too_many_arguments)] // egui 绘制签名：几何/主题/交互项各自独立
 fn fx_tile(
     ui: &egui::Ui,
     painter: &egui::Painter,
@@ -2133,6 +2134,7 @@ enum SliderUnit {
     Degrees,
 }
 
+#[allow(clippy::too_many_arguments)] // egui 绘制签名：几何/主题/交互项各自独立
 fn slider_row(
     ui: &egui::Ui,
     painter: &egui::Painter,
@@ -2225,8 +2227,8 @@ fn slider_row(
     if resp.double_clicked() {
         return Some(0.0);
     }
-    if resp.dragged() || resp.clicked() {
-        if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
+    if (resp.dragged() || resp.clicked())
+        && let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
             let tt = ((p.x - track.left()) / track.width().max(1.0)).clamp(0.0, 1.0);
             let raw = lo + tt * (hi - lo);
             // 量化：百分比到 1%、角度到 0.1°，显示与像素都不抖。
@@ -2235,7 +2237,6 @@ fn slider_row(
                 return Some(q);
             }
         }
-    }
     None
 }
 
@@ -2451,7 +2452,7 @@ fn stamp_text_ops(ctx: &egui::Context, img: &mut image::RgbaImage, ops: &[EditOp
                 let sy = ty + 1;
                 if sx < iw as i32 && sy < ih as i32 {
                     let sp = img.get_pixel_mut(sx as u32, sy as u32);
-                    let inv = 255 - (u32::from(a) * 90 / 255) as u32;
+                    let inv = 255 - (u32::from(a) * 90 / 255);
                     for c in 0..3 {
                         sp[c] = ((u32::from(sp[c]) * inv) / 255) as u8;
                     }
@@ -2637,8 +2638,8 @@ fn draw_stage(ui: &egui::Ui, painter: &egui::Painter, stage: Rect, theme: &Theme
                 t.pos = pos2(u, v);
             }
         }
-        if let Some(t) = ed.text.as_ref() {
-            if !t.text.trim().is_empty() {
+        if let Some(t) = ed.text.as_ref()
+            && !t.text.trim().is_empty() {
                 let px = (t.size * img_rect.width().min(img_rect.height())).max(8.0);
                 let at = pos2(
                     img_rect.left() + t.pos.x * img_rect.width(),
@@ -2669,7 +2670,6 @@ fn draw_stage(ui: &egui::Ui, painter: &egui::Painter, stage: Rect, theme: &Theme
                     Stroke::new(1.0, c),
                 );
             }
-        }
     }
 
     // 剪裁：画布上拖框（在照片之上、原图对比之下）
@@ -3304,8 +3304,7 @@ fn draw_repair_controls(
         false,
         ("ed-repair-undo", 0),
     ) && can
-    {
-        if let Some(i) = ed.stack.last_index_of_kind(&EditOp::Patch {
+        && let Some(i) = ed.stack.last_index_of_kind(&EditOp::Patch {
             cx: 0.0,
             cy: 0.0,
             r: 0.0,
@@ -3314,7 +3313,6 @@ fn draw_repair_controls(
             ed.sel = None;
             ed.invalidate();
         }
-    }
     y += 38.0;
     let done = Rect::from_min_size(pos2(x0, y), vec2(w, 32.0));
     if tile(
@@ -3662,8 +3660,8 @@ fn draw_red_eye_controls(
             "撤回最后一处",
             false,
             ("ed-redeye-undo", 0),
-        ) {
-            if let Some(i) = ed
+        )
+            && let Some(i) = ed
                 .stack
                 .ops()
                 .iter()
@@ -3672,11 +3670,11 @@ fn draw_red_eye_controls(
                 ed.stack.remove_at(i);
                 ed.invalidate();
             }
-        }
     }
 }
 
 /// 画布 HUD 胶囊；返回是否被点击。
+#[allow(clippy::too_many_arguments)] // egui 绘制签名：几何/主题/交互项各自独立
 fn hud_pill(
     ui: &egui::Ui,
     painter: &egui::Painter,
@@ -3737,6 +3735,7 @@ fn hud_pill(
 
 // ---------------------------------------------------------------- 胶片条
 
+#[allow(clippy::too_many_arguments)] // egui 绘制签名：几何/主题/交互项各自独立
 fn draw_filmstrip(
     ui: &egui::Ui,
     painter: &egui::Painter,

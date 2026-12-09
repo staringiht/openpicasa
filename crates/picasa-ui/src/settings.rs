@@ -142,7 +142,7 @@ pub fn show(
                 "跟随系统时，亮暗切换会立即生效",
                 |ui| {
                     let mut pick = None;
-                    sseg(
+                    if let Some(i) = sseg(
                         ui,
                         theme,
                         &[
@@ -150,14 +150,13 @@ pub fn show(
                             (APPEARANCE_LIGHT_LABEL, appearance == Appearance::Light),
                             (APPEARANCE_DARK_LABEL, appearance == Appearance::Dark),
                         ],
-                    )
-                    .map(|i| {
+                    ) {
                         pick = Some(match i {
                             0 => Appearance::System,
                             1 => Appearance::Light,
                             _ => Appearance::Dark,
-                        })
-                    });
+                        });
+                    }
                     if let Some(value) = pick {
                         action = Some(SettingsAction::SetAppearance(value));
                     }

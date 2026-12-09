@@ -6,7 +6,11 @@
 //! cargo run --release --example c_bench              # 默认 5 万张，超阈值退出码 1
 //! cargo run --release --example c_bench -- 200000    # 20 万张（规模探索）
 //! cargo run --release --example c_bench -- --no-check  # 只跑分不判定
+//! cargo run --release --example c_bench -- --gate      # CI 门禁：判定开启 + GATE PASS/FAIL
 //! ```
+//!
+//! `--gate` 与默认判定的区别只在于输出与措辞：末尾固定打印一行
+//! `GATE PASS` / `GATE FAIL` 供 CI 抓取；`--no-check` 与之互斥（同时出现按门禁处理并报错退出）。
 //!
 //! **为什么要有这个**：C 的出口标准是「5 万张下首屏与 55 FPS 达标」，但
 //! 沙箱里没有 `/dev/dri`、窗口起不来，FPS 没法直接测。能测准的是**每帧工作量的主体**：
@@ -81,19 +85,34 @@ impl Check {
 }
 
 fn main() {
-    let mut n: usize = 50_000;
+    let mut n: Option<usize> = None;
     let mut check = true;
+    let mut gate = false;
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
             "--no-check" => check = false,
+            "--gate" => {
+                gate = true;
+                check = true;
+            }
             other => match other.parse() {
-                Ok(v) => n = v,
+                Ok(v) => n = Some(v),
                 Err(_) => {
-                    eprintln!("用法：c_bench [张数] [--no-check]");
+                    eprintln!("用法：c_bench [张数] [--no-check|--gate]");
                     std::process::exit(2);
                 }
             },
         }
+    }
+    if gate && !check {
+        eprintln!("c_bench: --gate 与 --no-check 互斥");
+        std::process::exit(2);
+    }
+    let n = n.unwrap_or(50_000);
+    if gate && n != BASELINE_N {
+        eprintln!(
+            "c_bench: 警告：--gate 在非标准规模 {n} 下运行，规模相关判定（PERF-005）只会 SKIP"
+        );
     }
     let standard = n == BASELINE_N;
 

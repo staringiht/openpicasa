@@ -316,8 +316,10 @@ mod tests {
         assert!(!fresh.appearance.is_dark());
 
         // 2) 切到暗色并落盘 → 重新加载仍是暗色。
-        let mut prefs = Preferences::default();
-        prefs.appearance = Appearance::Dark;
+        let prefs = Preferences {
+            appearance: Appearance::Dark,
+            ..Default::default()
+        };
         prefs.save(&p).unwrap();
         let back = Preferences::load(&p);
         assert_eq!(back.appearance, Appearance::Dark);
@@ -325,8 +327,10 @@ mod tests {
         assert_eq!(back.appearance.as_str(), "dark");
 
         // 2b) 「跟随系统」也能落盘并读回；解析结果按系统深浅色走。
-        let mut prefs = Preferences::default();
-        prefs.appearance = Appearance::System;
+        let prefs = Preferences {
+            appearance: Appearance::System,
+            ..Default::default()
+        };
         prefs.save(&p).unwrap();
         let back = Preferences::load(&p);
         assert_eq!(back.appearance, Appearance::System);

@@ -285,7 +285,7 @@ pub fn apply_lut(img: &image::RgbaImage, lut: &Arc<Lut3d>, amount: f32) -> image
     out.par_chunks_mut((img.width() * 4) as usize)
         .enumerate()
         .for_each(|(y, row)| {
-            for (x, px) in row.chunks_exact_mut(4).enumerate() {
+            for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let _ = x;
                 let _ = y;
                 let src = [

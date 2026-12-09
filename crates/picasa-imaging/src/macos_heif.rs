@@ -273,7 +273,7 @@ unsafe fn image_to_rgba(image: *mut c_void) -> Option<RgbaImage> {
     }
 
     // alpha 字节是「跳过」，画完是未定义值：统一写成不透明，免得下游把照片当蒙版。
-    for px in pixels.chunks_exact_mut(4) {
+    for px in pixels.as_chunks_mut::<4>().0 {
         px[3] = 255;
     }
     RgbaImage::from_raw(width as u32, height as u32, pixels)

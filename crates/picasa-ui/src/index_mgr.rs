@@ -1543,6 +1543,9 @@ fn has_history_rows(snap: &MgmtSnapshot) -> bool {
 }
 
 /// 「来源」页：失败分类 + 来源表 + 任务历史（折叠）。
+///
+/// 参数都是「本页要画/要改的东西」：快照、焦点、折叠状态、动作出口、确认状态。
+#[allow(clippy::too_many_arguments)]
 fn sources_page(
     ui: &mut Ui,
     theme: &Theme,
@@ -1898,7 +1901,7 @@ fn folders_table(
                         ui.horizontal(|ui| {
                             ui.add_space(4.0);
                             ui.label(
-                                RichText::new(format!("{}", group_thousands(processed)))
+                                RichText::new(group_thousands(processed).to_string())
                                     .size(11.5)
                                     .strong()
                                     .color(theme.text_primary),
@@ -2450,11 +2453,6 @@ fn confirm_dialog(
     }
 }
 
-// ---------------------------------------------------------------- M4 总览摘要区
-
-/// 总览摘要区（docs/11 §2.1.1、docs/12 §2）：标签栏之上常驻。
-///
-/// 数据源**只有** `MgmtSnapshot` 一份，不自行维护任何计数；异常常驻且可点击定位。
 // ---------------------------------------------------------------- M4 导入 / 导出 标签
 
 /// 第五标签：导出、导入四步向导、四态反馈、二次确认入口（docs/12 S2～S7）。

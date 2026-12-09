@@ -6,7 +6,7 @@
 //!
 //! ⚠️ 全部用**注入的离线探针**，不真的拔盘；库是临时文件，跑完随目录删掉。
 
-use picasa_core::{MgmtTab, SnapshotInput, build_snapshot, default_offline_probe, live_task_views};
+use picasa_core::{SnapshotInput, build_snapshot, default_offline_probe, live_task_views};
 use picasa_db::{Db, FailureKind, MIGRATIONS, TaskKind, TaskOutcome, TaskStatus};
 use std::path::Path;
 

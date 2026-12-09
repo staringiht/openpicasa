@@ -79,6 +79,8 @@ pub const INFO_W: f32 = 328.0;
 /// 信息栏宽度（暗色）：原型 `html[data-theme="dark"] .info-panel`
 /// `width:316px;flex-basis:316px`。
 pub const INFO_DARK_W: f32 = 316.0;
+// 原型两套主题必须不同宽（328 / 316），违反就是常量被改坏。
+const _: () = assert!(INFO_W > INFO_DARK_W);
 /// 缩放上下限（说明书 §4.5：约 5%–800%）。
 pub const ZOOM_MIN: f32 = 0.05;
 pub const ZOOM_MAX: f32 = 8.0;
@@ -271,6 +273,8 @@ const TOPBAR_TEXT_DY: f32 = 2.5;
 
 
 const TB_PAD: f32 = 94.0;
+// 左端必须给 macOS 红绿灯（约 70 px）留出余量。
+const _: () = assert!(TB_PAD >= 94.0);
 const TB_BTN_W: f32 = 26.0;
 const TB_BTN_H: f32 = 24.0;
 const TB_BTN_GAP: f32 = 2.0;
@@ -1470,7 +1474,7 @@ fn draw_zoom_pill(
     theme: &Theme,
     action: &mut Option<ViewerAction>,
 ) {
-    let pill = zoom_pill_rect(&lay);
+    let pill = zoom_pill_rect(lay);
     let cells = zoom_pill_cells(pill);
     let fit = viewer.fit_pending;
     let _ = theme;
@@ -1754,6 +1758,7 @@ fn carve_star_and_tags(
     }
 }
 
+#[allow(clippy::too_many_arguments)] // 胶片条要同时读布局/查看器/主题/照片与交互出口
 fn draw_filmstrip(
     painter: &egui::Painter,
     ui: &Ui,
@@ -2447,6 +2452,8 @@ pub fn fit_pane(pane: Rect, theme: &Theme) -> Rect {
 /// 只需要 1 像素当做抗锯齿缝，照片下沿就贴着标题行。用户要的是「压到十分之一」，
 /// 任何超过两三像素的预留都会在灰底上重新变成一条空带。
 pub const FIT_BOTTOM_ROOM: f32 = 1.0;
+// 照片到说明条的纵向预留合计压到 2 px 以内（原型图注区）。
+const _: () = assert!(CAPTION_PAD_Y <= 1.0 && FIT_BOTTOM_ROOM <= 1.0);
 
 /// 「适合」的实际缩放：先把窗格按 [`fit_pane`] 收一圈，再等比放入照片。
 ///
@@ -2939,10 +2946,6 @@ mod tests {
             "照片下沿到说明条之间不再留空带：{}",
             lay.caption.top() - lay.canvas.bottom()
         );
-        assert!(
-            CAPTION_PAD_Y <= 1.0 && FIT_BOTTOM_ROOM <= 1.0,
-            "照片到标题的纵向预留合计要压到 2 像素以内"
-        );
         assert!(lay.caption.bottom() <= lay.filmstrip.top() + 0.5);
         assert!(lay.filmstrip.bottom() <= lay.status.top() + 0.5);
         // 关闭信息栏时没有右栏
@@ -3017,8 +3020,7 @@ mod tests {
                 info_panel_width(w, true)
             );
         }
-        // 两套主题的宽度必须不同（原型 328 / 316）。
-        assert!(INFO_W > INFO_DARK_W);
+        // 两套主题的宽度必须不同（原型 328 / 316）——由模块级 const 断言锁定。
         // 窗口比固定宽还窄时退让到窗口宽度，但不许为负、不许反超。
         for w in [320.0_f32, 300.0, 200.0] {
             let light = info_panel_width(w, false);
@@ -4112,7 +4114,6 @@ mod tests {
             heart.left() >= back.right() && heart.left() > TRAFFIC_RIGHT,
             "收藏应从返回右侧继续"
         );
-        assert!(TB_PAD >= 94.0, "左端留白不得小于原型的 94 px");
     }
 
 

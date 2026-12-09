@@ -38,6 +38,8 @@ use picasa_imaging::ImageError;
 ///
 /// ⚠️ **进度数字不从这里走**：弹框/面板/左栏/栅格都读 [`IndexBoard`] 的快照，
 /// 否则四个地方各自累加，必然出现"两处差 1"（`04` §3.2 按 P0 处理）。
+// 事件走 mpsc 通道、每目录一条：变体大小差在 200 B 量级，boxing 反而多一次分配。
+#[allow(clippy::large_enum_variant)]
 pub enum CoreEvent {
     /// 开始扫描（仅用于状态栏历史文案，不参与进度计数）
     ScanStarted {
@@ -1580,7 +1582,7 @@ fn walk_and_store(
             for (slot_idx, (slot, out)) in pending_at
                 .iter()
                 .copied()
-                .zip(pending.iter().zip(outs.into_iter()))
+                .zip(pending.iter().zip(outs))
             {
                 let input = if out.reject {
                     // 预检失败**不阻止入库**：文件照样出现在栅格里（用户可以看见

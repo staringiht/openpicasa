@@ -875,8 +875,8 @@ fn grain(img: &RgbaImage, t: f32) -> RgbaImage {
                 .wrapping_add(1442695040888963407);
             s ^= s >> 33;
             let n = ((s % 2000) as f32 / 1000.0 - 1.0) * amp;
-            for c in 0..3 {
-                px[c] = clamp_u8(px[c] as f32 + n);
+            for slot in &mut px[0..3] {
+                *slot = clamp_u8(*slot as f32 + n);
             }
         });
     out
@@ -962,8 +962,8 @@ fn partial_bw(img: &RgbaImage, cx: f32, cy: f32, r: f32, feather: f32) -> RgbaIm
                 1.0 - (d - 1.0) / feather
             };
             let y_l = luma(&Rgba([px[0], px[1], px[2], 255]));
-            for c in 0..3 {
-                px[c] = clamp_u8(px[c] as f32 * keep + y_l * (1.0 - keep));
+            for slot in &mut px[0..3] {
+                *slot = clamp_u8(*slot as f32 * keep + y_l * (1.0 - keep));
             }
         });
     out
@@ -1285,7 +1285,7 @@ mod tests {
         let img = flat(120, 120, 120);
         let out = apply(&img, &EditOp::Neutral { r: 1, g: 2, b: 3 });
         let p = out.get_pixel(0, 0);
-        assert!(p[0] <= 255 && p[2] <= 255, "增益没夹住：{p:?}");
+        // u8 天然 ≤ 255，这条恒真断言没有信息量；夹白由下一条兜住。
         assert!(p[0] < 250, "整张图被炸白：{p:?}");
     }
 

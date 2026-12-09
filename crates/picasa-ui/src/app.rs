@@ -58,7 +58,7 @@ const MAX_TEX_PIXELS: u64 = 64 * 1024 * 1024;
 /// 不是「画得慢」。用户照片宽 8256（1850 万像素的 HEIC）就撞上过。
 fn tex_edge_limit(ctx: &egui::Context) -> u32 {
     let device = ctx.input(|i| i.max_texture_side) as u32;
-    device.min(MAX_TEX_EDGE).max(1)
+    device.clamp(1, MAX_TEX_EDGE)
 }
 
 /// 把一张 `w×h` 的图压进 `edge` 长边需要缩放多少（1.0 = 不用缩）。
@@ -284,6 +284,11 @@ struct Ingest {
     finished_at: Option<std::time::Instant>,
 }
 
+/// 查看器预取缓存项：`(照片 id, w, h, RGBA, (orig_w, orig_h))`。
+type PrefetchedViewer = (i64, u32, u32, Vec<u8>, (u32, u32));
+/// 展开树后台返回的子目录行：`(节点路径, [(名字, 路径, 张数)])`。
+type DirectChildrenRow = (String, Vec<(String, std::path::PathBuf, u32)>);
+
 pub struct OpenPicasaApp {
     lib: Library,
     /// 应用容器的路径（诊断/自检用；也保证「谁能写哪儿」在 UI 层只有这一份引用）
@@ -316,7 +321,7 @@ pub struct OpenPicasaApp {
     ///
     /// 只在这一张被 `jump_to` 命中时**同步**上传，做到「翻页不黑屏」。
     /// 上限 `PREFETCH_CAP` 张，超出的直接丢弃（不缓存），控制内存。
-    viewer_prefetch: Vec<(i64, u32, u32, Vec<u8>, (u32, u32))>,
+    viewer_prefetch: Vec<PrefetchedViewer>,
     /// 已经发出预取请求、还没回来的照片 id（避免重复排队）。
     viewer_prefetch_pending: std::collections::HashSet<i64>,
     /// 流式扫描期间累积的「目录 → 张数」。树在 `Done` 时才建，
@@ -324,7 +329,7 @@ pub struct OpenPicasaApp {
     direct_dir_counts: std::collections::HashMap<std::path::PathBuf, u32>,
     /// 展开箭头后台列子目录的返回：`(节点路径, 子目录列表)`。
     /// 与 `direct_rx`（照片扫描）分开，避免展开树时把照片列表换掉。
-    direct_children_rx: Option<Receiver<(String, Vec<(String, std::path::PathBuf, u32)>)>>,
+    direct_children_rx: Option<Receiver<DirectChildrenRow>>,
     cache: TextureCache,
     /// 栅格布局缓存（C1）：photos 不变时布局一次都不重算
     grid_layout: grid::GridCache,
@@ -3479,6 +3484,7 @@ impl OpenPicasaApp {
     }
 
     /// 把一张已解码的 RGBA 上传成查看器纹理（P0-2：真原像素优先）。
+    #[allow(clippy::too_many_arguments)] // 解包自后台事件的固定字段，拆结构体反而多一层噪音
     fn upload_viewer_texture(
         &mut self,
         ctx: &egui::Context,
@@ -4078,7 +4084,7 @@ impl OpenPicasaApp {
                 );
                 // `OPENPICASA_PERF=1`：首张缩略图**真正上屏**的时刻。
                 // 比「首帧」更接近用户感知——窗口出来了但满屏格子，不算看到照片。
-                if !self.perf_first_photo && self.cache.len() > 0 {
+                if !self.perf_first_photo && !self.cache.is_empty() {
                     self.perf_first_photo = true;
                     if picasa_core::perf::perf_enabled()
                         && let Some(ms) = picasa_core::perf::since_start_ms()
@@ -4925,7 +4931,7 @@ impl OpenPicasaApp {
         self.page_watch = None;
         let ms = t0.elapsed().as_secs_f64() as f32 * 1000.0;
         self.page_samples.push(ms);
-        if self.page_samples.len() % 20 == 0 {
+        if self.page_samples.len().is_multiple_of(20) {
             let mut s = self.page_samples.clone();
             s.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
             let p50 = s[s.len() / 2];
@@ -4963,8 +4969,8 @@ impl OpenPicasaApp {
         // M5-IA-04：设置壳（入口壳）。页内的「打开索引管理」「添加关注文件夹…」
         // 都落到既有能力上——前者与更多菜单「索引管理…」同一个 `open_at`，
         // 后者与顶栏导入**同一个** `add_folder`（M5-IM-01，不写第二套）。
-        if self.settings_open {
-            if let Some(action) = crate::settings::show(
+        if self.settings_open
+            && let Some(action) = crate::settings::show(
                 &ctx,
                 &theme,
                 self.lib.prefs.appearance,
@@ -5003,7 +5009,6 @@ impl OpenPicasaApp {
                 }
                 ctx.request_repaint();
             }
-        }
 
         // 排序菜单
         if self.sort_menu_open && self.viewer.is_none() {
@@ -7182,7 +7187,7 @@ impl OpenPicasaApp {
             egui::vec2(w - 20.0, 3.0),
         );
         p.rect_filled(track, 1.5, theme.track_bg);
-        let fill = pct.map(|v| v).unwrap_or(0.25);
+        let fill = pct.unwrap_or(0.25);
         if fill > 0.0 {
             p.rect_filled(
                 egui::Rect::from_min_size(track.min, egui::vec2(track.width() * fill, 3.0)),
@@ -7223,7 +7228,7 @@ impl OpenPicasaApp {
             // 标记归属都挂在上面），切成直读必须先把这份索引删掉；反过来切回索引
             // 也要先撤掉直读标记。删数据这一步不可撤销，所以先弹确认，
             // 用户点了按钮才动目录树（M6.1 用户要求）。
-            let already_direct = self.direct_roots().iter().any(|r| *r == wanted);
+            let already_direct = self.direct_roots().contains(&wanted);
             tracing::info!(
                 dir = %wanted,
                 direct,

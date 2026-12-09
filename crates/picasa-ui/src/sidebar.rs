@@ -1653,7 +1653,7 @@ fn render_tree_rows(
                 //（实机：pap.er 目录里 147 张，库里残留的 folders 行是 135）。
                 // 进直读后计数按 FS 实际扫描结果盖上去，所以这里先不显示，
                 // 免得同一个目录在两种模式下报两个数。
-                let stale_direct = !row.direct && ctx.direct_roots.iter().any(|r| row.path == *r);
+                let stale_direct = !row.direct && ctx.direct_roots.contains(&row.path);
                 let mut count_w = 0.0;
                 if row.count > 0 && !stale_direct {
                     let text = row.count.to_string();
@@ -1921,6 +1921,11 @@ mod m5_font_tests {
 
 #[cfg(test)]
 mod prototype_spec_tests {
+    // 行高必须大于组头（原型 30 vs 27.19），否则行看起来比标题还扁。
+    const _: () = assert!(
+        crate::theme::Metrics::SIDEBAR_ROW_H > crate::theme::Metrics::SIDEBAR_SECTION_H
+    );
+
     /// 用户 2026-11-26（1:1 还原）：原型侧栏是**紧贴**的 —— `a.row` 高 30、行与行之间
     /// 没有间距（第一行 y 121.2、第二行 151.2），组与组之间只隔 8（上一个组最后一行底
     /// 301.2 = 下一个组头 301.2 − 8 的空档）。
@@ -1953,8 +1958,7 @@ mod prototype_spec_tests {
         assert_eq!(Metrics::SIDEBAR_DEFAULT_W, 228.0, "原型 aside.side 宽 228");
         assert_eq!(Metrics::SIDEBAR_ROW_H, 30.0, "原型 a.row 高 30");
         assert_eq!(Metrics::SIDEBAR_SECTION_H, 27.0, "原型 div.sec 高 27.19");
-        // 行高必须大于组头，否则行看起来比标题还扁
-        assert!(Metrics::SIDEBAR_ROW_H > Metrics::SIDEBAR_SECTION_H);
+        // 行高必须大于组头（模块级 const 断言锁定，见 tests 模块顶部）。
     }
 
     /// 原型行内几何：行 x12 w204，图标 x22（行左 +10），名字 x45（图标左 +23），

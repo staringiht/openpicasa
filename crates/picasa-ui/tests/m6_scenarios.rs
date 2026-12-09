@@ -239,7 +239,8 @@ fn s4_exif_survives_when_photo_is_offline() {
     )
     .unwrap();
 
-    // 用户拔掉外接盘：文件真的不在了。
+    // 用户拔掉外接盘：文件真的不在了。测试用的是 tempdir 里的夹具，不是照片库。
+    #[allow(clippy::disallowed_methods)]
     std::fs::remove_file(&path).unwrap();
     assert!(!path.exists());
 

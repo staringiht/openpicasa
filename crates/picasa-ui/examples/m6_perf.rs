@@ -232,6 +232,8 @@ fn main() {
     }
 
     drop(db);
+    // 这是 example 自建的临时目录（tempfile），不是用户照片库。
+    #[allow(clippy::disallowed_methods)]
     std::fs::remove_dir_all(dir.path()).ok();
 }
 
