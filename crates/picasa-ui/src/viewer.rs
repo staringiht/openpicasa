@@ -424,6 +424,34 @@ pub struct FilmThumb {
     pub tex: Option<(egui::TextureId, Vec2)>,
 }
 
+/// 动画 GIF / WebP 的播放状态（帧纹理全部预上传，播放只是换 id）。
+pub struct AnimPlay {
+    pub frames: Vec<egui::TextureHandle>,
+    /// 每帧停留毫秒；与 `frames` 等长。
+    pub delays: Vec<u32>,
+    pub total_ms: u64,
+    pub started: std::time::Instant,
+}
+
+impl AnimPlay {
+    /// 当前该画第几帧。
+    pub fn frame_now(&self, now_ms: u64) -> usize {
+        let total = self.total_ms.max(1);
+        let mut t = now_ms % total;
+        for (i, d) in self.delays.iter().enumerate() {
+            if t < *d as u64 {
+                return i;
+            }
+            t -= *d as u64;
+        }
+        self.frames.len().saturating_sub(1)
+    }
+
+    pub fn elapsed_ms(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+}
+
 /// 查看器状态。
 pub struct Viewer {
     pub index: usize,
@@ -495,6 +523,10 @@ pub struct Viewer {
     pub tags_for: Option<i64>,
     /// 当前照片的说明（只读；展厅说明条只展示，不在这里编辑）。
     pub caption_text: String,
+    /// 动画 GIF / WebP：多帧纹理与播放时钟（`None` = 静态图/还没解出来）。
+    pub anim: Option<AnimPlay>,
+    /// 正在后台解动画帧（首帧已经先上屏）。
+    pub anim_waiting: bool,
 }
 
 impl Viewer {
@@ -535,6 +567,8 @@ impl Viewer {
             tags: Vec::new(),
             tags_for: None,
             caption_text: String::new(),
+            anim: None,
+            anim_waiting: false,
         }
     }
 
@@ -593,6 +627,9 @@ impl Viewer {
         self.tags.clear();
         self.tags_for = None;
         self.caption_text.clear();
+        // 换页立即停掉上一张的动画，避免新图还没到就先播旧帧。
+        self.anim = None;
+        self.anim_waiting = false;
     }
 
     pub fn zoom_in(&mut self) {
@@ -942,7 +979,14 @@ pub fn show(
     if viewer.tex.is_some() || viewer.preview.is_some() {
         main_painter.add(photo_shadow.as_shape(img_rect, photo_r));
     }
-    if let Some(tex) = viewer.tex.as_ref() {
+    if let Some(anim) = viewer.anim.as_ref() {
+        // 动画 GIF / WebP：按帧表换纹理；下一帧前请求重绘。
+        let idx = anim.frame_now(anim.elapsed_ms());
+        let delay = anim.delays.get(idx).copied().unwrap_or(100);
+        paint_rounded_image(&main_painter, anim.frames[idx].id(), img_rect, photo_r, full_uv);
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(delay as u64));
+    } else if let Some(tex) = viewer.tex.as_ref() {
         paint_rounded_image(&main_painter, tex.id(), img_rect, photo_r, full_uv);
     } else if let Some((tex_id, psize)) = viewer.preview {
         let prect = fit_rect(img_rect, psize);
@@ -1927,15 +1971,13 @@ fn draw_statusbar(
     let mp = format!("{:.1} MP", (pw as f64 * ph as f64) / 1_000_000.0);
     let fmt = file_format(&row.name);
     let size = human_bytes(row.size_bytes);
+    let anim_note = match viewer.anim.as_ref() {
+        Some(a) => format!("   动画 {} 帧", a.frames.len()),
+        None => String::new(),
+    };
     let tail = format!(
-        "   {}   {}   {}   {}   第 {} / {} 张   {}",
-        dims,
-        mp,
-        fmt,
-        size,
-        viewer.index + 1,
-        photo_count,
-        zoom_text
+        "   {}   {}   {}   {}{}   第 {} / {} 张   {}",
+        dims, mp, fmt, size, anim_note, viewer.index + 1, photo_count, zoom_text
     );
     let tail_w = painter
         .layout_no_wrap(tail.clone(), left_font.clone(), ink)

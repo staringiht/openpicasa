@@ -12,6 +12,7 @@ rayon = { workspace = true }
 image = { workspace = true }
 jpeg-decoder = { workspace = true }
 rawler = { workspace = true }
+resvg = { workspace = true }
 kamadak-exif = { workspace = true }
 chrono = { workspace = true }
 thiserror = { workspace = true }

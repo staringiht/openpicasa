@@ -324,6 +324,11 @@ pub struct OpenPicasaApp {
     viewer_prefetch: Vec<PrefetchedViewer>,
     /// 已经发出预取请求、还没回来的照片 id（避免重复排队）。
     viewer_prefetch_pending: std::collections::HashSet<i64>,
+    /// 动画帧后台解码的返回通道（GIF/WebP；查看器播放用）。
+    anim_tx: std::sync::mpsc::Sender<(i64, Result<Option<picasa_imaging::anim::Animation>, String>)>,
+    anim_rx: std::sync::mpsc::Receiver<(i64, Result<Option<picasa_imaging::anim::Animation>, String>)>,
+    /// 已经为哪张照片起过动画解码（防止每帧重复起线程）。
+    anim_requested_for: Option<i64>,
     /// 流式扫描期间累积的「目录 → 张数」。树在 `Done` 时才建，
     /// 所以批次里的计数先攒在这里，建树后一次性应用。
     direct_dir_counts: std::collections::HashMap<std::path::PathBuf, u32>,
@@ -669,6 +674,7 @@ impl OpenPicasaApp {
         // IDX-22 ⑧：后台计数线程自己开连接，所以只要路径，不要 `Db`（它非 Send）。
         let db_file = paths.db_file();
 
+        let (anim_tx, anim_rx) = std::sync::mpsc::channel();
         let mut app = Self {
             lib,
             paths,
@@ -708,6 +714,9 @@ impl OpenPicasaApp {
             direct_tree: None,
             viewer_prefetch: Vec::new(),
             viewer_prefetch_pending: Default::default(),
+            anim_tx,
+            anim_rx,
+            anim_requested_for: None,
             perf_first_frame: false,
             perf_first_photo: false,
             page_watch: None,
@@ -3723,6 +3732,80 @@ impl OpenPicasaApp {
         }
     }
 
+    /// GIF / WebP 才需要起线程解多帧；静态同名格式解完会回 `None`。
+    fn maybe_spawn_anim(&mut self, photo_id: i64) {
+        if self.anim_requested_for == Some(photo_id) {
+            return;
+        }
+        let Some(p) = self.lib.photos.iter().find(|p| p.id == photo_id) else {
+            return;
+        };
+        let name = p.name.to_ascii_lowercase();
+        if !(name.ends_with(".gif") || name.ends_with(".webp")) {
+            return;
+        }
+        self.anim_requested_for = Some(photo_id);
+        if let Some(v) = self.viewer.as_mut() {
+            v.anim_waiting = true;
+        }
+        let tx = self.anim_tx.clone();
+        let path = p.abs_path();
+        std::thread::spawn(move || {
+            let res = std::fs::read(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|bytes| {
+                    picasa_imaging::anim::decode_animation(&bytes).map_err(|e| e.to_string())
+                });
+            let _ = tx.send((photo_id, res));
+        });
+    }
+
+    /// 收动画帧并上传成纹理；不是当前这张就丢弃（用户已经翻页）。
+    fn drain_anim(&mut self, ctx: &egui::Context) {
+        while let Ok((photo_id, res)) = self.anim_rx.try_recv() {
+            let Some(v) = self.viewer.as_mut() else { continue };
+            if v.loaded_id != Some(photo_id) {
+                continue;
+            }
+            v.anim_waiting = false;
+            let Ok(Some(anim)) = res else {
+                v.anim = None;
+                continue;
+            };
+            if anim.frames.is_empty() {
+                v.anim = None;
+                continue;
+            }
+            let mut frames = Vec::with_capacity(anim.frames.len());
+            let mut delays = Vec::with_capacity(anim.frames.len());
+            let mut first = egui::Vec2::ZERO;
+            for f in anim.frames {
+                let (fw, fh) = (f.image.width() as usize, f.image.height() as usize);
+                if frames.is_empty() {
+                    first = vec2(fw as f32, fh as f32);
+                }
+                let color = egui::ColorImage::from_rgba_unmultiplied([fw, fh], f.image.as_raw());
+                frames.push(ctx.load_texture(
+                    format!("anim-{photo_id}-{}", frames.len()),
+                    color,
+                    egui::TextureOptions::LINEAR,
+                ));
+                delays.push(f.delay_ms);
+            }
+            v.tex_size = first;
+            v.anim = Some(crate::viewer::AnimPlay {
+                frames,
+                delays,
+                total_ms: anim.total_ms,
+                started: std::time::Instant::now(),
+            });
+            if !v.user_zoomed {
+                v.fit_pending = true;
+            }
+            ctx.request_repaint();
+        }
+    }
+
     /// 把一张已解码的 RGBA 上传成查看器纹理（P0-2：真原像素优先）。
     #[allow(clippy::too_many_arguments)] // 解包自后台事件的固定字段，拆结构体反而多一层噪音
     fn upload_viewer_texture(
@@ -3735,6 +3818,12 @@ impl OpenPicasaApp {
         orig: (u32, u32),
         hist: Option<picasa_imaging::Histogram>,
     ) {
+        // 换图先清掉上一张的动画（旧帧绝不能画到新图上）。
+        if let Some(v) = self.viewer.as_mut() {
+            v.anim = None;
+            v.anim_waiting = false;
+        }
+        self.maybe_spawn_anim(photo_id);
         let Some(v) = self.viewer.as_mut() else {
             return;
         };
@@ -7720,6 +7809,7 @@ impl eframe::App for OpenPicasaApp {
         frame.set_traffic_lights_position(&ctx, egui::Rangef::new(0.0, title_band), 14.0);
 
         self.pump_events(&ctx);
+        self.drain_anim(&ctx);
         self.tick_ingest(&ctx);
         // M6.1：任何「离开直读」的路径（索引文件夹 / 顶栏换视图 / 面包屑…）
         // 都在这里兜底清状态；`set_view` 一清 `direct_root` 这笔账就成立。

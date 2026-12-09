@@ -7,6 +7,7 @@
 //! 也没有任何可以「顺手加个滤镜」的地方。
 
 mod cloud;
+pub mod anim;
 mod decode;
 mod dims;
 mod exif;
@@ -23,6 +24,7 @@ pub use macos_heif::decode_thumbnail as macos_heif_thumb;
 pub mod histogram;
 mod orient;
 mod scaled;
+mod svg;
 mod thumb;
 
 pub use cloud::{CLOUD_ONLY_REASON, has_local_content, meta_has_local_content};

@@ -22,6 +22,13 @@ pub fn probe_dimensions(path: &Path) -> Result<(u32, u32)> {
                 let img = decode(path)?;
                 return Ok((img.width(), img.height()));
             }
+            // SVG 是矢量：尺寸来自 `<svg>` 的 width/height/viewBox，解析一次即可，
+            // 不需要栅格化（栅格化在缩略图/查看器要像素时才发生）。
+            crate::format::SniffedFormat::Svg => {
+                let bytes = std::fs::read(path)?;
+                let (w, h) = crate::svg::intrinsic_size(&bytes)?;
+                return Ok((w, h));
+            }
             _ => {}
         }
     }
@@ -59,6 +66,14 @@ pub fn decode_bytes(bytes: &[u8]) -> Result<RgbaImage> {
             return decode_heif_bytes(bytes);
         }
         crate::format::SniffedFormat::RawContainer => return decode_raw_bytes(bytes),
+        crate::format::SniffedFormat::Svg => {
+            return crate::svg::rasterize(bytes, crate::svg::SVG_MAX_SIDE)
+        }
+        // `.svgz`（gzip 压缩的 SVG）：魔数不是 `<svg`；usvg 的 `svgz` feature
+        // 会自己解压，这里只负责把字节送到栅格化入口。
+        crate::format::SniffedFormat::Unknown if crate::svg::is_gzip(bytes) => {
+            return crate::svg::rasterize(bytes, crate::svg::SVG_MAX_SIDE)
+        }
         _ => {}
     }
     let reader = ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;

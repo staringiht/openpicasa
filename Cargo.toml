@@ -40,6 +40,10 @@ jpeg-decoder = { version = "0.3", default-features = false, features = ["platfor
 # 不用 libheif：C 库（要编 C + HEVC 专利池）；heic 0.1 纯 Rust、无 unsafe。
 heic = "0.1.6"
 rawler = { version = "0.8", default-features = false }
+# M7-EXT：SVG 栅格化（A+ 级）。resvg/usvg/tiny-skia 都是 MPL-2.0 / BSD-3-Clause，
+# 只在本地链接、不改源码；见 docs/27 §4「MPL-2.0 的取舍」。
+resvg = { version = "0.51", default-features = false, features = ["text", "raster-images", "system-fonts", "svgz"] }
+
 # M4 用户功能 #3：HEIC/HEIF（iPhone）与 RAW 家族的**纯 Rust**解码。
 rusqlite = { version = "0.41", features = ["bundled"] }
 rayon = "1.12"
