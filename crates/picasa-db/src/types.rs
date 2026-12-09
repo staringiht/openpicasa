@@ -426,6 +426,49 @@ pub struct FailureGroup {
     pub ignored: u64,
 }
 
+/// 一条失败明细（M7-IDX-07「失败清单」用）。
+///
+/// `relative_path` 相对任务范围（`index_tasks.scope_path`），`attempts` 是**同一条目**
+/// 累计失败次数（主键 `(task_id, relative_path)`，重试不建新行）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FailureItem {
+    pub task_id: i64,
+    pub relative_path: String,
+    pub error_code: String,
+    pub kind: FailureKind,
+    pub attempts: u32,
+    pub updated_at: i64,
+    pub ignored: bool,
+}
+
+/// 失败清单筛选条件（M7-IDX-07）。
+///
+/// `kinds` 为空 = 全部类别；`query` 对 `index_task_failures.relative_path` 做子串匹配；
+/// `include_ignored` 默认 **true**——R-M2-4 要求已忽略项仍在列表可见。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FailureFilter {
+    pub kinds: Vec<i64>,
+    pub query: String,
+    pub include_ignored: bool,
+}
+
+impl Default for FailureFilter {
+    fn default() -> Self {
+        Self {
+            kinds: Vec::new(),
+            query: String::new(),
+            include_ignored: true,
+        }
+    }
+}
+
+impl FailureFilter {
+    /// 不限制任何维度（全部类别 / 不检索 / 含已忽略）。
+    pub fn is_empty(&self) -> bool {
+        self.kinds.is_empty() && self.query.trim().is_empty() && self.include_ignored
+    }
+}
+
 /// 一个目录的「库内指纹」（§4.8 启动增量校验的比对基准）。
 ///
 /// 校验时把 `read_dir` 的实时统计与它比：任一字段不等 → 用户在外部动过这个目录。

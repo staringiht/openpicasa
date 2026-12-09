@@ -47,7 +47,8 @@ pub use schema::{
 pub use task_intent::{TaskIntent, TaskScopeKind};
 pub use tasks::TaskFilter;
 pub use types::{
-    CacheStats, CachedMeta, CountSnapshot, DimsStats, ExclusionRow, FailureGroup, FailureKind,
+    CacheStats, CachedMeta, CountSnapshot, DimsStats, ExclusionRow, FailureFilter, FailureGroup,
+    FailureItem, FailureKind,
     FolderFingerprint, FolderRow, FolderTreeRow, PageCursor, PhotoFilter, PhotoFormat, PhotoInput,
     PhotoRow, RootRow, RootSeed, RootStat, RootWatchRow, ScanApply, SizeClass, TakenFrom,
     TaskOutcome, TaskRow, ThumbBuf, ThumbState, ThumbStats, UPSERT_UNCHANGED, UpgradeReport,

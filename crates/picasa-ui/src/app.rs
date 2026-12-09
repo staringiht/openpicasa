@@ -1042,6 +1042,32 @@ impl OpenPicasaApp {
                     Err(e) => tracing::warn!(error = %e, "任务页查询失败"),
                 }
             }
+            // IDX-07：失败清单明细（画在「来源」页顶部；只在展开时查，折叠着不付代价）。
+            if self.index_mgr.open
+                && self.index_mgr.tab == picasa_core::MgmtTab::Sources
+                && self.index_mgr.failures_open
+            {
+                let per = crate::index_mgr::FAILURES_PER_PAGE;
+                let offset = self.index_mgr.failure_page.saturating_mul(per);
+                match db.failures_filtered(&self.index_mgr.failure_filter, offset, per) {
+                    Ok((rows, total)) => {
+                        self.index_mgr.failure_rows = rows;
+                        self.index_mgr.failure_total = total;
+                        let max_page = (total as usize).div_ceil(per).saturating_sub(1);
+                        if self.index_mgr.failure_page > max_page {
+                            self.index_mgr.failure_page = max_page;
+                            let off = max_page.saturating_mul(per);
+                            if let Ok((rows, total)) =
+                                db.failures_filtered(&self.index_mgr.failure_filter, off, per)
+                            {
+                                self.index_mgr.failure_rows = rows;
+                                self.index_mgr.failure_total = total;
+                            }
+                        }
+                    }
+                    Err(e) => tracing::warn!(error = %e, "失败清单查询失败"),
+                }
+            }
         }
     }
 
@@ -1524,6 +1550,36 @@ impl OpenPicasaApp {
                             self.index_mgr.task_selected.remove(&id);
                         }
                     }
+                }
+                MgrAction::SetFailureFilter(filter) => {
+                    self.index_mgr.failure_filter = filter;
+                    self.index_mgr.failure_page = 0;
+                    self.index_mgr.failure_selected.clear();
+                    self.mgmt_next_refresh = std::time::Instant::now();
+                }
+                MgrAction::SetFailurePage(page) => {
+                    self.index_mgr.failure_page = page;
+                    self.index_mgr.failure_selected.clear();
+                    self.mgmt_next_refresh = std::time::Instant::now();
+                }
+                MgrAction::ToggleFailureSelected(task_id, rel) => {
+                    let key = (task_id, rel);
+                    if !self.index_mgr.failure_selected.remove(&key) {
+                        self.index_mgr.failure_selected.insert(key);
+                    }
+                }
+                MgrAction::SetFailureSelection(items, on) => {
+                    for item in items {
+                        if on {
+                            self.index_mgr.failure_selected.insert(item);
+                        } else {
+                            self.index_mgr.failure_selected.remove(&item);
+                        }
+                    }
+                }
+                MgrAction::RetryFailures(items) => self.retry_failures(&items),
+                MgrAction::SetFailuresIgnored(items, ignored) => {
+                    self.set_failures_ignored(&items, ignored)
                 }
                 MgrAction::RetryKind(kind) => self.retry_failure_kind(kind),
                 MgrAction::IgnoreKind(kind) => self.set_failure_kind_ignored(kind, true),
@@ -2176,6 +2232,64 @@ impl OpenPicasaApp {
     }
 
     /// 重试某一类失败项（**按 id 点名**，§4.3 的边界要求：不走整目录重建）。
+    /// IDX-07：重试所选失败项。
+    ///
+    /// 逐条把 `(task_id, relative_path)` 解析回照片 id（解析不到 = 照片已删或已移出关注
+    /// 范围，静默跳过）；解析到的一并**取消忽略**——重试过就不再算「已忽略」。
+    /// 只对点名的 id 调 `enqueue_rebuild_failed`，绝不退化成整目录重建（§4.3 边界）。
+    fn retry_failures(&mut self, items: &[(i64, String)]) {
+        let mut ids: Vec<i64> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        if let Ok(db) = self.lib.db() {
+            for (task_id, rel) in items {
+                if let Ok(Some(id)) = db.photo_id_of_failure(*task_id, rel)
+                    && seen.insert(id)
+                {
+                    ids.push(id);
+                }
+                let _ = db.set_failure_ignored(*task_id, rel, false);
+            }
+            let _ = db.reset_failed_thumbs_by_ids(&ids);
+        }
+        if ids.is_empty() {
+            self.lib.toast = Some((
+                "没有可重试的失败项（照片可能已删除或已移出关注范围）".to_string(),
+                3.0,
+            ));
+            self.mgmt_next_refresh = std::time::Instant::now();
+            return;
+        }
+        let n = ids.len();
+        if let Some(root) = self.lib.scan_roots().first().cloned() {
+            self.index.enqueue_rebuild_failed(ids, &root);
+        }
+        self.lib.toast = Some((format!("已重新入队 {n} 张失败照片"), 3.0));
+        self.mgmt_next_refresh = std::time::Instant::now();
+    }
+
+    /// IDX-07：批量忽略 / 取消忽略失败项。**忽略只是标记，不删行**（R-M2-4）。
+    fn set_failures_ignored(&mut self, items: &[(i64, String)], ignored: bool) {
+        // `db()` 借的是 `self.lib`（MutexGuard），借期内不能再写 `self.lib.toast`。
+        let msg = match self.lib.db() {
+            Ok(db) => {
+                let mut n = 0u64;
+                for (task_id, rel) in items {
+                    if let Ok(true) = db.set_failure_ignored(*task_id, rel, ignored) {
+                        n += 1;
+                    }
+                }
+                format!(
+                    "已{} {} 条失败项（列表仍然可见）",
+                    if ignored { "忽略" } else { "取消忽略" },
+                    n
+                )
+            }
+            Err(_) => "失败项更新失败：索引库不可用".to_string(),
+        };
+        self.lib.toast = Some((msg, 3.0));
+        self.mgmt_next_refresh = std::time::Instant::now();
+    }
+
     fn retry_failure_kind(&mut self, kind: picasa_db::FailureKind) {
         let ids = match self.lib.db() {
             Ok(db) => db.photo_ids_of_failure_kind(kind).unwrap_or_default(),
@@ -7768,8 +7882,15 @@ impl eframe::App for OpenPicasaApp {
         {
             self.index_mgr.open = true;
             // IDX-06 对拍：`OPENPICASA_SCREENSHOT_INDEX_TAB=tasks` 直接落到任务页。
-            if std::env::var("OPENPICASA_SCREENSHOT_INDEX_TAB").as_deref() == Ok("tasks") {
-                self.index_mgr.tab = picasa_core::MgmtTab::Tasks;
+            match std::env::var("OPENPICASA_SCREENSHOT_INDEX_TAB").as_deref() {
+                Ok("tasks") => self.index_mgr.tab = picasa_core::MgmtTab::Tasks,
+                Ok("maintenance") => self.index_mgr.tab = picasa_core::MgmtTab::Maintenance,
+                Ok("failures") => {
+                    // 失败清单画在「来源」页顶部；`failures` 直接展开它。
+                    self.index_mgr.tab = picasa_core::MgmtTab::Sources;
+                    self.index_mgr.failures_open = true;
+                }
+                _ => {}
             }
             self.mgmt_next_refresh = std::time::Instant::now();
         }

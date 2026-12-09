@@ -13,8 +13,9 @@
 
 use crate::pathutil::compare_key;
 use crate::schema::{TaskKind, TaskStatus};
-use crate::types::{FailureKind, classify_failure};
+use crate::types::{FailureFilter, FailureItem, FailureKind, classify_failure};
 use crate::{Db, FailureGroup, Result, TaskOutcome, TaskRow};
+use rusqlite::types::Value;
 use rusqlite::{OptionalExtension, params};
 
 /// `TaskRow` 的列清单 —— **全项目只此一份**。
@@ -549,6 +550,123 @@ impl Db {
             }
         }
         Ok(out)
+    }
+
+    // ------------------------------------------------ 失败清单（M7-IDX-07）
+
+    /// 失败清单：按类别 / 路径子串筛选，真分页（`LIMIT/OFFSET`），`limit == 0` 只数总数。
+    ///
+    /// 与 [`Self::failures_of_kind`] 的区别：那条是「某一类的前 N 条」，给分类行用；
+    /// 这条给「失败清单」整页用，条件可组合。`include_ignored = false` 时过滤掉已忽略项
+    /// （角标口径），默认 true——列表必须仍能看到已忽略项（R-M2-4）。
+    pub fn failures_filtered(
+        &self,
+        filter: &FailureFilter,
+        offset: usize,
+        limit: usize,
+    ) -> Result<(Vec<FailureItem>, u64)> {
+        let mut conds: Vec<&str> = Vec::new();
+        let mut args: Vec<Value> = Vec::new();
+        if !filter.kinds.is_empty() {
+            let marks = vec!["?"; filter.kinds.len()].join(",");
+            conds.push(Box::leak(
+                format!("f.kind IN ({marks})").into_boxed_str(),
+            ));
+            args.extend(filter.kinds.iter().map(|k| Value::Integer(*k)));
+        }
+        let q = filter.query.trim();
+        if !q.is_empty() {
+            conds.push("f.relative_path LIKE ? ESCAPE '\\'");
+            args.push(Value::Text(format!("%{}%", escape_like(q))));
+        }
+        if !filter.include_ignored {
+            conds.push("f.ignored = 0");
+        }
+        let where_sql = if conds.is_empty() {
+            "1=1".to_string()
+        } else {
+            conds.join(" AND ")
+        };
+        let total: i64 = self.conn.query_row(
+            &format!("SELECT COUNT(*) FROM index_task_failures f WHERE {where_sql}"),
+            rusqlite::params_from_iter(args.iter()),
+            |r| r.get(0),
+        )?;
+        if limit == 0 {
+            return Ok((Vec::new(), total.max(0) as u64));
+        }
+        let mut st = self.conn.prepare(&format!(
+            "SELECT f.task_id, f.relative_path, f.error_code, f.kind, f.attempts,
+                    f.updated_at, f.ignored
+             FROM index_task_failures f WHERE {where_sql}
+             ORDER BY f.updated_at DESC, f.relative_path ASC
+             LIMIT ?{} OFFSET ?{}",
+            args.len() + 1,
+            args.len() + 2
+        ))?;
+        let mut all = args;
+        all.push(Value::Integer(limit as i64));
+        all.push(Value::Integer(offset as i64));
+        let rows = st.query_map(rusqlite::params_from_iter(all.iter()), |r| {
+            let code: i64 = r.get(3)?;
+            let kind = FailureKind::from_code(code).unwrap_or(FailureKind::Unreachable);
+            Ok(FailureItem {
+                task_id: r.get(0)?,
+                relative_path: r.get(1)?,
+                error_code: r.get(2)?,
+                kind,
+                attempts: r.get::<_, i64>(4)?.max(0) as u32,
+                updated_at: r.get(5)?,
+                ignored: r.get::<_, i64>(6)? != 0,
+            })
+        })?;
+        Ok((
+            rows.collect::<std::result::Result<Vec<_>, _>>()?,
+            total.max(0) as u64,
+        ))
+    }
+
+    /// 忽略 / 取消忽略**单条**失败项。返回是否真的改了一行（条目已不存在 → false）。
+    pub fn set_failure_ignored(
+        &self,
+        task_id: i64,
+        relative_path: &str,
+        ignored: bool,
+    ) -> Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE index_task_failures SET ignored = ?3
+             WHERE task_id = ?1 AND relative_path = ?2",
+            params![task_id, relative_path, ignored as i64],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// 单条失败项 → 照片 id（「重试所选」用）。解析不到返回 `None`（照片已删/已移出范围）。
+    pub fn photo_id_of_failure(&self, task_id: i64, relative_path: &str) -> Result<Option<i64>> {
+        let scope: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT scope_path FROM index_tasks WHERE task_id = ?1",
+                params![task_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(scope) = scope else {
+            return Ok(None);
+        };
+        let full = join_scope(&scope, relative_path);
+        let Some((folder, name)) = split_last(full) else {
+            return Ok(None);
+        };
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT p.id FROM photos p JOIN folders fo ON fo.id = p.folder_id
+                 WHERE fo.path = ?1 AND p.name_key = ?2",
+                params![folder, compare_key(&name)],
+                |r| r.get(0),
+            )
+            .optional()?)
     }
 }
 

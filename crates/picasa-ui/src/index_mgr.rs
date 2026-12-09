@@ -52,6 +52,19 @@ pub enum MgrAction {
     RetryKind(FailureKind),
     IgnoreKind(FailureKind),
     UnignoreKind(FailureKind),
+    // ---- IDX-07 失败清单
+    /// 替换失败清单筛选（类别 / 路径 / 含已忽略），App 立刻重查当前页。
+    SetFailureFilter(picasa_db::FailureFilter),
+    /// 失败清单翻到第 n 页（0 起）。
+    SetFailurePage(usize),
+    /// 勾选 / 取消勾选一条失败项。
+    ToggleFailureSelected(i64, String),
+    /// 当前页全选 / 全不选（带本页 `(task_id, relative_path)` 列表）。
+    SetFailureSelection(Vec<(i64, String)>, bool),
+    /// 批量重试所选失败项（只对可重试类别生效）。
+    RetryFailures(Vec<(i64, String)>),
+    /// 批量忽略 / 取消忽略所选失败项。
+    SetFailuresIgnored(Vec<(i64, String)>, bool),
     // ---- 关注文件夹标签
     /// 顶栏「添加文件夹」：打开系统目录选择器（与工具栏 / 进度托盘同一入口）。
     AddFolder,
@@ -623,6 +636,16 @@ pub struct IndexMgrUi {
     /// 失败分类是否展开（默认收起，与原型 `.alert` 的「展开分类」一致；
     /// 从角标进来时自动展开，保证失败仍然「不静默」）。
     pub failures_open: bool,
+    /// IDX-07：失败清单筛选（类别 / 路径 / 含已忽略）。
+    pub failure_filter: picasa_db::FailureFilter,
+    /// IDX-07：失败清单当前页码（0 起）。
+    pub failure_page: usize,
+    /// IDX-07：勾选的失败项（`(task_id, relative_path)`）。
+    pub failure_selected: std::collections::BTreeSet<(i64, String)>,
+    /// IDX-07：App 刷新写进来的「当前页明细」。
+    pub failure_rows: Vec<picasa_db::FailureItem>,
+    /// IDX-07：筛选命中的总条数（分页分母）。
+    pub failure_total: u64,
     /// 打开时的一次性焦点（`docs/32` §5）：高亮出问题的那一行，画过一帧就清掉。
     pub focus: Focus,
     pub confirm: Confirm,
@@ -1082,7 +1105,7 @@ pub fn show(
                         snap,
                         now,
                         &mut focus,
-                        &mut state.failures_open,
+                        state,
                         &mut actions,
                     ),
                     MgmtTab::Maintenance => maintenance_page(
@@ -1371,11 +1394,38 @@ fn link_button(ui: &mut Ui, _theme: &Theme, label: &str, color: Color32, size: f
 ///
 /// 视觉对齐原型 `.alert`：暖色柔底 + 1px 暖边 + 10 圆角；默认一行摘要，
 /// 「展开分类」后才列各分类与批量动作（从角标进入时自动展开）。
+/// 筛选片（与任务页状态片同一视觉）：选中 = 强调浅底 + 强调字。
+fn filter_pill(ui: &mut Ui, theme: &Theme, label: &str, active: bool) -> bool {
+    let fg = if active {
+        theme.accent_ink
+    } else {
+        theme.text_secondary
+    };
+    let bg = if active { theme.accent_soft } else { theme.chip_bg };
+    ui.add(
+        egui::Button::new(RichText::new(label).size(11.0).color(fg))
+            .fill(bg)
+            .corner_radius(11.0)
+            .min_size(egui::vec2(0.0, 22.0))
+            .stroke(egui::Stroke::NONE),
+    )
+    .clicked()
+}
+
+/// IDX-07：失败清单每页条数。与任务页同一「两屏内可操作」口径。
+pub const FAILURES_PER_PAGE: usize = 50;
+
+/// 「失败清单」（IDX-07）：分类行在上；展开后是可按类别 / 路径筛选、可勾选批量的明细表。
+///
+/// 明细只画 `state.failure_rows`（App 查好写进来的当前页）；本函数不碰库。
+/// 已忽略项**默认仍然可见**（R-M2-4），并单独显示「已忽略」状态。
+#[allow(clippy::too_many_arguments)]
 fn failures_block(
     ui: &mut Ui,
     theme: &Theme,
+    state: &mut IndexMgrUi,
     snap: &MgmtSnapshot,
-    open: &mut bool,
+    now: i64,
     actions: &mut Vec<MgrAction>,
 ) {
     let rows = failure_rows(snap);
@@ -1408,15 +1458,21 @@ fn failures_block(
                 .color(theme.text_secondary),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let label = if *open { "收起分类" } else { "展开分类" };
+                let label = if state.failures_open {
+                    "收起明细"
+                } else {
+                    "展开分类 / 明细"
+                };
                 if link_button(ui, theme, label, theme.accent_ink, 11.5) {
-                    *open = !*open;
+                    state.failures_open = !state.failures_open;
                 }
             });
         });
-        if !*open {
+        if !state.failures_open {
             return;
         }
+
+        // ---- 分类行：计数 + 整类操作（保留 M2.2 行为）
         ui.add_space(6.0);
         for r in &rows {
             ui.horizontal(|ui| {
@@ -1452,12 +1508,294 @@ fn failures_block(
                 if r.count > 0 && link_button(ui, theme, "忽略全部", theme.text_secondary, 11.0) {
                     actions.push(MgrAction::IgnoreKind(r.kind));
                 }
-                if r.ignored > 0 && link_button(ui, theme, "取消忽略", theme.text_secondary, 11.0)
+                if r.ignored > 0
+                    && link_button(ui, theme, "取消忽略", theme.text_secondary, 11.0)
                 {
                     actions.push(MgrAction::UnignoreKind(r.kind));
                 }
             });
         }
+
+        // ---- 明细筛选：类别片 + 路径检索 + 含已忽略
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            if filter_pill(ui, theme, "全部类别", state.failure_filter.kinds.is_empty()) {
+                state.failure_filter.kinds.clear();
+                state.failure_page = 0;
+                state.failure_selected.clear();
+                actions.push(MgrAction::SetFailureFilter(state.failure_filter.clone()));
+            }
+            for r in &rows {
+                let active = state.failure_filter.kinds == [r.kind.code()];
+                let label = format!("{} {}/{}", r.kind.label(), r.count, r.count + r.ignored);
+                if filter_pill(ui, theme, &label, active) {
+                    state.failure_filter.kinds = if active {
+                        Vec::new()
+                    } else {
+                        vec![r.kind.code()]
+                    };
+                    state.failure_page = 0;
+                    state.failure_selected.clear();
+                    actions.push(MgrAction::SetFailureFilter(state.failure_filter.clone()));
+                }
+            }
+            let mut include = state.failure_filter.include_ignored;
+            if ui.add(egui::Checkbox::without_text(&mut include)).changed() {
+                state.failure_filter.include_ignored = include;
+                state.failure_page = 0;
+                state.failure_selected.clear();
+                actions.push(MgrAction::SetFailureFilter(state.failure_filter.clone()));
+            }
+            ui.label(
+                RichText::new("含已忽略")
+                    .size(10.5)
+                    .color(theme.text_disabled),
+            );
+        });
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("检索").size(11.0).color(theme.text_secondary));
+            let resp = ui.add(
+                egui::TextEdit::singleline(&mut state.failure_filter.query)
+                    .hint_text("按相对路径检索…")
+                    .desired_width(240.0),
+            );
+            if resp.changed() {
+                state.failure_page = 0;
+                state.failure_selected.clear();
+                actions.push(MgrAction::SetFailureFilter(state.failure_filter.clone()));
+            }
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(format!("共 {} 条", group_thousands(state.failure_total)))
+                    .size(11.0)
+                    .color(theme.text_disabled),
+            );
+            let pages = (state.failure_total as usize)
+                .div_ceil(FAILURES_PER_PAGE)
+                .max(1);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let cur = state.failure_page + 1;
+                ui.label(
+                    RichText::new(format!("第 {cur} / {pages} 页"))
+                        .size(11.0)
+                        .color(theme.text_disabled),
+                );
+                if cur < pages && link_button(ui, theme, "下一页", theme.accent_ink, 11.0) {
+                    state.failure_page += 1;
+                    state.failure_selected.clear();
+                    actions.push(MgrAction::SetFailurePage(state.failure_page));
+                }
+                if state.failure_page > 0 && link_button(ui, theme, "上一页", theme.accent_ink, 11.0)
+                {
+                    state.failure_page -= 1;
+                    state.failure_selected.clear();
+                    actions.push(MgrAction::SetFailurePage(state.failure_page));
+                }
+            });
+        });
+
+        // ---- 批量条：只对「当前页且已勾选」的项生效
+        let chosen: Vec<(i64, String)> = state.failure_selected.iter().cloned().collect();
+        let retryable: Vec<(i64, String)> = state
+            .failure_rows
+            .iter()
+            .filter(|r| {
+                r.kind.retryable()
+                    && state
+                        .failure_selected
+                        .contains(&(r.task_id, r.relative_path.clone()))
+            })
+            .map(|r| (r.task_id, r.relative_path.clone()))
+            .collect();
+        let ignorable: Vec<(i64, String)> = state
+            .failure_rows
+            .iter()
+            .filter(|r| {
+                !r.ignored
+                    && state
+                        .failure_selected
+                        .contains(&(r.task_id, r.relative_path.clone()))
+            })
+            .map(|r| (r.task_id, r.relative_path.clone()))
+            .collect();
+        let unignorable: Vec<(i64, String)> = state
+            .failure_rows
+            .iter()
+            .filter(|r| {
+                r.ignored
+                    && state
+                        .failure_selected
+                        .contains(&(r.task_id, r.relative_path.clone()))
+            })
+            .map(|r| (r.task_id, r.relative_path.clone()))
+            .collect();
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("已选 {} 条", chosen.len()))
+                    .size(11.0)
+                    .color(theme.text_secondary),
+            );
+            ui.add_space(6.0);
+            if action_button_h(
+                ui,
+                theme,
+                &format!("重试所选（{}）", retryable.len()),
+                None,
+                true,
+                26.0,
+                !retryable.is_empty(),
+            ) {
+                actions.push(MgrAction::RetryFailures(retryable.clone()));
+            }
+            ui.add_space(6.0);
+            if action_button_h(
+                ui,
+                theme,
+                &format!("忽略所选（{}）", ignorable.len()),
+                None,
+                false,
+                26.0,
+                !ignorable.is_empty(),
+            ) {
+                actions.push(MgrAction::SetFailuresIgnored(ignorable.clone(), true));
+            }
+            ui.add_space(6.0);
+            if action_button_h(
+                ui,
+                theme,
+                &format!("取消忽略（{}）", unignorable.len()),
+                None,
+                false,
+                26.0,
+                !unignorable.is_empty(),
+            ) {
+                actions.push(MgrAction::SetFailuresIgnored(unignorable.clone(), false));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if !state.failure_filter.is_empty()
+                    && link_button(ui, theme, "清空筛选", theme.text_disabled, 11.0)
+                {
+                    state.failure_filter = picasa_db::FailureFilter::default();
+                    state.failure_page = 0;
+                    state.failure_selected.clear();
+                    actions.push(MgrAction::SetFailureFilter(state.failure_filter.clone()));
+                }
+            });
+        });
+
+        // ---- 明细表
+        ui.add_space(8.0);
+        if state.failure_rows.is_empty() {
+            ui.label(
+                RichText::new("没有符合条件的失败项。")
+                    .size(11.5)
+                    .color(theme.text_disabled),
+            );
+            return;
+        }
+        let page_ids: Vec<(i64, String)> = state
+            .failure_rows
+            .iter()
+            .map(|r| (r.task_id, r.relative_path.clone()))
+            .collect();
+        let mut select_all =
+            !page_ids.is_empty() && page_ids.iter().all(|id| state.failure_selected.contains(id));
+        egui::Grid::new("m7-failure-grid")
+            .num_columns(7)
+            .spacing([14.0, 7.0])
+            .show(ui, |ui| {
+                if ui.add(egui::Checkbox::without_text(&mut select_all)).changed() {
+                    actions.push(MgrAction::SetFailureSelection(page_ids.clone(), select_all));
+                }
+                for label in ["路径", "类别", "错误码", "重试", "状态", "操作"] {
+                    ui.label(RichText::new(label).size(10.5).color(theme.text_disabled));
+                }
+                ui.end_row();
+
+                for r in &state.failure_rows {
+                    let key = (r.task_id, r.relative_path.clone());
+                    let mut checked = state.failure_selected.contains(&key);
+                    if ui.add(egui::Checkbox::without_text(&mut checked)).changed() {
+                        actions.push(MgrAction::ToggleFailureSelected(
+                            r.task_id,
+                            r.relative_path.clone(),
+                        ));
+                    }
+                    ui.scope(|ui| {
+                        ui.set_max_width(280.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&r.relative_path)
+                                    .size(11.0)
+                                    .color(theme.text_primary),
+                            )
+                            .truncate(),
+                        );
+                    });
+                    ui.add_sized(
+                        [72.0, 18.0],
+                        egui::Label::new(
+                            RichText::new(r.kind.label())
+                                .size(10.5)
+                                .color(theme.text_secondary),
+                        ),
+                    );
+                    ui.scope(|ui| {
+                        ui.set_max_width(150.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&r.error_code)
+                                    .size(10.5)
+                                    .color(theme.text_disabled),
+                            )
+                            .truncate(),
+                        );
+                    });
+                    ui.add_sized(
+                        [40.0, 18.0],
+                        egui::Label::new(
+                            RichText::new(format!("{} 次", r.attempts))
+                                .size(10.5)
+                                .color(theme.text_disabled),
+                        ),
+                    );
+                    let (label, fg) = if r.ignored {
+                        ("已忽略", theme.text_disabled)
+                    } else {
+                        ("未忽略", theme.text_secondary)
+                    };
+                    ui.add_sized(
+                        [64.0, 18.0],
+                        egui::Label::new(RichText::new(label).size(10.5).color(fg)),
+                    );
+                    ui.horizontal(|ui| {
+                        if r.kind.retryable()
+                            && link_button(ui, theme, "重试", theme.accent_ink, 10.5)
+                        {
+                            actions.push(MgrAction::RetryFailures(vec![key.clone()]));
+                        }
+                        let (toggle, ignored_next) = if r.ignored {
+                            ("取消忽略", false)
+                        } else {
+                            ("忽略", true)
+                        };
+                        if link_button(ui, theme, toggle, theme.text_secondary, 10.5) {
+                            actions.push(MgrAction::SetFailuresIgnored(
+                                vec![key.clone()],
+                                ignored_next,
+                            ));
+                        }
+                        ui.label(
+                            RichText::new(relative_time(Some(r.updated_at), now))
+                                .size(10.0)
+                                .color(theme.text_disabled),
+                        );
+                    });
+                    ui.end_row();
+                }
+            });
     });
 }
 
@@ -1794,10 +2132,10 @@ fn sources_page(
     snap: &MgmtSnapshot,
     now: i64,
     focus: &mut Focus,
-    failures_open: &mut bool,
+    state: &mut IndexMgrUi,
     actions: &mut Vec<MgrAction>,
 ) {
-    failures_block(ui, theme, snap, failures_open, actions);
+    failures_block(ui, theme, state, snap, now, actions);
     if !failure_rows(snap).is_empty() {
         ui.add_space(14.0);
     }
@@ -4117,6 +4455,32 @@ mod m5r6_tests {
             1,
             "「全部类型」只能有一个入口"
         );
+    }
+
+    // ---- IDX-07：失败清单
+
+    /// R-M2-4：失败清单**默认包含已忽略项**——忽略只是不进角标，绝不能把行藏掉。
+    #[test]
+    fn idx07_failure_filter_defaults_to_showing_ignored_rows() {
+        let f = picasa_db::FailureFilter::default();
+        assert!(f.include_ignored, "默认必须含已忽略项");
+        assert!(f.kinds.is_empty() && f.query.is_empty());
+        assert!(f.is_empty(), "默认 = 不限制任何维度");
+        assert_eq!(FAILURES_PER_PAGE, 50);
+    }
+
+    /// 明细表里的「重试可取」判定必须与分类行同一口径：只有 `retryable` 类别能勾去重试。
+    #[test]
+    fn idx07_only_retryable_kinds_go_to_batch_retry() {
+        assert!(FailureKind::NoPermission.retryable());
+        assert!(FailureKind::Corrupt.retryable());
+        assert!(FailureKind::Unreachable.retryable());
+        assert!(FailureKind::Timeout.retryable());
+        assert!(!FailureKind::Unsupported.retryable());
+        // 每条失败都必须有类别标签（列表里不能出现空名）。
+        for k in FailureKind::ALL {
+            assert!(!k.label().is_empty());
+        }
     }
 
     // ---- AC-IDX-TABS / IDX-A-OV
