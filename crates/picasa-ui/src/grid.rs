@@ -2598,7 +2598,10 @@ fn draw_empty_state(
         p.text(
             pos2(full.center().x, sec_rect.bottom() + 16.0),
             Align2::CENTER_CENTER,
-            "支持 JPEG、HEIC、PNG、TIFF、RAW；照片原文件不会被修改",
+            format!(
+                "支持 {}；照片原文件不会被修改",
+                picasa_core::filters::FORMAT_SUMMARY
+            ),
             FontId::new(10.5, egui::FontFamily::Proportional),
             theme.text_disabled,
         );

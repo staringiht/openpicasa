@@ -49,6 +49,14 @@ const SKIP_DIR_NAMES: &[&str] = &[
     "target",
 ];
 
+/// 界面上「支持哪些格式」的唯一说法，与 [`SUPPORTED_EXTENSIONS`] 保持同步。
+///
+/// 刻意把 `.svg/.svgz` 排除在「支持」之外：它们会入库、可检索，但**不做栅格化**
+/// （`08` §1：栅格化未交付），缩略图落进可见失败队列。界面承诺「支持」就必须能出图，
+/// 否则就是过度承诺。
+pub const FORMAT_SUMMARY: &str =
+    "JPG / PNG / HEIC / HEIF / AVIF / WebP / GIF / TIFF / BMP / RAW（内嵌预览）";
+
 /// C 级 RAW 扩展名（只提取文件里的内嵌预览，不做 full develop）。
 pub const RAW_EXTENSIONS: &[&str] = &["dng", "cr2", "cr3", "nef", "arw", "raf", "rwl", "rw2"];
 

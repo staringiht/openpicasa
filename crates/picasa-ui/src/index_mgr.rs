@@ -2358,7 +2358,10 @@ fn folders_table(
             );
             ui.add_space(10.0);
             ui.label(
-                RichText::new("支持 JPG / PNG / HEIC / WebP，也可在后续随时添加更多文件夹。")
+                RichText::new(format!(
+                        "支持 {}，也可在后续随时添加更多文件夹。",
+                        picasa_core::filters::FORMAT_SUMMARY
+                    ))
                     .size(10.5)
                     .color(theme.text_disabled),
             );
