@@ -323,7 +323,7 @@ impl MgmtTab {
         match self {
             Self::Sources => "来源",
             Self::Maintenance => "维护",
-            Self::Tasks => "任务",
+            Self::Tasks => "活动",
         }
     }
 }
@@ -392,15 +392,14 @@ pub struct MgmtSnapshot {
 }
 
 impl MgmtSnapshot {
-    /// §4.4 角标：未忽略失败的任务数 + 失效排除项数 + 离线根数。
+    /// §4.4 角标：未忽略失败**项（照片）** + 失效排除项数 + 离线根数。
     ///
-    /// ⚠️ 第一个分量是**任务数**不是照片数（文档原文 `count_tasks()`）。
-    /// 一个目录下 970 张失败只算 1——角标是「有几件事要你处理」，
-    /// 不是「有几张照片坏了」，后者进失败分组明细。
-    pub fn compute_badge(&mut self, failed_task_count: u64, missing_exclusions: u64) {
+    /// ⚠️ 单位契约（`docs/33` §3.1）：这里第一个分量是**项数**，与失败清单、
+    /// 来源行 chip、tooltip 同一单位；「任务数」只出现在 tooltip 的括号里。
+    pub fn compute_badge(&mut self, failed_items: u64, missing_exclusions: u64) {
         let offline_roots = self.roots.iter().filter(|r| r.offline && !r.closed).count() as u64;
         self.badge =
-            (failed_task_count + missing_exclusions + offline_roots).min(u32::MAX as u64) as u32;
+            (failed_items + missing_exclusions + offline_roots).min(u32::MAX as u64) as u32;
         // ⚠️ 监视分量在 [`Self::compute_badge_with_watch`] 里加。
         // 为什么拆成两处：M2.2 的既有调用点（含测试）只传两个数，
         // 直接改签名会波及一大片与监视无关的代码。这里保留旧语义（监视分量 0），
@@ -419,7 +418,7 @@ impl MgmtSnapshot {
     ///
     /// 第四个分量只数**在线且未关闭**的根：离线的根已经有第三个分量在数了，
     /// 再按「它也监视不了」加一次就是同一件事算两遍。
-    pub fn compute_badge_with_watch(&mut self, failed_task_count: u64, missing_exclusions: u64) {
+    pub fn compute_badge_with_watch(&mut self, failed_items: u64, missing_exclusions: u64) {
         let offline_roots = self.roots.iter().filter(|r| r.offline && !r.closed).count() as u64;
         let watch_degraded = self
             .roots
@@ -427,7 +426,7 @@ impl MgmtSnapshot {
             .filter(|r| !r.closed && !r.offline && r.watch.counts_for_badge())
             .count() as u64;
         self.watch_degraded_roots = watch_degraded as u32;
-        self.badge = (failed_task_count + missing_exclusions + offline_roots + watch_degraded)
+        self.badge = (failed_items + missing_exclusions + offline_roots + watch_degraded)
             .min(u32::MAX as u64) as u32;
     }
 
@@ -443,10 +442,22 @@ impl MgmtSnapshot {
     }
 
     /// 悬停文案：三行，为 0 的分量省略（§4.4）。
-    pub fn badge_tooltip(&self, failed_task_count: u64) -> Vec<String> {
+    ///
+    /// 单位契约（`docs/33` §3.1）：第一行以**照片项**为主语，任务数只作括号注。
+    /// 不再要求调用方另传一个数——快照自己就知道失败项与任务数，传参只会让
+    /// 两个入口对齐不上（旧实现 index_mgr 传死 0，整句消失）。
+    pub fn badge_tooltip(&self) -> Vec<String> {
         let mut out = Vec::new();
-        if failed_task_count > 0 {
-            out.push(format!("{} 个任务有失败项", failed_task_count));
+        let items = self.open_failures();
+        if items > 0 {
+            if self.failed_task_count > 0 {
+                out.push(format!(
+                    "{} 张照片失败（{} 个任务）",
+                    items, self.failed_task_count
+                ));
+            } else {
+                out.push(format!("{} 张照片失败", items));
+            }
         }
         let missing = self.exclusions.iter().filter(|e| e.path_missing).count();
         if missing > 0 {
@@ -761,11 +772,12 @@ pub fn build_snapshot(d: &db::Db, input: &SnapshotInput<'_>) -> Result<MgmtSnaps
         dataset_version: input.prev_dataset_version,
     };
 
-    // 有未忽略失败的任务数（§4.4 的第一个分量）
-    let failed_task_count = d.failed_task_count()?;
-    snap.failed_task_count = failed_task_count;
+    // 角标第一个分量 = 未忽略失败**项（照片）**（`docs/33` §3.1 单位契约；
+    // 旧口径是任务数，导致角标 / 失败卡 / tooltip 三个数对不上）。
+    snap.failed_task_count = d.failed_task_count()?;
+    let failed_items = snap.open_failures();
     // M3：角标改走含监视分量的公式（`07` §2.3 覆盖 `06` §4.4 的三分量）
-    snap.compute_badge_with_watch(failed_task_count, missing_exclusions);
+    snap.compute_badge_with_watch(failed_items, missing_exclusions);
 
     // 数据集版本号只在照片集合真的变了才动（PERF-09）：
     // 计数分布变化（A 目录 +1、B 目录 -1）不动，只有 photos 行数变了才自增，
@@ -1156,7 +1168,7 @@ mod tests {
             path: "/a/x".into(),
             path_missing: true,
         }];
-        let t = s.badge_tooltip(0);
+        let t = s.badge_tooltip();
         assert_eq!(t.len(), 2, "失败任务为 0 → 那一行省略");
         assert!(t[0].contains("排除项"));
         assert!(t[1].contains("离线"));

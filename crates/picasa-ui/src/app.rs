@@ -1042,9 +1042,9 @@ impl OpenPicasaApp {
                     Err(e) => tracing::warn!(error = %e, "任务页查询失败"),
                 }
             }
-            // IDX-07：失败清单明细（画在「来源」页顶部；只在展开时查，折叠着不付代价）。
+            // IDX-07：失败清单明细（画在「活动」页顶部；只在展开时查，折叠着不付代价）。
             if self.index_mgr.open
-                && self.index_mgr.tab == picasa_core::MgmtTab::Sources
+                && self.index_mgr.tab == picasa_core::MgmtTab::Tasks
                 && self.index_mgr.failures_open
             {
                 let per = crate::index_mgr::FAILURES_PER_PAGE;
@@ -1550,6 +1550,17 @@ impl OpenPicasaApp {
                             self.index_mgr.task_selected.remove(&id);
                         }
                     }
+                }
+                // docs/33 §2：失败是任务的结局——从来源页/角标进来时切到「活动」页，
+                // 打开失败明细，并按来源（如有）过滤。
+                MgrAction::ShowFailures(root) => {
+                    self.index_mgr.open = true;
+                    self.index_mgr.tab = picasa_core::MgmtTab::Tasks;
+                    self.index_mgr.failures_open = true;
+                    self.index_mgr.failure_filter.root_id = root;
+                    self.index_mgr.failure_page = 0;
+                    self.index_mgr.failure_selected.clear();
+                    self.mgmt_next_refresh = std::time::Instant::now();
                 }
                 MgrAction::SetFailureFilter(filter) => {
                     self.index_mgr.failure_filter = filter;
@@ -2279,8 +2290,8 @@ impl OpenPicasaApp {
                     }
                 }
                 format!(
-                    "已{} {} 条失败项（列表仍然可见）",
-                    if ignored { "忽略" } else { "取消忽略" },
+                    "已{} {} 条失败项（只是不进角标计数，记录仍在）",
+                    if ignored { "静默" } else { "恢复提示" },
                     n
                 )
             }
@@ -2323,8 +2334,8 @@ impl OpenPicasaApp {
                 };
                 match n {
                     Ok(k) => format!(
-                        "已{} {} 条「{}」失败项（列表仍然可见）",
-                        if ignored { "忽略" } else { "取消忽略" },
+                        "已{} {} 条「{}」失败项（只是不进角标计数，记录仍在）",
+                        if ignored { "静默" } else { "恢复提示" },
                         k,
                         kind.label()
                     ),
@@ -5211,7 +5222,7 @@ impl OpenPicasaApp {
                         // 先刷快照再开窗：这一帧的「存储与诊断」不能拿默认全 0。
                         self.refresh_mgmt();
                         self.index_mgr
-                            .open_at(&self.mgmt, self.mgmt.failed_task_count);
+                            .open_at(&self.mgmt);
                         // 设置壳是「启动器」：跳进索引管理后收起，避免两个窗口叠着
                         // 互相遮（索引管理是独立窗口，关它不影响后台任务）。
                         self.settings_open = false;
@@ -5308,7 +5319,7 @@ impl OpenPicasaApp {
                         // 不默认打开「导入 / 导出」。
                         self.refresh_mgmt();
                         self.index_mgr
-                            .open_at(&self.mgmt, self.mgmt.failed_task_count);
+                            .open_at(&self.mgmt);
                     }
                     crate::topbar::TopbarAction::More(MoreAction::ToggleRecurse) => {
                         self.toggle_recurse()
@@ -6465,7 +6476,7 @@ impl OpenPicasaApp {
                 // 打开前先刷一次：从弹框过来时用户期待看到**当下**的数据
                 self.refresh_mgmt();
                 self.index_mgr
-                    .open_at(&self.mgmt, self.mgmt.failed_task_count);
+                    .open_at(&self.mgmt);
             }
             Some(ProgressAction::ClosePanel) | None => {}
         }
@@ -6490,7 +6501,6 @@ impl OpenPicasaApp {
                 &self.theme,
                 &mut self.index_mgr,
                 &self.mgmt,
-                self.mgmt.failed_task_count,
                 now,
             );
             if !actions.is_empty() {
@@ -7886,8 +7896,8 @@ impl eframe::App for OpenPicasaApp {
                 Ok("tasks") => self.index_mgr.tab = picasa_core::MgmtTab::Tasks,
                 Ok("maintenance") => self.index_mgr.tab = picasa_core::MgmtTab::Maintenance,
                 Ok("failures") => {
-                    // 失败清单画在「来源」页顶部；`failures` 直接展开它。
-                    self.index_mgr.tab = picasa_core::MgmtTab::Sources;
+                    // 失败明细在「活动」页顶部（docs/33 §2）；`failures` 直接展开它。
+                    self.index_mgr.tab = picasa_core::MgmtTab::Tasks;
                     self.index_mgr.failures_open = true;
                 }
                 _ => {}

@@ -439,6 +439,8 @@ pub struct FailureItem {
     pub attempts: u32,
     pub updated_at: i64,
     pub ignored: bool,
+    /// 该失败项所属来源（任务一次性任务可能为空，如尺寸回填）。
+    pub root_id: Option<i64>,
 }
 
 /// 失败清单筛选条件（M7-IDX-07）。
@@ -450,6 +452,11 @@ pub struct FailureFilter {
     pub kinds: Vec<i64>,
     pub query: String,
     pub include_ignored: bool,
+    /// 只列某个来源（root）的失败项；`None` = 全库（`docs/33` §5）。
+    ///
+    /// 走 `index_task_failures.task_id → index_tasks.root_id` 子查询，
+    /// 不在内存里全表过滤。
+    pub root_id: Option<i64>,
 }
 
 impl Default for FailureFilter {
@@ -458,6 +465,7 @@ impl Default for FailureFilter {
             kinds: Vec::new(),
             query: String::new(),
             include_ignored: true,
+            root_id: None,
         }
     }
 }
@@ -465,7 +473,10 @@ impl Default for FailureFilter {
 impl FailureFilter {
     /// 不限制任何维度（全部类别 / 不检索 / 含已忽略）。
     pub fn is_empty(&self) -> bool {
-        self.kinds.is_empty() && self.query.trim().is_empty() && self.include_ignored
+        self.kinds.is_empty()
+            && self.query.trim().is_empty()
+            && self.include_ignored
+            && self.root_id.is_none()
     }
 }
 

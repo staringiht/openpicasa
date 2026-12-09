@@ -475,10 +475,8 @@ mod tests {
             Some(i) => &app[..i],
             None => app,
         };
-        // 两个入口都调 open_at，且都传同一份 failed_task_count。
-        let calls = prod
-            .matches(".open_at(&self.mgmt, self.mgmt.failed_task_count)")
-            .count();
+        // 三个入口都调 open_at；失败任务数由快照自己带（docs/33 §2）。
+        let calls = prod.matches(".open_at(&self.mgmt)").count();
         assert!(
             calls >= 3,
             "更多菜单 / 设置页 / 浮层详情都应走同一个 open_at（实际 {calls} 处）"

@@ -659,10 +659,16 @@ mod tests {
             failed_task_count: 4,
             ..Default::default()
         };
+        snap.failures_by_kind[0] = picasa_db::FailureGroup {
+            kind: Some(picasa_db::FailureKind::NoPermission.code()),
+            count: 4,
+            ignored: 0,
+        };
         snap.compute_badge(4, 1);
         assert_eq!(snap.badge, 6, "4 失败任务 + 1 失效排除项 + 1 离线根");
-        let tip = snap.badge_tooltip(snap.failed_task_count);
+        let tip = snap.badge_tooltip();
         assert_eq!(tip.len(), 3);
-        assert!(tip[0].contains("4"), "{}", tip[0]);
+        assert!(tip[0].contains("4 张照片失败"), "{}", tip[0]);
+        assert!(tip[0].contains("4 个任务"), "{}", tip[0]);
     }
 }

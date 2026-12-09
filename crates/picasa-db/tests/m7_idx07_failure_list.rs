@@ -160,3 +160,35 @@ fn failure_resolves_to_photo_id_by_scope_join() {
     assert_eq!(db.photo_id_of_failure(t, "x/1.jpg").unwrap(), Some(pid));
     assert_eq!(db.photo_id_of_failure(t, "x/missing.jpg").unwrap(), None);
 }
+
+#[test]
+fn filter_by_root_scopes_to_that_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Db::open(tmp.path().join("lib.sqlite")).unwrap();
+    let r1 = db.upsert_root("/photos/a", 1, false).unwrap();
+    let r2 = db.upsert_root("/photos/b", 1, false).unwrap();
+    let t1 = db
+        .create_task(Some(r1), "/photos/a", TaskKind::FirstScan)
+        .unwrap();
+    let t2 = db
+        .create_task(Some(r2), "/photos/b", TaskKind::FirstScan)
+        .unwrap();
+    db.record_task_failure_kind(t1, "1.jpg", "decode", FailureKind::Corrupt)
+        .unwrap();
+    db.record_task_failure_kind(t2, "2.jpg", "decode", FailureKind::Corrupt)
+        .unwrap();
+
+    let (rows, total) = db
+        .failures_filtered(
+            &FailureFilter {
+                root_id: Some(r1),
+                ..Default::default()
+            },
+            0,
+            50,
+        )
+        .unwrap();
+    assert_eq!(total, 1, "root 过滤只数这个来源");
+    assert_eq!(rows[0].relative_path, "1.jpg");
+    assert_eq!(rows[0].root_id, Some(r1), "行上要带 root_id 供 UI 显示来源");
+}

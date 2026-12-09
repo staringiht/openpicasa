@@ -115,7 +115,7 @@ fn ac_idx_tabs_two_pages_in_fixed_order() {
     let labels: Vec<&str> = MgmtTab::ALL.iter().map(|t| t.label()).collect();
     assert_eq!(
         labels,
-        ["来源", "维护", "任务"],
+        ["来源", "维护", "活动"],
         "三页顺序是产品定义，不是实现顺序（任务页是 IDX-06 新增的第三个）"
     );
     assert_eq!(MgmtTab::ALL.len(), 3);
@@ -182,20 +182,24 @@ fn idx_a_badge_counts_events_not_photos_and_watch_stays_out_of_tooltip() {
         }],
         ..Default::default()
     };
-    // 一个任务有 970 张失败，但它只算「1 件事」。
-    s.compute_badge(1, 1);
-    assert_eq!(s.badge, 3, "1 任务 + 1 失效排除 + 1 离线根");
+    // docs/33 §3.1：角标单位改为**失败照片数**；任务数只作括号注。
+    s.failures_by_kind[0] = picasa_db::FailureGroup {
+        kind: Some(picasa_db::FailureKind::NoPermission.code()),
+        count: 970,
+        ignored: 0,
+    };
+    s.failed_task_count = 1;
+    s.compute_badge(970, 1);
+    assert_eq!(s.badge, 972, "970 张失败照片 + 1 失效排除 + 1 离线根");
 
-    let tooltip = s.badge_tooltip(1);
+    let tooltip = s.badge_tooltip();
     assert_eq!(
         tooltip.len(),
         3,
         "悬停只有三句（监视降级不进）：{tooltip:?}"
     );
-    assert!(
-        tooltip[0].contains('1') && tooltip[0].contains("任务"),
-        "{tooltip:?}"
-    );
+    assert!(tooltip[0].contains("970 张照片失败"), "{tooltip:?}");
+    assert!(tooltip[0].contains("1 个任务"), "{tooltip:?}");
     assert!(tooltip.iter().all(|t| !t.contains("监视")), "{tooltip:?}");
 
     // 封顶 99+

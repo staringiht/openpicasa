@@ -582,13 +582,21 @@ impl Db {
         if !filter.include_ignored {
             conds.push("f.ignored = 0");
         }
+        if let Some(root_id) = filter.root_id {
+            conds.push("f.task_id IN (SELECT task_id FROM index_tasks WHERE root_id = ?)");
+            args.push(Value::Integer(root_id));
+        }
         let where_sql = if conds.is_empty() {
             "1=1".to_string()
         } else {
             conds.join(" AND ")
         };
         let total: i64 = self.conn.query_row(
-            &format!("SELECT COUNT(*) FROM index_task_failures f WHERE {where_sql}"),
+            &format!(
+                "SELECT COUNT(*) FROM index_task_failures f
+                 LEFT JOIN index_tasks t ON t.task_id = f.task_id
+                 WHERE {where_sql}"
+            ),
             rusqlite::params_from_iter(args.iter()),
             |r| r.get(0),
         )?;
@@ -597,8 +605,10 @@ impl Db {
         }
         let mut st = self.conn.prepare(&format!(
             "SELECT f.task_id, f.relative_path, f.error_code, f.kind, f.attempts,
-                    f.updated_at, f.ignored
-             FROM index_task_failures f WHERE {where_sql}
+                    f.updated_at, f.ignored, t.root_id
+             FROM index_task_failures f
+             LEFT JOIN index_tasks t ON t.task_id = f.task_id
+             WHERE {where_sql}
              ORDER BY f.updated_at DESC, f.relative_path ASC
              LIMIT ?{} OFFSET ?{}",
             args.len() + 1,
@@ -618,6 +628,7 @@ impl Db {
                 attempts: r.get::<_, i64>(4)?.max(0) as u32,
                 updated_at: r.get(5)?,
                 ignored: r.get::<_, i64>(6)? != 0,
+                root_id: r.get(7)?,
             })
         })?;
         Ok((

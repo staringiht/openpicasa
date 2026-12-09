@@ -53,6 +53,8 @@ pub enum MgrAction {
     IgnoreKind(FailureKind),
     UnignoreKind(FailureKind),
     // ---- IDX-07 失败清单
+    /// 切到「活动」页并打开失败明细；`Some(root)` = 按该来源过滤（`docs/33` §2）。
+    ShowFailures(Option<i64>),
     /// 替换失败清单筛选（类别 / 路径 / 含已忽略），App 立刻重查当前页。
     SetFailureFilter(picasa_db::FailureFilter),
     /// 失败清单翻到第 n 页（0 起）。
@@ -664,13 +666,19 @@ impl IndexMgrUi {
     ///
     /// 用户点状态栏角标进来，期望的是直接看到问题在哪，
     /// 而不是自己在四个标签里找一遍。
-    pub fn open_at(&mut self, snap: &MgmtSnapshot, failed_tasks: u64) {
+    pub fn open_at(&mut self, snap: &MgmtSnapshot) {
         self.open = true;
         // 只有一个主页面：不再「跳标签」，而是把出问题的那一行置为焦点（docs/32 §5）。
         self.tab = MgmtTab::Sources;
-        self.focus = match snap.attention(failed_tasks) {
+        self.focus = match snap.attention(snap.failed_task_count) {
             picasa_core::Attention::Failures => {
+                // `docs/33` §2：失败是任务的结局，落点是「活动」页的失败视图。
+                // 每次从角标/入口重进都回到「全库」视角，不继承上次的来源过滤。
                 self.failures_open = true;
+                self.failure_filter.root_id = None;
+                self.failure_page = 0;
+                self.failure_selected.clear();
+                self.tab = MgmtTab::Tasks;
                 Focus::Failures
             }
             picasa_core::Attention::Root(id) => Focus::Root(id),
@@ -820,6 +828,10 @@ pub fn root_primary_label(r: &RootView, running: bool) -> Option<&'static str> {
         None
     } else if r.closed {
         Some("重新打开")
+    } else if r.failed > 0 {
+        // docs/33 §4：有失败时主操作是「查看失败」（跳到活动页按该来源过滤），
+        // 不是「刷新」——用户此刻要的是处理失败，不是再扫一遍。
+        Some("查看失败")
     } else {
         Some("刷新")
     }
@@ -835,6 +847,7 @@ pub fn root_primary_action(
         "刷新" => Some(MgrAction::RefreshRoot(r.id)),
         "重新打开" => Some(MgrAction::ReopenRoot(r.id)),
         "重新索引（恢复）" => Some(MgrAction::ReindexRoot(r.id)),
+        "查看失败" => Some(MgrAction::ShowFailures(Some(r.id))),
         "取消" => task_id.map(MgrAction::CancelTask),
         _ => None,
     }
@@ -957,7 +970,6 @@ pub fn show(
     theme: &Theme,
     state: &mut IndexMgrUi,
     snap: &MgmtSnapshot,
-    failed_tasks: u64,
     now: i64,
 ) -> Vec<MgrAction> {
     let mut actions = Vec::new();
@@ -1065,11 +1077,16 @@ pub fn show(
             });
             if snap.badge > 0 {
                 ui.add_space(6.0);
-                ui.label(
-                    RichText::new(snap.badge_tooltip(failed_tasks).join(" · "))
-                        .size(11.0)
-                        .color(theme.warn),
-                );
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(snap.badge_tooltip().join(" · "))
+                            .size(11.0)
+                            .color(theme.warn),
+                    );
+                    if link_button(ui, theme, "查看失败 →", theme.warn, 11.0) {
+                        actions.push(MgrAction::ShowFailures(None));
+                    }
+                });
             }
             ui.add_space(14.0);
             let r = ui.available_rect_before_wrap();
@@ -1094,6 +1111,14 @@ pub fn show(
                 st.visuals.widgets.hovered.bg_fill = theme.text_secondary.gamma_multiply(0.55);
                 st.visuals.widgets.active.bg_fill = theme.selected.gamma_multiply(0.7);
             }
+            // 本周期真正活着（running）的任务 id：活动页据此把「库里有 running 行
+            // 但没有活任务」标成「已中断」（docs/33 §3.4）。
+            let live: std::collections::HashSet<i64> = snap
+                .tasks
+                .iter()
+                .filter(|t| t.running)
+                .map(|t| t.task_id)
+                .collect();
             egui::ScrollArea::vertical()
                 .id_salt("index-mgr-scroll")
                 .max_height(432.0)
@@ -1105,7 +1130,6 @@ pub fn show(
                         snap,
                         now,
                         &mut focus,
-                        state,
                         &mut actions,
                     ),
                     MgmtTab::Maintenance => maintenance_page(
@@ -1117,10 +1141,17 @@ pub fn show(
                         &mut actions,
                         &mut confirm,
                     ),
-                    // IDX-06：任务页（筛选 / 检索 / 分页 / 批量）。
-                    MgmtTab::Tasks => {
-                        tasks_page(ui, theme, snap, state, &mut actions, &mut confirm)
-                    }
+                    // IDX-06/07：活动页（任务流 + 失败明细唯一渲染处，`docs/33` §2）。
+                    MgmtTab::Tasks => tasks_page(
+                        ui,
+                        theme,
+                        snap,
+                        state,
+                        now,
+                        &live,
+                        &mut actions,
+                        &mut confirm,
+                    ),
                 });
             // ---- 底栏（原型 `.m-foot`）：一行汇总 + 右侧安全说明
             ui.add_space(12.0);
@@ -1488,7 +1519,7 @@ fn failures_block(
                 );
                 if r.ignored > 0 {
                     ui.label(
-                        RichText::new(format!("已忽略 {}（仍可见）", r.ignored))
+                        RichText::new(format!("已静默 {}（仍可见）", r.ignored))
                             .size(10.5)
                             .color(theme.text_disabled),
                     );
@@ -1505,11 +1536,13 @@ fn failures_block(
                             .color(theme.text_disabled),
                     );
                 }
-                if r.count > 0 && link_button(ui, theme, "忽略全部", theme.text_secondary, 11.0) {
+                if r.count > 0
+                    && link_button(ui, theme, "不再提示全部", theme.text_secondary, 11.0)
+                {
                     actions.push(MgrAction::IgnoreKind(r.kind));
                 }
                 if r.ignored > 0
-                    && link_button(ui, theme, "取消忽略", theme.text_secondary, 11.0)
+                    && link_button(ui, theme, "恢复提示全部", theme.text_secondary, 11.0)
                 {
                     actions.push(MgrAction::UnignoreKind(r.kind));
                 }
@@ -1547,11 +1580,37 @@ fn failures_block(
                 actions.push(MgrAction::SetFailureFilter(state.failure_filter.clone()));
             }
             ui.label(
-                RichText::new("含已忽略")
+                RichText::new("含已静默")
                     .size(10.5)
                     .color(theme.text_disabled),
             );
+            // 词表统一（docs/33 §2.3）：「不再提示」只影响角标计数，记录不删。
+            if let Some(root_id) = state.failure_filter.root_id {
+                let name = snap
+                    .roots
+                    .iter()
+                    .find(|r| r.id == root_id)
+                    .map(|r| {
+                        std::path::Path::new(&r.path)
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| r.path.clone())
+                    })
+                    .unwrap_or_else(|| format!("来源 #{root_id}"));
+                if filter_pill(ui, theme, &format!("来源：{name} ×"), true) {
+                    state.failure_filter.root_id = None;
+                    state.failure_page = 0;
+                    state.failure_selected.clear();
+                    actions.push(MgrAction::SetFailureFilter(state.failure_filter.clone()));
+                }
+            }
         });
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new("「不再提示」只让该项不进角标计数；记录仍在清单、检索与导出里，随时可恢复。")
+                .size(10.5)
+                .color(theme.text_disabled),
+        );
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new("检索").size(11.0).color(theme.text_secondary));
@@ -1653,7 +1712,7 @@ fn failures_block(
             if action_button_h(
                 ui,
                 theme,
-                &format!("忽略所选（{}）", ignorable.len()),
+                &format!("不再提示所选（{}）", ignorable.len()),
                 None,
                 false,
                 26.0,
@@ -1665,7 +1724,7 @@ fn failures_block(
             if action_button_h(
                 ui,
                 theme,
-                &format!("取消忽略（{}）", unignorable.len()),
+                &format!("恢复提示（{}）", unignorable.len()),
                 None,
                 false,
                 26.0,
@@ -1703,13 +1762,13 @@ fn failures_block(
         let mut select_all =
             !page_ids.is_empty() && page_ids.iter().all(|id| state.failure_selected.contains(id));
         egui::Grid::new("m7-failure-grid")
-            .num_columns(7)
+            .num_columns(8)
             .spacing([14.0, 7.0])
             .show(ui, |ui| {
                 if ui.add(egui::Checkbox::without_text(&mut select_all)).changed() {
                     actions.push(MgrAction::SetFailureSelection(page_ids.clone(), select_all));
                 }
-                for label in ["路径", "类别", "错误码", "重试", "状态", "操作"] {
+                for label in ["路径", "来源", "类别", "错误码", "重试", "状态", "操作"] {
                     ui.label(RichText::new(label).size(10.5).color(theme.text_disabled));
                 }
                 ui.end_row();
@@ -1730,6 +1789,27 @@ fn failures_block(
                                 RichText::new(&r.relative_path)
                                     .size(11.0)
                                     .color(theme.text_primary),
+                            )
+                            .truncate(),
+                        );
+                    });
+                    let source = r
+                        .root_id
+                        .and_then(|id| snap.roots.iter().find(|root| root.id == id))
+                        .map(|root| {
+                            std::path::Path::new(&root.path)
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| root.path.clone())
+                        })
+                        .unwrap_or_else(|| "—".to_string());
+                    ui.scope(|ui| {
+                        ui.set_max_width(120.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(source)
+                                    .size(10.5)
+                                    .color(theme.text_secondary),
                             )
                             .truncate(),
                         );
@@ -1762,9 +1842,9 @@ fn failures_block(
                         ),
                     );
                     let (label, fg) = if r.ignored {
-                        ("已忽略", theme.text_disabled)
+                        ("已静默", theme.text_disabled)
                     } else {
-                        ("未忽略", theme.text_secondary)
+                        ("未静默", theme.text_secondary)
                     };
                     ui.add_sized(
                         [64.0, 18.0],
@@ -1777,9 +1857,9 @@ fn failures_block(
                             actions.push(MgrAction::RetryFailures(vec![key.clone()]));
                         }
                         let (toggle, ignored_next) = if r.ignored {
-                            ("取消忽略", false)
+                            ("恢复提示", false)
                         } else {
-                            ("忽略", true)
+                            ("不再提示", true)
                         };
                         if link_button(ui, theme, toggle, theme.text_secondary, 10.5) {
                             actions.push(MgrAction::SetFailuresIgnored(
@@ -1840,18 +1920,26 @@ fn task_status_color(theme: &Theme, status: &str) -> Color32 {
 /// 数据由 App 在刷新时查好放进 `state.task_rows / task_total`（页面只画）。
 /// 所有动作都走 [`MgrAction`]，`App::handle_mgr_actions` 再落到 `IndexService`——
 /// 这一页不直接碰库、不自己开线程。
+#[allow(clippy::too_many_arguments)]
 fn tasks_page(
     ui: &mut Ui,
     theme: &Theme,
     snap: &MgmtSnapshot,
     state: &mut IndexMgrUi,
+    now: i64,
+    live: &std::collections::HashSet<i64>,
     actions: &mut Vec<MgrAction>,
     confirm: &mut Confirm,
 ) {
+    // 失败明细是任务流的结局视图（docs/33 §2）：唯一渲染处放在这一页。
+    if !failure_rows(snap).is_empty() {
+        failures_block(ui, theme, state, snap, now, actions);
+        ui.add_space(20.0);
+    }
     page_section(
         ui,
         theme,
-        "任务",
+        "索引任务",
         "正在跑、排队中与已结束的索引任务；可按状态 / 类型 / 路径筛选，勾选后批量取消或重试。",
     );
 
@@ -2066,8 +2154,20 @@ fn tasks_page(
                     )
                     .truncate(),
                 );
+                let stale = t.running && !live.contains(&t.task_id);
                 ui.horizontal(|ui| {
-                    status_chip(ui, theme, &t.status, task_status_color(theme, &t.status));
+                    if stale {
+                        let resp = ui
+                            .horizontal(|ui| {
+                                status_chip(ui, theme, "已中断", theme.warn);
+                            })
+                            .response;
+                        resp.on_hover_text(
+                            "任务进程已不在（崩溃或系统终止）。点「继续」从断点续跑。",
+                        );
+                    } else {
+                        status_chip(ui, theme, &t.status, task_status_color(theme, &t.status));
+                    }
                 });
                 let detail = match t.outcome.as_deref() {
                     Some(_) => task_end_summary(t),
@@ -2089,7 +2189,7 @@ fn tasks_page(
                     ),
                 );
                 ui.horizontal(|ui| {
-                    if t.user_paused {
+                    if stale || t.user_paused {
                         if link_button(ui, theme, "继续", theme.accent_ink, 10.5) {
                             actions.push(MgrAction::ResumeTask(t.task_id));
                         }
@@ -2122,9 +2222,9 @@ fn tasks_page(
     }
 }
 
-/// 「来源」页：失败分类 + 来源表。
+/// 「来源」页：只有来源表（失败明细在「活动」页）。
 ///
-/// 参数都是「本页要画/要改的东西」：快照、焦点、折叠状态、动作出口、确认状态。
+/// 参数都是「本页要画/要改的东西」：快照、焦点、动作出口。
 #[allow(clippy::too_many_arguments)]
 fn sources_page(
     ui: &mut Ui,
@@ -2132,13 +2232,10 @@ fn sources_page(
     snap: &MgmtSnapshot,
     now: i64,
     focus: &mut Focus,
-    state: &mut IndexMgrUi,
     actions: &mut Vec<MgrAction>,
 ) {
-    failures_block(ui, theme, state, snap, now, actions);
-    if !failure_rows(snap).is_empty() {
-        ui.add_space(14.0);
-    }
+    // 失败明细只画在「活动」页（`docs/33` §2）；来源页只留表，不再重复一套
+    // 失败卡片与它的两套交互。入口在工具行下方的一行提示与行内「查看失败」。
     let focus_root = match *focus {
         Focus::Root(id) => Some(id),
         _ => None,
@@ -4203,7 +4300,7 @@ mod tests {
             roots: vec![root(1, "/a", false, true)], // 离线
             ..Default::default()
         };
-        ui.open_at(&snap, 0);
+        ui.open_at(&snap);
         assert!(ui.open);
         assert_eq!(ui.tab, MgmtTab::Sources, "永远落在来源页");
         assert_eq!(ui.focus, Focus::Root(1), "焦点是那只离线根");
@@ -4221,7 +4318,7 @@ mod tests {
         assert_eq!(MgmtTab::ALL[2], MgmtTab::Tasks);
         assert_eq!(MgmtTab::Sources.label(), "来源");
         assert_eq!(MgmtTab::Maintenance.label(), "维护");
-        assert_eq!(MgmtTab::Tasks.label(), "任务");
+        assert_eq!(MgmtTab::Tasks.label(), "活动");
     }
 
     #[test]
@@ -4325,7 +4422,7 @@ mod m5r6_tests {
         // ① 都没问题 → 来源页，无焦点
         let mut ui = IndexMgrUi::new();
         let snap = MgmtSnapshot::default();
-        ui.open_at(&snap, 0);
+        ui.open_at(&snap);
         assert_eq!(ui.tab, MgmtTab::Sources);
         assert_eq!(ui.focus, Focus::None);
 
@@ -4337,14 +4434,19 @@ mod m5r6_tests {
                 offline: true,
                 ..Default::default()
             }],
+            failed_task_count: 2,
             ..Default::default()
         };
-        ui.open_at(&snap, 2);
-        assert_eq!(ui.tab, MgmtTab::Sources);
+        ui.open_at(&snap);
+        assert_eq!(ui.tab, MgmtTab::Tasks, "失败 → 活动页（docs/33 §2）");
         assert_eq!(ui.focus, Focus::Failures, "失败优先于离线根");
 
-        // ③ 离线根 → 关注文件夹
-        ui.open_at(&snap, 0);
+        // ③ 离线根 → 关注文件夹（同一个快照，但已无失败任务）
+        let snap = MgmtSnapshot {
+            roots: snap.roots.clone(),
+            ..Default::default()
+        };
+        ui.open_at(&snap);
         assert_eq!(ui.tab, MgmtTab::Sources);
         assert_eq!(ui.focus, Focus::Root(1));
 
@@ -4358,7 +4460,7 @@ mod m5r6_tests {
             }],
             ..Default::default()
         };
-        ui.open_at(&snap, 0);
+        ui.open_at(&snap);
         assert_eq!(ui.tab, MgmtTab::Maintenance, "规则在维护页");
         assert_eq!(ui.focus, Focus::Exclusions);
 
@@ -4374,7 +4476,8 @@ mod m5r6_tests {
                         ..Default::default()
                     }];
                 }
-                ui.open_at(&snap, failed);
+                snap.failed_task_count = failed;
+                ui.open_at(&snap);
                 assert!(
                     matches!(
                         ui.tab,
@@ -4490,7 +4593,7 @@ mod m5r6_tests {
     #[test]
     fn ac_idx_pages_two_pages_and_overview_root_line_format() {
         let labels: Vec<&str> = MgmtTab::ALL.iter().map(|t| t.label()).collect();
-        assert_eq!(labels, ["来源", "维护", "任务"]);
+        assert_eq!(labels, ["来源", "维护", "活动"]);
 
         let mut r = root_of(1, "/photos");
         r.photo_count = 12345;
@@ -4538,7 +4641,7 @@ mod m5r6_tests {
         };
         snap.compute_badge(0, 0);
         assert!(snap.badge > 0, "离线根撑起角标");
-        let tip = snap.badge_tooltip(0);
+        let tip = snap.badge_tooltip();
         assert!(tip.iter().any(|t| t.contains("离线")), "{tip:?}");
     }
 
@@ -4553,11 +4656,12 @@ mod m5r6_tests {
             !src.contains("badge_tooltip(0)"),
             "总览异常行不许把 failed_tasks 写死成 0（会丢掉「N 个任务有失败项」）"
         );
-        // 两处都必须把 failed_tasks 传进去。
-        assert!(src.contains("snap.badge_tooltip(failed_tasks)"));
+        // docs/33 §2：单位改成照片数后 `badge_tooltip` 不再吃外部参数，
+        // 提示行直接点进「活动」页的失败视图。
+        assert!(src.contains("snap.badge_tooltip()"));
         assert!(
-            src.contains("badge_tooltip(failed_tasks).join"),
-            "总览异常行也要传 failed_tasks"
+            src.contains("MgrAction::ShowFailures(None)"),
+            "提示行要能一键进失败视图"
         );
     }
 
@@ -4902,7 +5006,7 @@ mod m5r6_tests {
         // 监视降级不进悬停三句（只在关注文件夹顶部与行内说明）。
         assert!(
             !MgmtSnapshot::default()
-                .badge_tooltip(0)
+                .badge_tooltip()
                 .iter()
                 .any(|t| t.contains("监视"))
         );
@@ -5419,7 +5523,7 @@ mod m5r6_tests {
         let mut snap = MgmtSnapshot::default();
         snap.compute_badge(1, 0);
         assert_eq!(snap.badge, 1);
-        assert!(!snap.badge_tooltip(1).iter().any(|t| t.contains("监视")));
+        assert!(!snap.badge_tooltip().iter().any(|t| t.contains("监视")));
         // ③ 短任务不弹浮层；失败时不自动收。
         assert!(progress.contains("APPEAR_AFTER: f64 = 1.5"));
         assert!(progress.contains("has_failures()"));
@@ -5428,7 +5532,7 @@ mod m5r6_tests {
         assert!(mgr.contains("MgrAction::PauseTask(t.task_id)"));
         // ⑦ 「格式不支持」没有重试；忽略不是隐藏。
         assert!(mgr.contains("unsupported_hint"));
-        assert!(mgr.contains("已忽略 {}（仍可见）"));
+        assert!(mgr.contains("已静默 {}（仍可见）"));
         // ⑨ 缩略图统计没回来写「计算中…」不是 0。
         assert!(mgr.contains("计算中…"));
         // ⑩ 关窗不取消任务；取消导入才回滚。
@@ -5483,5 +5587,44 @@ mod m5r6_tests {
             "左栏分组里不许有「设置」：{groups}"
         );
         assert!(!groups.contains("索引管理"), "{groups}");
+    }
+
+    // ---- docs/33 §2：失败视图的唯一渲染点 + 来源行主操作
+
+    /// 失败明细只画一次（「活动」页）：来源页不再有第二套失败卡与两套交互。
+    #[test]
+    fn failures_detail_has_exactly_one_rendering_site() {
+        let src = prod_src();
+        let sources = self::fn_body(src, "fn sources_page(");
+        assert!(
+            !sources.contains("failures_block("),
+            "来源页不许再画失败卡（两套交互会互不同步）"
+        );
+        let tasks = self::fn_body(src, "fn tasks_page(");
+        assert!(tasks.contains("failures_block("), "活动页必须画失败明细");
+        assert!(tasks.contains("failure_rows(snap)"), "活动页要自己判断有没有失败");
+        // 来源页的入口：提示行的「查看失败 →」+ 行内主操作「查看失败」。
+        assert!(src.contains("MgrAction::ShowFailures(None)"), "提示行要能一键进失败视图");
+        assert!(src.contains("MgrAction::ShowFailures(Some(r.id))"), "来源行主操作要有查看失败");
+    }
+
+    /// 取一个函数体（从 `fn name` 到下一个顶格 `}`）；只给源码契约测试用。
+    fn fn_body<'a>(src: &'a str, marker: &str) -> &'a str {
+        let i = src.find(marker).unwrap_or_else(|| panic!("找不到 {marker}"));
+        let rest = &src[i..];
+        let end = rest.find("\n}\n").map(|e| e + 3).unwrap_or(rest.len());
+        &rest[..end]
+    }
+
+    /// 有失败时主操作是「查看失败」，不是「刷新」（docs/33 §4）。
+    #[test]
+    fn primary_action_prefers_failing_root() {
+        let root = RootView {
+            failed: 3,
+            ..root_of(1, "/a")
+        };
+        assert_eq!(root_primary_label(&root, false), Some("查看失败"));
+        let ok = root_of(2, "/b");
+        assert_eq!(root_primary_label(&ok, false), Some("刷新"));
     }
 }
