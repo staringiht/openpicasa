@@ -48,6 +48,9 @@ pub struct Capture {
     /// `OPENPICASA_SCREENSHOT_PROGRESS=1`：截图前打开索引进度浮窗（M7 S6 对拍用）。
     progress: bool,
     progress_opened: bool,
+    /// `OPENPICASA_SCREENSHOT_LIVE=1`：截图前对当前这张开播实况（M7-EXT-08 验收用）。
+    live: bool,
+    live_taken: bool,
 }
 
 impl Capture {
@@ -73,6 +76,9 @@ impl Capture {
         let compare_zoom = std::env::var("OPENPICASA_SCREENSHOT_COMPARE_ZOOM")
             .ok()
             .and_then(|s| s.parse::<f32>().ok());
+        let live = std::env::var("OPENPICASA_SCREENSHOT_LIVE")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
         let progress = std::env::var("OPENPICASA_SCREENSHOT_PROGRESS")
             .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
             .unwrap_or(false);
@@ -92,6 +98,8 @@ impl Capture {
             compare_taken: false,
             progress,
             progress_opened: false,
+            live,
+            live_taken: false,
         })
     }
 
@@ -126,6 +134,15 @@ impl Capture {
 
     /// 截图模式是否要先打开索引管理（只返回一次）。
     /// 截图模式是否要先打开索引进度浮窗（只返回一次）。
+    /// 截图前开播一次实况（只兑现一次）。
+    pub fn take_live_request(&mut self) -> bool {
+        if self.live && !self.live_taken {
+            self.live_taken = true;
+            return true;
+        }
+        false
+    }
+
     pub fn take_progress_request(&mut self) -> bool {
         if self.progress && !self.progress_opened {
             self.progress_opened = true;

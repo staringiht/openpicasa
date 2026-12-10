@@ -31,6 +31,7 @@ pub mod icons;
 pub mod icons_lucide;
 pub mod import_task;
 pub mod index_mgr;
+pub mod live_photo;
 pub mod index_progress;
 pub mod macos;
 pub mod settings;

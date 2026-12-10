@@ -843,6 +843,15 @@ impl OpenPicasaApp {
         };
         app.refresh_tray_rows();
         app.refresh_view_header();
+        // 诊断钩子：`OPENPICASA_SEED_ROOTS=/a,/b` 启动即登记根目录并扫描一次。
+        // （SVG / 动画 / 实况 这类格式验收需要真实文件，手工点界面不可重复。）
+        if let Ok(roots) = std::env::var("OPENPICASA_SEED_ROOTS") {
+            for p in roots.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                let path = std::path::PathBuf::from(p);
+                app.lib.add_root(&path);
+                app.index.enqueue_scan(&[path]);
+            }
+        }
         // 角标要在**第一帧**就有数：用户打开程序的第一眼就该知道"有 970 张坏图"，
         // 而不是等他点开菜单才去算。
         app.refresh_failed_thumbs();
@@ -7969,6 +7978,20 @@ impl eframe::App for OpenPicasaApp {
                 if let Some(rel) = zoom {
                     v.compare_sync = false;
                     v.compare_rel = rel;
+                }
+            }
+        }
+        // 调试：`OPENPICASA_SCREENSHOT_LIVE=1` 直接开播实况（M7-EXT-08 对拍）。
+        if let Some(cap) = &mut self.capture
+            && cap.take_live_request()
+        {
+            let idx = self.viewer.as_ref().map(|v| v.index);
+            if let Some(idx) = idx
+                && let Some(row) = self.lib.photos.get(idx)
+            {
+                let path = row.abs_path();
+                if let Some(v) = self.viewer.as_mut() {
+                    v.start_live(&path);
                 }
             }
         }

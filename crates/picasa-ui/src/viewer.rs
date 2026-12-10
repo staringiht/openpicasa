@@ -527,6 +527,48 @@ pub struct Viewer {
     pub anim: Option<AnimPlay>,
     /// 正在后台解动画帧（首帧已经先上屏）。
     pub anim_waiting: bool,
+    /// 实况照片配对的 `.MOV`（懒检测；`None` = 不是实况照片）。
+    pub live_movie: Option<std::path::PathBuf>,
+    /// 已为哪张照片查过配对（换图才重查）。
+    pub live_checked_for: Option<i64>,
+    /// 正在播放的实况视频（未播放时 `None`）。
+    pub live: Option<crate::live_photo::LivePlayer>,
+    /// 实况视频的当前帧纹理。
+    pub live_tex: Option<egui::TextureHandle>,
+    /// 实况视频帧尺寸（视频和照片比例可能不同，按各自比例摆放）。
+    pub live_size: (usize, usize),
+    /// 是否正在播放实况。
+    pub live_playing: bool,
+}
+
+impl Viewer {
+    /// 开始播放这张照片的实况视频（已经有播放器就继续）。
+    pub fn start_live(&mut self, photo: &std::path::Path) {
+        if self.live.is_none() {
+            let Some(path) = self.live_movie.clone().or_else(|| {
+                crate::live_photo::sibling_movie(photo)
+            }) else {
+                return;
+            };
+            self.live = crate::live_photo::LivePlayer::open(&path);
+            if std::env::var_os("OPENPICASA_LIVE_DEBUG").is_some() {
+                eprintln!("live: open {path:?} -> {}", self.live.is_some());
+            }
+        }
+        if let Some(p) = self.live.as_ref() {
+            p.resume();
+        }
+        self.live_playing = true;
+    }
+
+    /// 停止播放（保留播放器，下次点播放不用重新打开）。
+    pub fn pause_live(&mut self) {
+        if let Some(p) = self.live.as_ref() {
+            p.pause();
+        }
+        self.live_playing = false;
+        self.live_tex = None;
+    }
 }
 
 impl Viewer {
@@ -569,6 +611,12 @@ impl Viewer {
             caption_text: String::new(),
             anim: None,
             anim_waiting: false,
+            live_movie: None,
+            live_checked_for: None,
+            live: None,
+            live_tex: None,
+            live_size: (0, 0),
+            live_playing: false,
         }
     }
 
@@ -630,6 +678,12 @@ impl Viewer {
         // 换页立即停掉上一张的动画，避免新图还没到就先播旧帧。
         self.anim = None;
         self.anim_waiting = false;
+        // 实况同理：换图即停、配对重查。
+        self.live_movie = None;
+        self.live_checked_for = None;
+        self.live = None;
+        self.live_tex = None;
+        self.live_playing = false;
     }
 
     pub fn zoom_in(&mut self) {
@@ -897,6 +951,17 @@ pub fn show(
     let Some(row) = photos.get(viewer.index) else {
         return Some(ViewerAction::Close);
     };
+    // 实况照片配对（懒检测、按目录缓存）：换图才重查，避免每帧 read_dir。
+    if viewer.live_checked_for != Some(row.id) {
+        viewer.live_checked_for = Some(row.id);
+        viewer.live_movie = crate::live_photo::sibling_movie(&row.abs_path());
+        // 只有「换图且没有在播」时才丢弃播放器：截图钩子会在 `show` 之前
+        // 先开播，第一帧走到这里不能把它关掉。
+        if !viewer.live_playing {
+            viewer.live = None;
+            viewer.live_tex = None;
+        }
+    }
 
     // ---- V6：展厅控件常驻 ----
     //
@@ -979,7 +1044,36 @@ pub fn show(
     if viewer.tex.is_some() || viewer.preview.is_some() {
         main_painter.add(photo_shadow.as_shape(img_rect, photo_r));
     }
-    if let Some(anim) = viewer.anim.as_ref() {
+    // ---- 实况播放（M7-EXT-08）：每帧取新画面；播完循环 ----
+    if viewer.live_playing {
+        if let Some(p) = viewer.live.as_ref()
+            && p.at_end()
+        {
+            p.rewind();
+        }
+        if let Some(p) = viewer.live.as_ref()
+            && let Some((w, h, px)) = p.grab()
+        {
+            let color = egui::ColorImage::from_rgba_unmultiplied([w, h], &px);
+            viewer.live_tex = Some(ui.ctx().load_texture(
+                format!("live-{}", row.id),
+                color,
+                egui::TextureOptions::LINEAR,
+            ));
+            viewer.live_size = (w, h);
+        }
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(16));
+    }
+    if let Some(live) = viewer
+        .live_tex
+        .as_ref()
+        .filter(|_| viewer.live_playing && viewer.live_size.0 > 0)
+    {
+        let (lw, lh) = viewer.live_size;
+        let lr = live_aspect_rect(img_rect, lw, lh);
+        paint_rounded_image(&main_painter, live.id(), lr, photo_r, full_uv);
+    } else if let Some(anim) = viewer.anim.as_ref() {
         // 动画 GIF / WebP：按帧表换纹理；下一帧前请求重绘。
         let idx = anim.frame_now(anim.elapsed_ms());
         let delay = anim.delays.get(idx).copied().unwrap_or(100);
@@ -998,6 +1092,44 @@ pub fn show(
         );
     } else {
         stage_chip(&main_painter, pane.center(), "正在解码…");
+    }
+
+    // ---- 实况播放按钮（M7-EXT-08）----
+    //
+    // 只在这张照片有配对 `.MOV` 时出现；播放中变成「■ 停止」。
+    // 用 `ui.interact` 而不是 egui widget：查看器整块是 painter 画的，
+    // 混一个真按钮会带出它自己的视觉风格。
+    if viewer.live_movie.is_some() && !viewer.slideshow && !compare_active {
+        // 放左下角：右下是缩放药丸（适合/−/+），右上角是评分，左上角是动作。
+        let pill = Rect::from_min_size(
+            pos2(pane.left() + 24.0, pane.bottom() - 40.0),
+            vec2(78.0, 26.0),
+        );
+        let resp = ui.interact(
+            pill,
+            ui.scope_id().with(("live-play", row.id)),
+            egui::Sense::click(),
+        );
+        let fill = if resp.hovered() {
+            Color32::from_black_alpha(200)
+        } else {
+            Color32::from_black_alpha(150)
+        };
+        main_painter.rect_filled(pill, 13.0, fill);
+        main_painter.text(
+            pill.center(),
+            Align2::CENTER_CENTER,
+            if viewer.live_playing { "停止" } else { "播放实况" },
+            FontId::new(11.5, egui::FontFamily::Proportional),
+            Color32::WHITE,
+        );
+        if resp.clicked() {
+            if viewer.live_playing {
+                viewer.pause_live();
+            } else {
+                viewer.start_live(&row.abs_path());
+            }
+        }
     }
 
     // ---- S6：RAW 显示的是内嵌预览，不是全解结果 ----
@@ -1975,9 +2107,14 @@ fn draw_statusbar(
         Some(a) => format!("   动画 {} 帧", a.frames.len()),
         None => String::new(),
     };
+    let live_note = if viewer.live_movie.is_some() {
+        "   实况"
+    } else {
+        ""
+    };
     let tail = format!(
-        "   {}   {}   {}   {}{}   第 {} / {} 张   {}",
-        dims, mp, fmt, size, anim_note, viewer.index + 1, photo_count, zoom_text
+        "   {}   {}   {}   {}{}{}   第 {} / {} 张   {}",
+        dims, mp, fmt, size, anim_note, live_note, viewer.index + 1, photo_count, zoom_text
     );
     let tail_w = painter
         .layout_no_wrap(tail.clone(), left_font.clone(), ink)
@@ -2449,6 +2586,14 @@ pub(crate) fn cover_uv(outer: Rect, tex: Vec2) -> Rect {
 }
 
 /// 等比放进 `outer`（长边贴合，短边留白，不裁切不拉伸）。
+fn live_aspect_rect(rect: Rect, w: usize, h: usize) -> Rect {
+    if w == 0 || h == 0 {
+        return rect;
+    }
+    let k = (rect.width() / w as f32).min(rect.height() / h as f32);
+    Rect::from_center_size(rect.center(), vec2(w as f32 * k, h as f32 * k))
+}
+
 fn fit_rect(outer: Rect, tex: Vec2) -> Rect {
     if tex.x <= 0.0 || tex.y <= 0.0 {
         return outer;
@@ -2961,6 +3106,26 @@ mod tests {
             body.contains("painter.rect_filled(rect, 0.0, bg)"),
             "整块展厅（含信息栏那一列）要先铺满底色，信息栏才敢不铺底板"
         );
+    }
+
+    #[test]
+    fn live_frame_keeps_video_aspect_inside_the_slot() {
+        let outer = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+        let r = live_aspect_rect(outer, 1600, 900);
+        assert!((r.width() / r.height() - 16.0 / 9.0).abs() < 1e-3);
+        assert_eq!(r.center(), outer.center());
+        // 竖屏视频按高度填满、左右留黑边。
+        let p = live_aspect_rect(outer, 900, 1600);
+        assert!((p.width() / p.height() - 9.0 / 16.0).abs() < 1e-3);
+        assert_eq!(p.height(), outer.height());
+    }
+
+    #[test]
+    fn live_pill_is_hidden_in_slideshow() {
+        let src = include_str!("viewer.rs");
+        let i = src.find("viewer.live_movie.is_some() && !viewer.slideshow").expect("实况按钮门条件");
+        let body = &src[i..i + 200];
+        assert!(body.contains("!compare_active"), "比较模式也不该出现实况按钮");
     }
 
     #[test]

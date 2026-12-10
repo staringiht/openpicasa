@@ -1689,6 +1689,12 @@ pub fn show(
                     draw_flag_badge(&painter, frame, theme);
                 }
 
+                // ---- 实况照片（M7-EXT-08）：右下同心圆角标 ----
+                // 与左下旗标、右上评分/星标都不重叠；未配对的 `.MOV` 不画。
+                if crate::live_photo::is_live(&row.abs_path()) {
+                    draw_live_badge(&painter, frame);
+                }
+
                 if row.starred {
                     // M5：亮色金 `#f5b942` / 暗色强调 `#00dfe1`（M5-GR-07），
                     // 仍是布尔星标（不是 1–5 颗）。有评分时整体左移，避免压住星串。
@@ -2183,6 +2189,14 @@ fn draw_rating_stars(painter: &egui::Painter, frame: Rect, rating: i64, theme: &
 
 /// 网格左下角的小白旗（13 px 量级）。图标库里没有 Flag，按形状自绘，
 /// 与星标/选中角标三点分置、互不遮挡（S15「三区分开」）。
+fn draw_live_badge(painter: &egui::Painter, frame: Rect) {
+    let r = if frame.width() < 96.0 { 7.0 } else { 9.0 };
+    let c = pos2(frame.right() - r - 6.0, frame.bottom() - r - 6.0);
+    painter.circle_filled(c, r + 1.5, Color32::from_black_alpha(80));
+    painter.circle_stroke(c, r * 0.58, Stroke::new(1.4, Color32::WHITE));
+    painter.circle_filled(c, r * 0.22, Color32::WHITE);
+}
+
 fn draw_flag_badge(painter: &egui::Painter, frame: Rect, theme: &Theme) {
     let h = (frame.height() * 0.20).clamp(10.0, 16.0);
     let left = frame.left() + 5.0;
