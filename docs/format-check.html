@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>OpenPicasa · 格式检查页</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background:#101014; color:#e8e6e3;
+         font: 14px/1.55 -apple-system, "PingFang SC", sans-serif; }
+  header { padding: 28px 32px 8px; }
+  h1 { margin: 0 0 6px; font-size: 22px; font-weight: 600; }
+  .sub { color:#9a978f; font-size: 13px; }
+  main { padding: 16px 32px 48px; }
+  table { border-collapse: collapse; margin: 14px 0 26px; font-size: 13px; }
+  th, td { text-align:left; padding: 6px 14px 6px 0; border-bottom: 1px solid #26262c; }
+  th { color:#9a978f; font-weight: 500; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+  .card { background:#18181d; border:1px solid #26262c; border-radius:12px; overflow:hidden; }
+  .card .thumb { height: 190px; display:flex; align-items:center; justify-content:center;
+                 background:#0c0c0f; }
+  .card img { max-width: 100%; max-height: 190px; }
+  .card .meta { padding: 10px 14px 14px; }
+  .card .name { font-weight:600; font-size:13px; }
+  .card .what { color:#9a978f; font-size:12px; margin-top:4px; }
+  .badge { display:inline-block; font-size:11px; padding:1px 7px; border-radius:99px;
+           background:#24303f; color:#9fc2ee; margin-left:6px; }
+  .muted { color:#6f6d68; }
+  code { background:#232329; padding:1px 5px; border-radius:4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>OpenPicasa · 格式检查页</h1>
+  <div class="sub">目录 <code>/tmp/format-check</code>（素材由 gen_format_fixtures 生成） · 同一批文件已作为图库来源交给应用（启动参数见页尾）</div>
+</header>
+<main>
+
+<table>
+  <tr><th>格式族</th><th>OpenPicasa</th><th>本页浏览器</th></tr>
+  <tr><td>JPEG / PNG / BMP / TIFF / GIF / WebP / HEIC / HEIF</td><td>完整解码 + 缩略图</td><td>HEIC、TIFF 可能不显示（Safari 白框），以应用为准</td></tr>
+  <tr><td>SVG / SVGZ</td><td>resvg 光栅化（≤2048 长边）</td><td>原生渲染</td></tr>
+  <tr><td>动画 GIF / 动态 WebP</td><td>逐帧播放（≤240 帧、≤1280 单边）</td><td>GIF 动、WebP 动图仅 Safari 支持</td></tr>
+  <tr><td>实况照片（JPEG/HEIC + 同名 MOV）</td><td>网格角标 + 查看器 AVFoundation 播放</td><td>不适用（浏览器不播 MOV 联动）</td></tr>
+  <tr><td>RAW（CR2/CR3/NEF/ARW/DNG/RAF/ORF/RW2…）</td><td>内嵌预览显示，底栏标注「内嵌预览」</td><td>不适用</td></tr>
+</table>
+
+<div class="grid">
+
+  <div class="card"><div class="thumb"><img src="gradient.png" alt="png"></div>
+    <div class="meta"><div class="name">gradient.png</div>
+    <div class="what">PNG + alpha：左下角应为全透明（应用里显示为棋盘/底色）</div></div></div>
+
+  <div class="card"><div class="thumb"><img src="gradient.jpg" alt="jpg"></div>
+    <div class="meta"><div class="name">gradient.jpg</div>
+    <div class="what">JPEG：无 alpha，颜色应一致；EXIF 相机信息显示在信息栏</div></div></div>
+
+  <div class="card"><div class="thumb"><img src="gradient.bmp" alt="bmp"></div>
+    <div class="meta"><div class="name">gradient.bmp</div>
+    <div class="what">BMP：旧格式兼容</div></div></div>
+
+  <div class="card"><div class="thumb"><img src="gradient.tiff" alt="tiff"></div>
+    <div class="meta"><div class="name">gradient.tiff</div>
+    <div class="what">TIFF：Safari 可能不显示 <span class="badge">以应用为准</span></div></div></div>
+
+  <div class="card"><div class="thumb"><img src="still.gif" alt="gif"></div>
+    <div class="meta"><div class="name">still.gif</div>
+    <div class="what">静态 GIF（单帧）</div></div></div>
+
+  <div class="card"><div class="thumb"><img src="moving.gif" alt="动画 gif"></div>
+    <div class="meta"><div class="name">moving.gif <span class="badge">动画</span></div>
+    <div class="what">3 帧循环（红块从左到右）；应用里打开应自动播放、底栏标「动图」</div></div></div>
+
+  <div class="card"><div class="thumb"><img src="poster.svg" alt="svg"></div>
+    <div class="meta"><div class="name">poster.svg</div>
+    <div class="what">渐变 + 中英文文本 + 透明圆：验 system-fonts 与透明合成</div></div></div>
+
+  <div class="card"><div class="thumb"><img src="poster.svg" alt="svgz"></div>
+    <div class="meta"><div class="name">poster.svgz</div>
+    <div class="what">gzip 压缩的同一张 SVG（浏览器不能直接渲染，以应用为准）</div></div></div>
+
+  <div class="card"><div class="thumb"><img src="giant-4000.svg" alt="giant svg"></div>
+    <div class="meta"><div class="name">giant-4000.svg</div>
+    <div class="what">4000×4000 SVG：应用内应按 2048 长边光栅化（不炸内存）</div></div></div>
+
+  <div class="card"><div class="thumb"><span class="muted">HEIC 预览见应用</span></div>
+    <div class="meta"><div class="name">tiny.heic</div>
+    <div class="what">HEIC：走系统 ImageIO；浏览器多半不渲染</div></div></div>
+
+  <div class="card"><div class="thumb"><img src="IMG_0001.jpg" alt="live"></div>
+    <div class="meta"><div class="name">IMG_0001.jpg + IMG_0001.mov <span class="badge">实况</span></div>
+    <div class="what">同 stem 的 MOV 配对：网格右下角同心圆角标；打开查看器点左下「播放实况」</div></div></div>
+
+</div>
+
+<h2 style="margin-top:34px; font-size:16px;">在应用里检查</h2>
+<ol>
+  <li>应用已用 <code>OPENPICASA_DATA_DIR=/tmp/format-check-data</code> 启动，并把本目录登记为来源（首次需等缩略图生成）。</li>
+  <li>网格里逐张点开：动图应自动轮播；SVG 应显示渐变+文字；<code>giant-4000.svg</code> 不应卡死；实况照片右下角有圆点角标。</li>
+  <li>打开实况那张，左下方有「播放实况」按钮，点后视频覆盖照片、按钮变「停止」。</li>
+</ol>
+<p class="muted">生成脚本：<code>cargo run -p picasa-imaging --example gen_format_fixtures -- /tmp/format-check</code></p>
+</main>
+</body>
+</html>

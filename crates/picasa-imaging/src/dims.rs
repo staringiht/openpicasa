@@ -89,6 +89,20 @@ pub fn probe_dims_cheap(path: &Path) -> Result<Dims, DimsError> {
 }
 
 fn probe_dims_impl(path: &Path, decode_heic: bool) -> Result<Dims, DimsError> {
+    // SVG / SVGZ 是矢量：没有 EXIF，位图头也读不出来；解析 `<svg>` 的
+    // width/height/viewBox 一次即可（usvg 自己解 gzip），比全解码便宜得多。
+    if let Ok(head) = std::fs::read(path) {
+        if matches!(crate::format::sniff(&head[..head.len().min(32)]), crate::format::SniffedFormat::Svg)
+            || crate::svg::is_gzip(&head)
+        {
+            let (width, height) = crate::svg::intrinsic_size(&head).map_err(|_| DimsError::Unknown)?;
+            return Ok(Dims {
+                width,
+                height,
+                orientation: 1,
+            });
+        }
+    }
     let file = File::open(path).map_err(DimsError::Unreachable)?;
     let mut reader = BufReader::new(file);
 

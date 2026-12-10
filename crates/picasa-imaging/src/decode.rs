@@ -29,6 +29,14 @@ pub fn probe_dimensions(path: &Path) -> Result<(u32, u32)> {
                 let (w, h) = crate::svg::intrinsic_size(&bytes)?;
                 return Ok((w, h));
             }
+            // `.svgz` 的魔数是 gzip（1f 8b），嗅探得到 Unknown；usvg 自己解压。
+            crate::format::SniffedFormat::Unknown => {
+                let bytes = std::fs::read(path)?;
+                if crate::svg::is_gzip(&bytes) {
+                    let (w, h) = crate::svg::intrinsic_size(&bytes)?;
+                    return Ok((w, h));
+                }
+            }
             _ => {}
         }
     }
