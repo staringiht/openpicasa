@@ -47,7 +47,7 @@ fn main() {
             Frame::from_parts(img, 0, 0, Delay::from_numer_denom_ms(400, 1))
         })
         .collect();
-    enc.encode_frames(frames.into_iter()).unwrap();
+    enc.encode_frames(frames).unwrap();
 
     // HEIC：仓库自带样本。
     let heic = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tiny.heic");
