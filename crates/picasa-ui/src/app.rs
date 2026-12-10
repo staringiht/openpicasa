@@ -3596,6 +3596,12 @@ impl OpenPicasaApp {
             KeyAction::ZoomActual => v.zoom_actual(),
             KeyAction::ToggleBackground => v.toggle_bg(),
             KeyAction::ToggleInfo => v.toggle_info(),
+            // `L`：实况播/停。没有实况的照片按了无副作用（`toggle_live` 自己判空）。
+            KeyAction::ToggleLive => {
+                if let Some(p) = self.lib.photos.get(v.index) {
+                    v.toggle_live(&p.abs_path());
+                }
+            }
             KeyAction::ToggleCompare => {
                 // 只有一张时不进入并排，也不画假比较图（M5-VW-10 / AC-VW-COMPARE）
                 if v.compare_available(self.lib.photos.len()) {
@@ -7981,17 +7987,32 @@ impl eframe::App for OpenPicasaApp {
                 }
             }
         }
-        // 调试：`OPENPICASA_SCREENSHOT_LIVE=1` 直接开播实况（M7-EXT-08 对拍）。
+        // 调试：`OPENPICASA_SCREENSHOT_LIVE=1` 直接开播实况（M7-EXT-08 对拍）；
+        // `=idle` 只开到实况照片，看静态控件的样子。
         if let Some(cap) = &mut self.capture
-            && cap.take_live_request()
+            && let Some(shot) = cap.take_live_request()
         {
-            let idx = self.viewer.as_ref().map(|v| v.index);
-            if let Some(idx) = idx
-                && let Some(row) = self.lib.photos.get(idx)
-            {
-                let path = row.abs_path();
-                if let Some(v) = self.viewer.as_mut() {
-                    v.start_live(&path);
+            let idx = self
+                .viewer
+                .as_ref()
+                .map(|v| v.index)
+                .or_else(|| {
+                    self.lib
+                        .photos
+                        .iter()
+                        .position(|p| crate::live_photo::is_live(&p.abs_path()))
+                });
+            if let Some(idx) = idx {
+                if self.viewer.is_none() {
+                    self.open_viewer(idx);
+                }
+                if shot == crate::capture::LiveShot::Play
+                    && let Some(row) = self.lib.photos.get(idx)
+                {
+                    let path = row.abs_path();
+                    if let Some(v) = self.viewer.as_mut() {
+                        v.start_live(&path);
+                    }
                 }
             }
         }

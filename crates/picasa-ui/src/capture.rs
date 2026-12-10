@@ -26,6 +26,13 @@ use std::sync::Arc;
 /// 默认预热帧数：3 张/帧的上传节奏下，40 帧足够把一屏几十张缩略图铺满。
 const DEFAULT_WARMUP: u32 = 40;
 
+/// 实况截图模式：开播，或只开到这张看静态控件。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveShot {
+    Play,
+    Idle,
+}
+
 pub struct Capture {
     path: PathBuf,
     warmup: u32,
@@ -48,8 +55,9 @@ pub struct Capture {
     /// `OPENPICASA_SCREENSHOT_PROGRESS=1`：截图前打开索引进度浮窗（M7 S6 对拍用）。
     progress: bool,
     progress_opened: bool,
-    /// `OPENPICASA_SCREENSHOT_LIVE=1`：截图前对当前这张开播实况（M7-EXT-08 验收用）。
-    live: bool,
+    /// `OPENPICASA_SCREENSHOT_LIVE=1`：截图前对当前这张开播实况（M7-EXT-08 验收用）；
+    /// `=idle`：只把查看器开到实况照片（看静态控件，不播放）。
+    live: Option<LiveShot>,
     live_taken: bool,
 }
 
@@ -76,9 +84,11 @@ impl Capture {
         let compare_zoom = std::env::var("OPENPICASA_SCREENSHOT_COMPARE_ZOOM")
             .ok()
             .and_then(|s| s.parse::<f32>().ok());
-        let live = std::env::var("OPENPICASA_SCREENSHOT_LIVE")
-            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-            .unwrap_or(false);
+        let live = match std::env::var("OPENPICASA_SCREENSHOT_LIVE").as_deref() {
+            Ok("1") | Ok("true") | Ok("TRUE") | Ok("play") => Some(LiveShot::Play),
+            Ok("idle") => Some(LiveShot::Idle),
+            _ => None,
+        };
         let progress = std::env::var("OPENPICASA_SCREENSHOT_PROGRESS")
             .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
             .unwrap_or(false);
@@ -134,13 +144,14 @@ impl Capture {
 
     /// 截图模式是否要先打开索引管理（只返回一次）。
     /// 截图模式是否要先打开索引进度浮窗（只返回一次）。
-    /// 截图前开播一次实况（只兑现一次）。
-    pub fn take_live_request(&mut self) -> bool {
-        if self.live && !self.live_taken {
-            self.live_taken = true;
-            return true;
+    /// 截图前开播一次实况（只兑现一次；`Play` 开播，`Idle` 只开到照片）。
+    pub fn take_live_request(&mut self) -> Option<LiveShot> {
+        if self.live_taken {
+            return None;
         }
-        false
+        let shot = self.live.take()?;
+        self.live_taken = true;
+        Some(shot)
     }
 
     pub fn take_progress_request(&mut self) -> bool {

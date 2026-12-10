@@ -169,6 +169,18 @@ impl LivePlayer {
             0.0
         }
     }
+
+    /// 已播放时长（毫秒）；播放进度线用。
+    pub fn elapsed_ms(&self) -> f64 {
+        #[cfg(target_os = "macos")]
+        {
+            self.inner.elapsed_ms()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            0.0
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -256,6 +268,16 @@ mod macos {
         pub fn duration_ms(&self) -> f64 {
             // 时长是异步加载的：创建瞬间多半还是 0，所以每次现问。
             let secs = unsafe { self.item.duration().seconds() };
+            if secs.is_finite() && secs > 0.0 {
+                secs * 1000.0
+            } else {
+                0.0
+            }
+        }
+
+        /// 已播放时长（毫秒）；播放进度线用。
+        pub fn elapsed_ms(&self) -> f64 {
+            let secs = unsafe { self.player.currentTime().seconds() };
             if secs.is_finite() && secs > 0.0 {
                 secs * 1000.0
             } else {

@@ -85,6 +85,13 @@ const _: () = assert!(INFO_W > INFO_DARK_W);
 pub const ZOOM_MIN: f32 = 0.05;
 pub const ZOOM_MAX: f32 = 8.0;
 
+/// 实况播放控件（照片左下角）的固定尺寸。
+///
+/// 定宽而不是量文字：「实况↔停止」切换时控件不跳位；几何也能被回归测试直接算。
+/// 左内边距 12 = 图标 9 + 间距 7，文字从 x+30 起。
+pub const LIVE_CHIP_W: f32 = 68.0;
+pub const LIVE_CHIP_H: f32 = 30.0;
+
 /// 查看器背景。产品既有三态循环，**本轮不扩展也不删除**（§11 #2 未裁定）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bg {
@@ -569,6 +576,15 @@ impl Viewer {
         self.live_playing = false;
         self.live_tex = None;
     }
+
+    /// `L` / 实况药丸：能播就播，播放中就停。没有实况的照片是空操作。
+    pub fn toggle_live(&mut self, photo: &std::path::Path) {
+        if self.live_playing {
+            self.pause_live();
+        } else {
+            self.start_live(photo);
+        }
+    }
 }
 
 impl Viewer {
@@ -879,6 +895,28 @@ fn fit_scale(avail: Vec2, iw: f32, ih: f32) -> f32 {
     }
 }
 
+/// 实况播放控件的几何：锚在照片左下角（12 内侧）；照片比控件还小时退回窗格
+/// 左下角，并始终夹在窗格内。固定尺寸见 [`LIVE_CHIP_W`] / [`LIVE_CHIP_H`]。
+///
+/// 独立成纯函数是为了让回归测试直接算坐标（画布、绘制和交互共用同一个矩形）。
+pub fn live_chip_rect(pane: Rect, img: Rect) -> Rect {
+    let size = vec2(LIVE_CHIP_W, LIVE_CHIP_H);
+    let inset = 12.0;
+    let (mut x, mut y) = (img.left() + inset, img.bottom() - inset - size.y);
+    if img.width() < size.x + inset * 2.0 || img.height() < size.y + inset * 2.0 {
+        (x, y) = (pane.left() + 16.0, pane.bottom() - 16.0 - size.y);
+    }
+    let max_x = (pane.right() - 8.0 - size.x).max(pane.left() + 8.0);
+    let max_y = (pane.bottom() - 8.0 - size.y).max(pane.top() + 8.0);
+    Rect::from_min_size(
+        pos2(
+            x.clamp(pane.left() + 8.0, max_x),
+            y.clamp(pane.top() + 8.0, max_y),
+        ),
+        size,
+    )
+}
+
 fn is_bright(c: Color32) -> bool {
     let lum = 0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32;
     lum > 140.0
@@ -1104,25 +1142,79 @@ pub fn show(
     // 后注册的 widget 在命中测试中位于上层；先注册会被画布整个吃掉，按钮永远点不动。
     let mut live_pill: Option<Rect> = None;
     if viewer.live_movie.is_some() && !viewer.slideshow && !compare_active {
-        // 放左下角：右下是缩放药丸（适合/−/+），右上角是评分，左上角是动作。
-        let pill = Rect::from_min_size(
-            pos2(pane.left() + 24.0, pane.bottom() - 40.0),
-            vec2(78.0, 26.0),
-        );
+        // 设计：锚在**照片自己的左下角**（12 内侧）——像 Apple 照片的实况标志，
+        // 控件跟着图片走；图片比控件还小才退回窗格左下。右下角是缩放药丸、
+        // 右上角评分、左上角动作，左下只有它。
+        let pill = live_chip_rect(pane, img_rect);
         live_pill = Some(pill);
         let hovered = ui.rect_contains_pointer(pill);
-        let fill = if hovered {
-            Color32::from_black_alpha(200)
+        let live_on = viewer.live_playing;
+        let bg_alpha = if hovered { 0.66 } else { 0.46 };
+        let rad = pill.height() / 2.0;
+        painter.rect_filled(
+            pill,
+            rad,
+            Color32::from_rgba_unmultiplied(10, 10, 11, (bg_alpha * 255.0) as u8),
+        );
+        painter.rect_stroke(
+            pill,
+            rad,
+            Stroke::new(
+                1.0,
+                Color32::from_white_alpha(if hovered { 64 } else { 40 }),
+            ),
+            egui::StrokeKind::Outside,
+        );
+        let ink = Color32::from_white_alpha(238);
+        let icon = pos2(pill.left() + 16.5, pill.center().y - 1.0);
+        if live_on {
+            // 停止：一个 8×8 的圆角方块，和播放三角视觉重量一致。
+            painter.rect_filled(
+                Rect::from_center_size(icon, vec2(8.0, 8.0)),
+                2.0,
+                ink,
+            );
+            // 播放进度：底边内侧 2px 细线。停止时整条消失，不干扰照片。
+            let total = viewer.live.as_ref().map(|p| p.duration_ms()).unwrap_or(0.0);
+            let pos = viewer.live.as_ref().map(|p| p.elapsed_ms()).unwrap_or(0.0);
+            let frac = if total > 0.0 {
+                (pos / total).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            };
+            let track = Rect::from_min_max(
+                pos2(pill.left() + 12.0, pill.bottom() - 4.5),
+                pos2(pill.right() - 12.0, pill.bottom() - 2.5),
+            );
+            painter.rect_filled(track, 1.0, Color32::from_white_alpha(44));
+            if frac > 0.0 {
+                painter.rect_filled(
+                    Rect::from_min_max(
+                        track.min,
+                        pos2(track.left() + track.width() * frac, track.bottom()),
+                    ),
+                    1.0,
+                    Color32::from_white_alpha(235),
+                );
+            }
         } else {
-            Color32::from_black_alpha(150)
-        };
-        main_painter.rect_filled(pill, 13.0, fill);
-        main_painter.text(
-            pill.center(),
-            Align2::CENTER_CENTER,
-            if viewer.live_playing { "停止" } else { "播放实况" },
-            FontId::new(11.5, egui::FontFamily::Proportional),
-            Color32::WHITE,
+            // 播放三角：外接 9×10，右移 1 让视觉重心落在圆心上。
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    pos2(icon.x - 3.5, icon.y - 5.0),
+                    pos2(icon.x + 5.5, icon.y),
+                    pos2(icon.x - 3.5, icon.y + 5.0),
+                ],
+                ink,
+                Stroke::NONE,
+            ));
+        }
+        painter.text(
+            pos2(pill.left() + 30.0, pill.center().y - 1.0),
+            Align2::LEFT_CENTER,
+            if live_on { "停止" } else { "实况" },
+            FontId::new(12.0, egui::FontFamily::Proportional),
+            ink,
         );
     }
 
@@ -2092,10 +2184,22 @@ fn draw_statusbar(
     // 右侧快捷键提示先量宽：窄窗时必须先给它留出位置，再做文件名截断，
     // 否则左段会一直铺过去、和提示文字叠在一起（原型 .vstat 是 flex + gap，
     // 每段各占自己的宽度，不会互相压）。
-    let hint = if viewer.info_open {
-        "I 隐藏信息 · Space 切背景 · C 并排比较 · ←/→ 翻页 · Esc 返回"
-    } else {
-        "I 显示信息 · Space 切背景 · C 并排比较 · ←/→ 翻页 · Esc 返回"
+    let hint = {
+        let mut parts = vec![
+            if viewer.info_open {
+                "I 隐藏信息"
+            } else {
+                "I 显示信息"
+            },
+            "Space 切背景",
+            "C 并排比较",
+        ];
+        if viewer.live_movie.is_some() {
+            parts.push("L 实况");
+        }
+        parts.push("←/→ 翻页");
+        parts.push("Esc 返回");
+        parts.join(" · ")
     };
     let hint_font = FontId::new(11.0, egui::FontFamily::Proportional);
     let hint_w = painter
@@ -3777,8 +3881,15 @@ mod tests {
         crate::theme::apply(&ctx, Appearance::Light);
         let theme = Theme::for_appearance(Appearance::Light);
         let rect = stage_rect();
-        let pane = layout(rect, false, false, false).main_pane;
-        let pos = pos2(pane.left() + 24.0 + 39.0, pane.bottom() - 40.0 + 13.0);
+        // `show` 默认信息栏是开的：窗格被推窄到 316 宽的信息栏左边，测试必须同一套布局。
+        let pane = layout(rect, true, false, false).main_pane;
+        // 和 `show` 用同一套几何：照片 4000×3000 → 适合缩放 → 控件锚在照片左下角。
+        let fit = fit_zoom(pane, 4000.0, 3000.0, &Theme::dark());
+        let img = Rect::from_center_size(
+            fit_pane(pane, &Theme::dark()).center(),
+            vec2(4000.0 * fit, 3000.0 * fit),
+        );
+        let pos = live_chip_rect(pane, img).center();
         let raw = |events: Vec<egui::Event>| egui::RawInput {
             screen_rect: Some(rect),
             max_texture_side: Some(2048),
