@@ -1099,18 +1099,19 @@ pub fn show(
     // 只在这张照片有配对 `.MOV` 时出现；播放中变成「■ 停止」。
     // 用 `ui.interact` 而不是 egui widget：查看器整块是 painter 画的，
     // 混一个真按钮会带出它自己的视觉风格。
+    //
+    // 交互注册要放在画布（`viewer-canvas`，`click_and_drag`）**之后**：同一 layer 里
+    // 后注册的 widget 在命中测试中位于上层；先注册会被画布整个吃掉，按钮永远点不动。
+    let mut live_pill: Option<Rect> = None;
     if viewer.live_movie.is_some() && !viewer.slideshow && !compare_active {
         // 放左下角：右下是缩放药丸（适合/−/+），右上角是评分，左上角是动作。
         let pill = Rect::from_min_size(
             pos2(pane.left() + 24.0, pane.bottom() - 40.0),
             vec2(78.0, 26.0),
         );
-        let resp = ui.interact(
-            pill,
-            ui.scope_id().with(("live-play", row.id)),
-            egui::Sense::click(),
-        );
-        let fill = if resp.hovered() {
+        live_pill = Some(pill);
+        let hovered = ui.rect_contains_pointer(pill);
+        let fill = if hovered {
             Color32::from_black_alpha(200)
         } else {
             Color32::from_black_alpha(150)
@@ -1123,13 +1124,6 @@ pub fn show(
             FontId::new(11.5, egui::FontFamily::Proportional),
             Color32::WHITE,
         );
-        if resp.clicked() {
-            if viewer.live_playing {
-                viewer.pause_live();
-            } else {
-                viewer.start_live(&row.abs_path());
-            }
-        }
     }
 
     // ---- S6：RAW 显示的是内嵌预览，不是全解结果 ----
@@ -1329,6 +1323,24 @@ pub fn show(
     }
     if lresp.hovered() || rresp.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+
+    // 实况播放按钮的点击（注册在画布之后，才不会被画布的拖拽/点击抢走）。
+    if let Some(pill) = live_pill {
+        let resp = ui.interact(
+            pill,
+            ui.scope_id().with(("live-play", row.id)),
+            Sense::click(),
+        );
+        if resp.clicked() {
+            if viewer.live_playing {
+                viewer.pause_live();
+            } else {
+                viewer.start_live(&row.abs_path());
+            }
+            action = None;
+        }
+        resp.on_hover_cursor(CursorIcon::PointingHand);
     }
 
     // ---- chrome：顶栏 / 说明条 / 胶片条 / 信息栏 / 底栏 ----
@@ -3749,6 +3761,70 @@ mod tests {
             "点胶片条应跳到第 {} 张",
             target.index
         );
+    }
+
+    /// 实况播放按钮必须真的能点：画布（`click_and_drag`）注册在前、翻页热区在后，
+    /// 命中测试里谁在上面取决于注册顺序。这条盯着「点『停止』应停止播放、且不顺带翻页」——
+    /// 两种失效方式都会让用户觉得按钮不好用。
+    #[test]
+    fn live_play_pill_click_stops_playback_and_does_not_turn_page() {
+        let rows = photos(3);
+        let mut v = Viewer::new(0);
+        v.live_checked_for = Some(rows[0].id);
+        v.live_movie = Some(std::path::PathBuf::from("/tmp/live-fixture.mov"));
+        v.live_playing = true;
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, Appearance::Light);
+        let theme = Theme::for_appearance(Appearance::Light);
+        let rect = stage_rect();
+        let pane = layout(rect, false, false, false).main_pane;
+        let pos = pos2(pane.left() + 24.0 + 39.0, pane.bottom() - 40.0 + 13.0);
+        let raw = |events: Vec<egui::Event>| egui::RawInput {
+            screen_rect: Some(rect),
+            max_texture_side: Some(2048),
+            events,
+            ..Default::default()
+        };
+        // 第 1 帧：建立交互层，无点击。
+        let first = ctx.run_ui(raw(vec![]), |ui| {
+            let _ = show(ui, &mut v, &rows, &theme, true, &[]);
+        });
+        first.drop_without_applying_deltas();
+        // 第 2 帧：在药丸上按下。
+        let press = ctx.run_ui(
+            raw(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+            ]),
+            |ui| {
+                let _ = show(ui, &mut v, &rows, &theme, true, &[]);
+            },
+        );
+        press.drop_without_applying_deltas();
+        // 第 3 帧：松开 → click。
+        let mut action = None;
+        let release = ctx.run_ui(
+            raw(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                },
+            ]),
+            |ui| {
+                action = show(ui, &mut v, &rows, &theme, true, &[]);
+            },
+        );
+        release.drop_without_applying_deltas();
+        assert!(!v.live_playing, "点『停止』应停止播放");
+        assert_eq!(action, None, "点实况按钮不应顺带翻页");
     }
 
     /// 胶片条跳转后的当前项高亮由 `is_current` 判定（同一份下标事实）。
