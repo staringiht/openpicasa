@@ -56,6 +56,11 @@ pub fn picker_env_available() -> bool {
     {
         true
     }
+    // Windows：`rfd` 走 IFileDialog（COM 由 winit 初始化），没有外部服务依赖。
+    #[cfg(target_os = "windows")]
+    {
+        true
+    }
     #[cfg(target_os = "linux")]
     {
         // 没有会话总线时门户与 zenity 都起不来（无桌面 / 纯 SSH 的典型情况）。
@@ -63,7 +68,7 @@ pub fn picker_env_available() -> bool {
         let has_bus = std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some_and(|v| !v.is_empty());
         has_bus && (portal_service_present() || which("zenity"))
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         false
     }

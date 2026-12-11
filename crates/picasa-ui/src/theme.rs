@@ -599,24 +599,23 @@ impl Metrics {
 
     /// 顶栏总高：亮 84 / 暗 76 + 1px 底边线 = 77（原型暗色 `.body` 从 y=77 起）。
     ///
-    /// **按平台取**：非 macOS 没有红绿灯带（见 [`Self::topbar_title_band`]），
-    /// 只剩工具条，亮 48 / 暗 42 + 1px = 43。
+    /// **所有平台一致**：标题带（图库 / 面包屑 / 搜索）+ 工具条（按钮）。
+    /// 2026-12-04 曾把非 macOS 的标题带压成 0，但当时只改了面板高度、没改
+    /// `topbar::show` 的两行布局——结果 Windows 上按钮整排被面板下缘裁掉，
+    /// 顶栏只剩「图库 + 搜索」（2026-12-11 实机截图复现）。
+    /// 这条带在非 macOS 上并不空（放着图库/面包屑/搜索），所以恢复成两行。
     pub fn topbar_h(dark: bool) -> f32 {
-        Self::topbar_title_band(dark) + Self::topbar_tool_h(dark) + if dark { 1.0 } else { 0.0 }
+        Self::topbar_title_h(dark) + Self::topbar_tool_h(dark) + if dark { 1.0 } else { 0.0 }
     }
 
-    /// 标题带在**当前平台**实际占用的高度。
+    /// 标题带高度。
     ///
-    /// * macOS：窗口是 fullsize content view，红绿灯与自绘应用名占这条带（亮 36 / 暗 34）。
-    /// * 其他平台：**0**。窗口有系统标题栏（`with_titlebar_shown(true)`），
-    ///   应用里再留一条空带，用户看到的就是「标题栏和工具条之间多出一块空白面板」
-    ///   （用户 2026-12-04 实机反馈）。原型里这条带只在 macOS 上存在。
+    /// * macOS：窗口是 fullsize content view，红绿灯与自绘应用名占这条带
+    ///   （亮 36 / 暗 34），同时放图库标题与面包屑。
+    /// * 其他平台：同样占位（亮 36 / 暗 34）——窗口有系统标题栏，但这条带
+    ///   放的是应用自己画的图库标题、面包屑与搜索框，不是空白。
     pub fn topbar_title_band(dark: bool) -> f32 {
-        if cfg!(target_os = "macos") {
-            Self::topbar_title_h(dark)
-        } else {
-            0.0
-        }
+        Self::topbar_title_h(dark)
     }
 
     /// 顶栏图标按钮尺寸：亮 `.ib` **30×30**、暗 **32×28**（`css/app.css:66,68`）。
@@ -1612,23 +1611,16 @@ mod m5_theme_metrics_tests {
         assert_eq!(Metrics::topbar_title_h(true), 34.0);
         assert_eq!(Metrics::topbar_tool_h(false), 48.0);
         assert_eq!(Metrics::topbar_tool_h(true), 42.0);
-        // 标题带只在 macOS 占位；其他平台由系统标题栏负责，顶栏只剩工具条。
-        #[cfg(target_os = "macos")]
-        {
-            assert_eq!(Metrics::topbar_title_band(false), 36.0);
-            assert_eq!(Metrics::topbar_h(false), 84.0);
-            assert_eq!(Metrics::topbar_h(true), 77.0);
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            assert_eq!(
-                Metrics::topbar_title_band(false),
-                0.0,
-                "非 macOS 不能预留红绿灯带（会变成标题栏下的空白面板）"
-            );
-            assert_eq!(Metrics::topbar_h(false), 48.0);
-            assert_eq!(Metrics::topbar_h(true), 43.0, "42 工具条 + 1px 暗色底边");
-        }
+        // 标题带全平台占位：非 macOS 上它放图库标题/面包屑/搜索，不是空白。
+        assert_eq!(Metrics::topbar_title_band(false), 36.0);
+        assert_eq!(Metrics::topbar_title_band(true), 34.0);
+        assert_eq!(Metrics::topbar_h(false), 84.0);
+        assert_eq!(Metrics::topbar_h(true), 77.0);
+        assert_eq!(
+            Metrics::topbar_h(false),
+            Metrics::topbar_title_h(false) + Metrics::topbar_tool_h(false),
+            "顶栏高 = 标题带 + 工具条"
+        );
 
         // 侧栏：行高 30→28；组头 27→35（暗色上下留白更大，组头比行还高）
         assert_eq!(Metrics::sidebar_row_h(false), 30.0);

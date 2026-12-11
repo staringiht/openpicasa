@@ -78,7 +78,16 @@ pub fn run() -> eframe::Result {
         viewport: viewport_builder(),
         persist_window: !fixed_window,
         // M7-PERF-02：换 glow 渲染后端，窗口初始化从 ~400 ms 降到 ~170 ms 量级。
-        renderer: eframe::Renderer::Glow,
+        //
+        // Windows 例外：glow 要桌面 OpenGL 2.0+，而 ARM64 机器（实测 Adreno 680 /
+        // Surface Pro X）的驱动只有 DX12、没有桌面 OpenGL，一启动就
+        // `OpenGL(PainterError("egui_glow requires opengl 2.0+. "))` 退出。
+        // 这些机器上改用 wgpu（DX12；没有硬件加速时还有 WARP 兜底）。
+        renderer: if cfg!(windows) {
+            eframe::Renderer::Wgpu
+        } else {
+            eframe::Renderer::Glow
+        },
         // 02 §5.2.2 方案 ①：把 eframe 的 UI 状态指到 Preferences 侧，
         // 不和索引库混在同一个目录语义里。
         // UI-09：固定窗口尺寸跑截图时不要恢复上次窗口几何（eframe 的

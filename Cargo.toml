@@ -68,6 +68,9 @@ eframe = { version = "0.37", default-features = false, features = [
     # M7-PERF-02 试验：wgpu 在 M1 上窗口初始化 ~400 ms，同机 glow creator 163–196 ms。
     # 先切 glow 实测；视觉回归不通过再回退（见 docs/30 §7 glow 决策）。
     "glow",
+    # Windows 例外：glow 要桌面 OpenGL 2.0+，而 ARM64 驱动（Adreno 680 实测）
+    # 只有 DX12。运行时在 Windows 上选 wgpu，其它平台仍走 glow。
+    "wgpu",
     "persistence",
     "default_fonts",
     # ⚠️ system_fonts 已禁用（M4 现场问题）：macOS 26 上 egui 的系统字体枚举在

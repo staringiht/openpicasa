@@ -38,8 +38,8 @@ use crate::theme::{Metrics, Theme};
 /// 红绿灯在标题带中心 y=18，按钮在工具条中心 y=36+24=60。两者相距 42px，
 /// 不再像旧版单行 64px（按钮 y=32、离红绿灯仅 18px）那样贴着 macOS 标题栏。
 /// 暗色是另一套尺寸表（标题带 34 + 工具条 42），所以按主题取，见 [`Metrics::topbar_title_h`]。
-/// 非 macOS 没有标题带（系统标题栏已在窗口上方），见 [`Metrics::topbar_title_band`]：
-/// 此时工具条中心就是窗口顶 + 工具条半高，不再是 60——否则顶栏下方会多出一块空白面板。
+/// 非 macOS 也走同一套两行布局（标题带里放图库/面包屑/搜索），见
+/// [`Metrics::topbar_title_band`]：工具条中心同样在 y=60。
 /// 查看器是另一套布局（`viewer::layout`，`TOP_H=44`），不走这里。
 pub fn toolbar_center_y(rect: Rect, dark: bool) -> f32 {
     rect.top() + Metrics::topbar_title_band(dark) + Metrics::topbar_tool_h(dark) / 2.0
@@ -1705,8 +1705,7 @@ mod m41_tests {
     /// 门禁：顶栏 rect 的任何按钮/搜索/排布都按 `toolbar_center_y` 排在下半区，
     /// 不再用 `rect.center()`（那会得到 42，仍贴上标题带）。
     ///
-    /// 非 macOS 没有标题带：工具条就从窗口顶开始，中心 = 24（亮）/ 21（暗），
-    /// `rect.center()` 恰好等于它——这时不存在「贴上标题带」的问题。
+    /// 非 macOS 同样是两行（标题带 36 / 工具条 48）：工具条中心 60，与 macOS 一致。
     #[test]
     fn m5_v1_toolbar_content_sits_below_the_title_band() {
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, Metrics::topbar_h(false)));
@@ -1728,7 +1727,7 @@ mod m41_tests {
             assert!(cy - rect.center().y >= 18.0, "内容须整体下移 ≥18px");
         }
         #[cfg(not(target_os = "macos"))]
-        assert_eq!(cy, 24.0, "无标题带时工具条中心回到 y=24");
+        assert_eq!(cy, 60.0, "非 macOS 同样是标题带 + 工具条两行，中心 y=60");
 
         // 右簇（排布胶囊 / 搜索 / 排序 / 筛选 / 更多）也都落在工具条中心
         let (_layout, search, sort, filter, more) =
