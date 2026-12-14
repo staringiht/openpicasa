@@ -434,6 +434,14 @@ pub struct OpenPicasaApp {
     /// 编辑框草稿
     caption_buf: String,
     tag_buf: String,
+    /// 照片右键菜单（网格）：索引 + 屏幕位置；None = 没开。
+    ///
+    /// M4.1 曾把照片右键菜单退役（收藏/说明/标签都收进工具栏）。2026-12-14
+    /// 用户要求「右键删除」：菜单只保留两条——在访达中显示 / 移到废纸篓…，
+    /// 不重新引入旧的收藏/标签菜单。
+    photo_ctx: Option<(usize, egui::Pos2)>,
+    /// 照片右键菜单在哪一帧打开（与文件夹菜单同样的打开帧豁免）。
+    photo_ctx_frame: u64,
     /// 文件夹右键菜单在哪一帧打开（打开帧豁免，避免「刚画出来就被自己关掉」）。
     folder_ctx_frame: u64,
     /// M4.2 `M42-UI-05`：相册右键菜单（相册名、屏幕位置）与打开帧。
@@ -752,6 +760,8 @@ impl OpenPicasaApp {
             import_ctx: None,
             import_ctx_frame: 0,
             confirm_import_source: None,
+            photo_ctx: None,
+            photo_ctx_frame: 0,
             switch_import: None,
             ingest: None,
             tags_collapsed: false,
@@ -4590,11 +4600,13 @@ impl OpenPicasaApp {
                 if let Some(index) = out.opened {
                     self.open_viewer(index);
                 }
-                // M4.1 `M41-UI-05`：照片右键菜单退役 —— 右键只单选该张，
-                // 不再弹菜单；收藏/说明/标签全部由工具栏四按钮承接。
-                if let Some((index, _pos)) = out.context {
+                // 照片右键：单选该张 + 弹「在访达中显示 / 移到废纸篓…」两条菜单。
+                // 收藏/说明/标签仍归工具栏，不回到右键菜单里。
+                if let Some((index, pos)) = out.context {
                     self.lib.click_select(index, false, false);
                     self.folder_ctx = None;
+                    self.photo_ctx = Some((index, pos));
+                    self.photo_ctx_frame = ctx.cumulative_frame_nr();
                 }
                 // M4.1 `M41-UI-09/10`：点空白清空 / 框选命中集。
                 if let Some(hit) = out.marquee {
@@ -5763,6 +5775,50 @@ impl OpenPicasaApp {
             }
         }
 
+        // 照片右键菜单（网格）：只有「在访达中显示 / 移到废纸篓…」两条。
+        if let Some((index, pos)) = self.photo_ctx {
+            let mut close = false;
+            let area = egui::Area::new(egui::Id::unique("picasa.photo-ctx"))
+                .fixed_pos(pos)
+                .order(egui::Order::Foreground)
+                .show(&ctx, |ui| {
+                    egui::Frame::new()
+                        .fill(theme.menu_bg)
+                        .stroke(egui::Stroke::new(1.0, theme.hairline))
+                        .corner_radius(theme.radius_btn + 2.0)
+                        .inner_margin(egui::Margin::same(6))
+                        .show(ui, |ui| {
+                            ui.set_min_width(180.0);
+                            let [reveal, trash] = photo_ctx_items();
+                            if ui.add(egui::Button::new(reveal).frame(false)).clicked() {
+                                self.reveal_selected();
+                                close = true;
+                            }
+                            if ui.add(egui::Button::new(trash).frame(false)).clicked() {
+                                // 与 ⌫ / 顶栏删除同一条确认流程：右键先单选了该张，
+                                // 所以范围就是「当前选择集」。
+                                let scope = library_scope(&self.lib.selection_ids());
+                                if !scope.is_empty() {
+                                    self.open_trash_confirm(scope, false);
+                                }
+                                close = true;
+                            }
+                        });
+                });
+            let opened_this_frame =
+                context_menu_open_frame_exempt(self.photo_ctx_frame, ctx.cumulative_frame_nr());
+            if !opened_this_frame {
+                let menu_rect = area.response.rect;
+                let clicked_outside = ctx.input(|i| i.pointer.any_click())
+                    && ctx
+                        .input(|i| i.pointer.interact_pos())
+                        .is_some_and(|p| !menu_rect.contains(p));
+                if close || clicked_outside || self.photo_ctx.map(|(i, _)| i) != Some(index) {
+                    self.photo_ctx = None;
+                }
+            }
+        }
+
         // 文件夹右键菜单
         if let Some((path, pos)) = self.folder_ctx.clone() {
             let mut close = false;
@@ -5842,6 +5898,43 @@ impl OpenPicasaApp {
                                         "已从侧栏移除（不删文件，索引保留）".into(),
                                         3.0,
                                     ));
+                                    close = true;
+                                }
+                                // 用户 2026-12-14 Q3=A：文件行也给「建立索引…」，
+                                // 复用既有的「切换为先索引」确认卡（清直读标记 →
+                                // 登记根 → 入队扫描），不另写一套。
+                                ui.separator();
+                                if ui
+                                    .add(egui::Button::new("建立索引…").frame(false))
+                                    .clicked()
+                                {
+                                    let wanted = picasa_core::paths::canonical_string(
+                                        std::path::Path::new(&path),
+                                    );
+                                    let (root_id, photos) = self
+                                        .lib
+                                        .db()
+                                        .ok()
+                                        .and_then(|db| {
+                                            let key = picasa_core::paths::compare_key(&wanted);
+                                            let root = db.roots(false).ok()?.into_iter().find(
+                                                |r| {
+                                                    picasa_core::paths::compare_key(&r.path) == key
+                                                },
+                                            )?;
+                                            Some((
+                                                root.id,
+                                                db.photo_count_for_root(root.id).unwrap_or(0),
+                                            ))
+                                        })
+                                        .unwrap_or((-1, 0));
+                                    self.switch_import = Some(SwitchImport {
+                                        dir: std::path::PathBuf::from(&path),
+                                        wanted,
+                                        to_direct: false,
+                                        root_id,
+                                        photos,
+                                    });
                                     close = true;
                                 }
                             } else if matches!(kind, FolderCtxKind::DirectChild) {
@@ -8200,6 +8293,11 @@ pub enum FolderCtxKind {
     DirectChild,
 }
 
+/// 照片右键菜单项（纯函数，可单测）：只两条，收藏/标签仍归工具栏。
+pub fn photo_ctx_items() -> [&'static str; 2] {
+    ["在访达中显示", "移到废纸篓…"]
+}
+
 pub fn folder_ctx_items(kind: FolderCtxKind) -> Vec<&'static str> {
     let mut items = vec![crate::index_mgr::reveal_label(), "刷新此文件夹"];
     match kind {
@@ -8208,7 +8306,10 @@ pub fn folder_ctx_items(kind: FolderCtxKind) -> Vec<&'static str> {
             items.push(crate::copy_text::REMOVE_ROOT_LABEL);
         }
         FolderCtxKind::IndexChild => items.push("关闭此文件夹（不再显示）"),
-        FolderCtxKind::DirectRoot => items.push("从侧栏移除（不删文件）"),
+        FolderCtxKind::DirectRoot => {
+            items.push("从侧栏移除（不删文件）");
+            items.push("建立索引…");
+        }
         FolderCtxKind::DirectChild => items.push("收起此文件夹"),
     }
     items
@@ -8418,7 +8519,8 @@ mod m5_chrome_tests {
 #[cfg(test)]
 mod m5r5_tests {
     use super::{
-        error_banner_visible, folder_ctx_items, library_scope, viewer_scope, FolderCtxKind,
+        error_banner_visible, folder_ctx_items, library_scope, photo_ctx_items, viewer_scope,
+        FolderCtxKind,
     };
 
     /// `AC-SH-ERROR`：`last_error` 有值 → 图库可见可关；查看器内不叠加。
@@ -8478,6 +8580,15 @@ mod m5r5_tests {
         assert_ne!(root[2], child[2]);
     }
 
+    /// 照片右键菜单只有「打开位置 / 移到废纸篓」两条：不回到旧的收藏/标签菜单。
+    #[test]
+    fn photo_context_menu_stays_minimal() {
+        let items = photo_ctx_items();
+        assert_eq!(items[0], "在访达中显示");
+        assert_eq!(items[1], "移到废纸篓…");
+        assert_eq!(items.len(), 2);
+    }
+
     /// 直读行（文件模式）的右键菜单只有两条：从侧栏移除（不删文件）/ 收起。
     /// 用户 2026-12-14 拍板：不写排除规则、不删索引、不删文件。
     #[test]
@@ -8486,6 +8597,7 @@ mod m5r5_tests {
         assert!(root.contains(&crate::index_mgr::reveal_label()), "{root:?}");
         assert!(root.contains(&"刷新此文件夹"), "{root:?}");
         assert!(root.contains(&"从侧栏移除（不删文件）"), "{root:?}");
+        assert!(root.contains(&"建立索引…"), "文件行要给「建立索引…」：{root:?}");
         assert!(
             !root.iter().any(|i| i.contains("关闭关注文件夹") || i.contains("删索引")),
             "直读根不该出现索引语义：{root:?}"
