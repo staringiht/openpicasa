@@ -5890,10 +5890,34 @@ impl OpenPicasaApp {
                                     .add(egui::Button::new("从侧栏移除（不删文件）").frame(false))
                                     .clicked()
                                 {
+                                    // 直读根没有索引可删，但「移除」必须同时做三件事，
+                                    // 少一件就会看起来像「点了没反应/延迟」：
+                                    //   ① 清 `m6_direct_root:*` 标记（否则 direct_roots()
+                                    //      还把它当文件行，树里继续出现）；
+                                    //   ② 关闭根行（roots.state=1，刷新 root_paths）；
+                                    //   ③ 标记侧栏重建 + 立即重载。
+                                    let wanted = picasa_core::paths::canonical_string(
+                                        std::path::Path::new(&path),
+                                    );
+                                    if let Ok(db) = self.lib.db() {
+                                        let _ = db.set_setting_raw(
+                                            &format!("m6_direct_root:{wanted}"),
+                                            None,
+                                        );
+                                    }
+                                    if self
+                                        .lib
+                                        .direct_root_path()
+                                        .is_some_and(|p| p == wanted)
+                                    {
+                                        self.exit_direct_mode();
+                                    }
                                     self.close_root_and_cancel(std::path::Path::new(&path));
                                     self.board.forget(&path);
                                     self.viewer = None;
                                     self.restore_scroll = Some(0.0);
+                                    self.sidebar_groups_dirty = true;
+                                    self.reload_now = true;
                                     self.lib.toast = Some((
                                         "已从侧栏移除（不删文件，索引保留）".into(),
                                         3.0,
@@ -7355,16 +7379,23 @@ impl OpenPicasaApp {
     fn find_direct_root_for(&self, path: &str) -> Option<String> {
         let roots = self.lib.root_paths();
         let db = self.lib.db().ok()?;
+        // 取**最长**的匹配根：直读根可能嵌套在另一个根里（例如
+        // Downloads/未命名文件夹 与其中的子项目都是关注根）。按列表顺序取第一个
+        // 会把子项目误判成父直读根，点「索引」文件夹却进了父目录的照片——用户
+        // 实机反馈「左栏目录树选择错误」。
+        let mut best: Option<String> = None;
         for r in roots {
             let rs = picasa_core::paths::canonical_string(&r);
             if path == rs || path.starts_with(&(rs.clone() + "/")) {
                 let key = format!("m6_direct_root:{rs}");
-                if db.setting_bool(&key, false).unwrap_or(false) {
-                    return Some(rs);
+                if db.setting_bool(&key, false).unwrap_or(false)
+                    && best.as_ref().is_none_or(|b| rs.len() > b.len())
+                {
+                    best = Some(rs);
                 }
             }
         }
-        None
+        best
     }
 
     /// 导入时是否需要先问「换导入方式」：同一个目录已经以**另一种**模式导入。
