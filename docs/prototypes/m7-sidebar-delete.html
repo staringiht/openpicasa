@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M7 · 侧栏计数 / 文件夹菜单 / 查看器删除</title>
+<style>
+  :root{
+    --bg:#ececee; --card:#ffffff; --card2:#fafafa;
+    --text:#1d1d1f; --text2:#6e6e73; --text3:#9a9aa0;
+    --hair:#e6e6ea; --hair2:#efeff2;
+    --accent:#0a84ff; --accent-soft:#e8f1fe; --accent-ink:#0a66d0;
+    --ok:#1a7f37; --ok-bg:#e7f5eb;
+    --warn:#a25a00; --warn-bg:#fdf1e1; --warn-line:#f0d9b8;
+    --danger:#c53030; --danger-bg:#fdecec; --danger-line:#efc4c4;
+    --muted-bg:#f2f2f5;
+    --shadow:0 18px 50px rgba(0,0,0,.16),0 2px 8px rgba(0,0,0,.05);
+    --radius-card:18px;
+    --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;
+  }
+  [data-theme="dark"]{
+    --bg:#1b1b1e; --card:#26262b; --card2:#2c2c32;
+    --text:#f2f2f4; --text2:#a8a8b0; --text3:#7c7c86;
+    --hair:#3a3a41; --hair2:#333339;
+    --accent:#3f9bff; --accent-soft:#1d2d42; --accent-ink:#8cbcf7;
+    --ok:#5fcf80; --ok-bg:#1c3324;
+    --warn:#e0a252; --warn-bg:#3a2c17; --warn-line:#5a4220;
+    --danger:#f26b6b; --danger-bg:#3a1f1f; --danger-line:#5c2a2a;
+    --muted-bg:#313138;
+    --shadow:0 26px 70px rgba(0,0,0,.5),0 2px 10px rgba(0,0,0,.4);
+  }
+  *{box-sizing:border-box}
+  html,body{min-height:100%}
+  body{
+    margin:0;font-family:var(--font);color:var(--text);background:var(--bg);
+    -webkit-font-smoothing:antialiased;
+  }
+  .page{max-width:1280px;margin:0 auto;padding:34px 28px 60px}
+  .head{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-bottom:22px}
+  .head h1{margin:0;font-size:19px;font-weight:650;letter-spacing:.2px}
+  .head p{margin:6px 0 0;font-size:12px;color:var(--text2);line-height:1.6}
+  .head .tag{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 9px;border-radius:999px;
+    background:var(--warn-bg);color:var(--warn);font-size:10.5px;font-weight:600}
+  .switcher{display:flex;gap:6px}
+  .switcher button{height:26px;padding:0 11px;border-radius:999px;border:1px solid var(--hair);
+    background:var(--card);font-size:11px;font-family:inherit;cursor:pointer;color:var(--text2)}
+  .switcher button[aria-pressed="true"]{background:var(--text);color:var(--card);border-color:var(--text)}
+
+  .grid{display:grid;grid-template-columns:1fr;gap:22px;align-items:start}
+  .two{display:grid;grid-template-columns:380px 1fr;gap:24px;align-items:start}
+  .card{background:var(--card);border:1px solid var(--hair2);border-radius:var(--radius-card);
+    box-shadow:var(--shadow);padding:18px}
+  .card h2{margin:0;font-size:13px;font-weight:650}
+  .card .desc{margin:5px 0 14px;font-size:11px;color:var(--text2);line-height:1.55}
+  .full{grid-column:1 / -1}
+  .cols{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+
+  /* ---------- 侧栏样张 ---------- */
+  .side{background:var(--card2);border:1px solid var(--hair2);border-radius:12px;padding:10px 8px 6px;font-size:12px}
+  .side .grp{display:flex;align-items:center;justify-content:space-between;padding:6px 8px 4px;
+    font-size:10px;font-weight:600;color:var(--text3);letter-spacing:.4px}
+  .side .grp b{font-weight:600;color:var(--text3);font-size:9.5px}
+  .frow{position:relative;display:flex;align-items:center;gap:7px;height:30px;padding:0 26px 0 8px;border-radius:6px;color:var(--text)}
+  .frow.sel{background:var(--accent-soft);color:var(--accent-ink)}
+  .frow:hover{background:var(--muted-bg)}
+  .frow .chev{width:10px;color:var(--text3);font-size:9px;flex:none;text-align:center}
+  .frow .fi{width:15px;height:13px;flex:none;color:var(--text2);position:relative}
+  .frow .fi svg{width:15px;height:13px;stroke:currentColor;stroke-width:1.2;fill:none;stroke-linecap:round;stroke-linejoin:round}
+  .frow .nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .frow .cnt{flex:none;font-size:11px;color:var(--text3);font-variant-numeric:tabular-nums}
+  .frow .cnt.pending{color:var(--text3);opacity:.75}
+  .frow .cnt.zero{display:none}
+  .frow .tag{flex:none;height:16px;padding:0 5px;border-radius:4px;font-size:9px;font-weight:600;
+    display:inline-flex;align-items:center;letter-spacing:.2px}
+  .frow .tag.ix{background:var(--accent-soft);color:var(--accent-ink)}
+  .frow .tag.fs{background:var(--warn-bg);color:var(--warn)}
+  .frow .dot{width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none}
+  .frow.off{color:var(--text3)}
+  .frow.off .cnt{color:var(--text3)}
+  .ind1{padding-left:20px}.ind2{padding-left:32px}
+
+  /* ---------- 菜单样张 ---------- */
+  .menu{border:1px solid var(--hair);border-radius:10px;background:var(--card);
+    box-shadow:0 12px 30px rgba(0,0,0,.14);padding:5px;font-size:12px}
+  .menu .mi{display:flex;align-items:center;gap:8px;height:28px;padding:0 9px;border-radius:6px;white-space:nowrap;overflow:hidden}
+  .menu .mi:hover{background:var(--muted-bg)}
+  .menu .mi .k{margin-left:auto;font-size:10px;color:var(--text3)}
+  .menu .mi.dgr{color:var(--danger)}
+  .menu .mi.dis{color:var(--text3)}
+  .menu .sep{height:1px;background:var(--hair2);margin:4px 2px}
+  .menu .lab{padding:6px 9px 2px;font-size:9.5px;font-weight:600;color:var(--text3);letter-spacing:.4px}
+  .menu .new{font-size:9px;font-weight:600;color:var(--ok);background:var(--ok-bg);border-radius:3px;padding:1px 4px}
+  .menu .ask{font-size:9px;font-weight:600;color:var(--warn);background:var(--warn-bg);border-radius:3px;padding:1px 4px}
+
+  /* ---------- 标记 ---------- */
+  .mark{position:absolute;z-index:3;width:16px;height:16px;border-radius:50%;background:#ff8a00;color:#fff;
+    font-size:9.5px;font-weight:700;display:grid;place-items:center;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+  .mark.m1{right:-6px;top:7px}.mark.m2{right:-6px;top:7px}.mark.m3{right:-6px;top:7px}
+  .notes{margin:12px 0 0;padding-left:18px;font-size:10.5px;color:var(--text2);line-height:1.65}
+  .notes li{margin:2px 0}
+  .notes b{color:var(--text);font-weight:600}
+
+  /* ---------- 查看器 ---------- */
+  .stage{background:#151517;border-radius:12px;padding:0 0 10px;overflow:hidden}
+  .vtop{display:flex;align-items:center;gap:8px;padding:10px 12px;color:#d8d8dc;font-size:11px;white-space:nowrap}
+  .vtop .pill{flex:none;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:999px;
+    background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.10)}
+  .vtop .sp{flex:1}
+  .vtop .vg{display:flex;background:rgba(255,255,255,.08);border-radius:8px;padding:2px;gap:2px}
+  .vtop .vg span{padding:3px 7px;border-radius:6px;font-size:10.5px;white-space:nowrap}
+  .vtop .vg span.on{background:rgba(255,255,255,.16)}
+  .vtop .del{flex:none;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:8px;
+    background:rgba(242,107,107,.16);border:1px solid rgba(242,107,107,.45);color:#ff9c9c;font-weight:600}
+  .vtop svg{width:12px;height:12px;stroke:currentColor;stroke-width:1.6;fill:none;stroke-linecap:round;stroke-linejoin:round}
+  .vimg{height:220px;margin:4px 12px;border-radius:8px;
+    background:
+      radial-gradient(circle at 32% 30%,#6b7b8d 0 18%,transparent 19%),
+      radial-gradient(circle at 68% 62%,#8d7b6b 0 22%,transparent 23%),
+      linear-gradient(135deg,#2a3038,#1d2228)}
+  .vbot{display:flex;gap:14px;padding:8px 14px 2px;font-size:10px;color:#8f909a}
+  .vbot .hot{color:#ffb57a}
+
+  /* ---------- 确认卡 ---------- */
+  .confirm{width:100%;max-width:400px;background:var(--card);border:1px solid var(--hair2);border-radius:16px;
+    box-shadow:var(--shadow);padding:18px;margin-top:12px}
+  .confirm h3{margin:0;font-size:14px;font-weight:650}
+  .confirm p{margin:8px 0 0;font-size:11.5px;color:var(--text2);line-height:1.6}
+  .confirm .obj{display:flex;align-items:center;gap:9px;margin-top:10px;padding:8px 10px;border:1px solid var(--hair2);
+    border-radius:9px;background:var(--card2);font-size:11.5px}
+  .confirm .thumb{width:34px;height:26px;border-radius:5px;background:linear-gradient(135deg,#7d8b99,#5c6874);flex:none}
+  .confirm .foot{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+  .btn{height:28px;padding:0 12px;border-radius:8px;border:1px solid var(--hair);background:var(--card);
+    font-family:inherit;font-size:11.5px;color:var(--text);cursor:pointer}
+  .btn:hover{background:var(--card2)}
+  .btn.dgr{background:var(--danger);border-color:var(--danger);color:#fff;font-weight:600}
+
+  /* ---------- 对照表 ---------- */
+  .tbl{width:100%;border-collapse:collapse;font-size:11px}
+  .tbl th{font-size:10px;color:var(--text3);font-weight:600;text-align:left;padding:7px 8px;border-bottom:1px solid var(--hair)}
+  .tbl td{padding:7px 8px;border-bottom:1px solid var(--hair2);vertical-align:top;line-height:1.5}
+  .tbl td b{font-weight:600}
+  .ok{color:var(--ok);font-weight:600}
+  .warn{color:var(--warn);font-weight:600}
+  .dgr{color:var(--danger);font-weight:600}
+  .qlist{margin:0;padding-left:18px;font-size:11.5px;color:var(--text2);line-height:1.75}
+  .qlist b{color:var(--text)}
+  .qlist .opt{display:flex;flex-wrap:wrap;gap:6px;margin:5px 0 2px}
+  .qlist .opt span{background:var(--muted-bg);border-radius:4px;padding:0 5px;font-size:10px;color:var(--text2)}
+  .scope{display:grid;grid-template-columns:repeat(2,1fr);gap:6px 18px;font-size:11px;color:var(--text2);line-height:1.7}
+  .scope code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;color:var(--text);
+    background:var(--muted-bg);border-radius:4px;padding:1px 4px}
+  .foot{margin-top:30px;font-size:10.5px;color:var(--text3);text-align:center}
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="head">
+    <div>
+      <h1>M7 · 侧栏文件数 / 文件夹右键 / 查看器删除</h1>
+      <p>设计稿（先评审再开工）。三块改动：①侧栏每行显示文件数 ②文件夹右键菜单按「索引 / 文件」两种模式分流，补删除与关闭文件夹 ③查看器加删除文件入口。</p>
+    </div>
+    <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px">
+      <span class="tag">● 设计稿 · 黄色标记为待确认</span>
+      <div class="switcher">
+        <button onclick="setTheme('light')" aria-pressed="true">亮色</button>
+        <button onclick="setTheme('dark')" aria-pressed="false">暗色</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid">
+
+    <!-- ================= 1. 侧栏计数 ================= -->
+    <div class="card">
+      <h2>① 侧栏 · 每行文件数</h2>
+      <p class="desc">行尾统一给「文件数」。索引行数来自库；文件行数来自扫描。右侧标记对应下方注释。</p>
+
+      <div class="two">
+      <div class="side">
+        <div class="grp"><span>关注文件夹</span><b>5 · 共 1,768</b></div>
+
+        <div class="frow sel">
+          <span class="chev">▾</span>
+          <span class="fi"><svg viewBox="0 0 16 14"><path d="M1 3.2h5l1.2 1.6H15V13H1z"/></svg></span>
+          <span class="nm">Pictures</span>
+          <span class="tag ix">索引</span>
+          <span class="cnt">1,204</span>
+          <span class="mark m1">1</span>
+        </div>
+
+        <div class="frow ind1">
+          <span class="chev">▾</span>
+          <span class="fi"><svg viewBox="0 0 16 14"><path d="M1 3.2h5l1.2 1.6H15V13H1z"/></svg></span>
+          <span class="nm">2024</span>
+          <span class="cnt">328</span>
+        </div>
+        <div class="frow ind1">
+          <span class="chev"></span>
+          <span class="fi"><svg viewBox="0 0 16 14"><path d="M1 3.2h5l1.2 1.6H15V13H1z"/></svg></span>
+          <span class="nm">2025</span>
+          <span class="cnt zero">0</span>
+          <span class="mark m2">2</span>
+        </div>
+
+        <div class="frow ind1">
+          <span class="chev">▸</span>
+          <span class="fi"><svg viewBox="0 0 16 14"><path d="M1 3.2h5l1.2 1.6H15V13H1z"/></svg></span>
+          <span class="nm">Expansion / 2026</span>
+          <span class="tag fs">文件</span>
+          <span class="cnt">147</span>
+          <span class="mark m3">3</span>
+        </div>
+        <div class="frow ind2">
+          <span class="chev"></span>
+          <span class="fi"><svg viewBox="0 0 16 14"><path d="M1 3.2h5l1.2 1.6H15V13H1z"/></svg></span>
+          <span class="nm">2026-06</span>
+          <span class="cnt">89</span>
+        </div>
+        <div class="frow ind2">
+          <span class="chev"></span>
+          <span class="fi"><svg viewBox="0 0 16 14"><path d="M1 3.2h5l1.2 1.6H15V13H1z"/></svg></span>
+          <span class="nm">2026-07</span>
+          <span class="cnt pending" title="进入后统计">…</span>
+          <span class="mark m4" style="position:absolute;right:-6px;top:7px">4</span>
+        </div>
+
+        <div class="frow off ind1">
+          <span class="chev"></span>
+          <span class="fi"><svg viewBox="0 0 16 14"><path d="M1 3.2h5l1.2 1.6H15V13H1z"/></svg></span>
+          <span class="nm">Backup（离线）</span>
+          <span class="cnt">536</span>
+          <span class="mark m5" style="position:absolute;right:-6px;top:7px">5</span>
+        </div>
+      </div>
+
+      <ol class="notes">
+        <li><b>① 统一在行尾</b>：顺序固定「标签 → 计数 → 状态点」，不让计数和标签抢位。索引行 = 该目录已索引张数（现状）。</li>
+        <li><b>② 0 不画</b>：空目录不显示「0」，与现状一致（避免满屏 0）。</li>
+        <li><b>③ 文件行</b>：直读目录扫描完成后显示磁盘实际文件数；未进入过的目录显示灰色「…」，悬停「进入后统计」，不假装有数。</li>
+        <li><b>④ 不猜数</b>：没扫描过的子目录显示灰色「…」（悬停「进入后统计」）；直读根未进入时也不画库里残留的旧计数，避免一个目录两个数。</li>
+        <li><b>⑤ 离线行</b>：灰化但保留最后已知计数，外加断开角标；进入时提示盘不在。</li>
+        <li>组头补一行汇总：<b>「关注文件夹 5 · 共 1,768」</b>（数字随筛选不变，永远是全库口径）。</li>
+      </ol>
+      </div>
+    </div>
+
+    <!-- ================= 2. 右键菜单 ================= -->
+    <div class="card">
+      <h2>② 文件夹右键 · 按模式分流</h2>
+      <p class="desc">三种行三张菜单。共同项在最上；危险动作用红色且一律二次确认；索引项只在索引行出现，文件行只在「转为索引」时出现索引能力。</p>
+
+      <div class="cols">
+        <!-- A 索引根 -->
+        <div>
+          <div style="font-size:10.5px;color:var(--text2);margin:0 0 7px">A · 索引行（关注根）</div>
+          <div class="menu">
+            <div class="mi">在访达中显示<span class="k">⌘↩</span></div>
+            <div class="mi">刷新索引<span class="k">⌘R</span></div>
+            <div class="sep"></div>
+            <div class="lab">索引</div>
+            <div class="mi">重建索引…</div>
+            <div class="mi">暂停索引</div>
+            <div class="mi dgr">清空索引…</div>
+            <div class="sep"></div>
+            <div class="lab">文件夹</div>
+            <div class="mi">关闭关注文件夹（保留索引）</div>
+            <div class="mi dgr">从图库移除（删索引，不删文件）…</div>
+          </div>
+          <ol class="notes">
+            <li>「关闭」只收起侧栏、停监视，索引保留，重新添加同一目录秒开（现状）。</li>
+            <li>「移除」= 删索引 + 移出库，<b>不碰原文件</b>；与索引管理页同一确认卡（现状）。</li>
+            <li>新增「重建 / 暂停 / 清空」——把索引管理页的三个入口带到行上，省一次跳转。</li>
+          </ol>
+        </div>
+
+        <!-- B 索引子 -->
+        <div>
+          <div style="font-size:10.5px;color:var(--text2);margin:0 0 7px">B · 索引行（子目录）</div>
+          <div class="menu">
+            <div class="mi">在访达中显示<span class="k">⌘↩</span></div>
+            <div class="mi">刷新此文件夹</div>
+            <div class="sep"></div>
+            <div class="lab">文件夹</div>
+            <div class="mi">关闭此文件夹（不再显示）</div>
+          </div>
+          <ol class="notes">
+            <li>子目录<b>没有</b>「保留索引的关闭」与「从图库移除」——作用范围不同，防止在错误层级执行危险动作（现状 + 测试锁定）。</li>
+            <li>「关闭此文件夹」= 加排除规则 + 删该子树索引；恢复入口在 <b>索引管理 › 排除项</b>。</li>
+            <li>索引项对子目录一律隐藏（子目录没有独立任务）。</li>
+          </ol>
+        </div>
+
+        <!-- C 文件行 -->
+        <div>
+          <div style="font-size:10.5px;color:var(--text2);margin:0 0 7px">C · 文件行（直读，新）</div>
+          <div class="menu">
+            <div class="mi">在访达中显示<span class="k">⌘↩</span></div>
+            <div class="mi">重新扫描<span class="k">⌘R</span></div>
+            <div class="sep"></div>
+            <div class="lab">索引</div>
+            <div class="mi">为此文件夹建立索引… <span class="new">新</span></div>
+            <div class="sep"></div>
+            <div class="lab">文件夹</div>
+            <div class="mi">关闭此文件夹（停止直读） <span class="new">新</span></div>
+            <div class="mi dgr">删除文件夹… <span class="ask">待确认</span></div>
+          </div>
+          <ol class="notes">
+            <li>文件行<b>不显示</b>"清空/重建索引"——它没有索引；只给「建立索引…」，建完转成索引行（这是"索引相关的内容"的落点）。</li>
+            <li>「关闭此文件夹」= 停止直读、收起侧栏条目，<b>不删文件、不写排除项</b>；再次添加目录即可回来。</li>
+            <li>「删除文件夹…」是<b>待确认项</b>：是否允许把整个文件夹移到废纸篓？默认建议不做——目录级删除风险大，只保留"关闭"。</li>
+          </ol>
+        </div>
+      </div>
+
+      <table class="tbl" style="margin-top:14px">
+        <thead><tr><th style="width:26%">动作</th><th style="width:24%">索引行</th><th style="width:24%">文件行</th><th>后果</th></tr></thead>
+        <tbody>
+          <tr><td><b>关闭此文件夹</b></td><td>保留索引（根）/ 加排除（子）</td><td class="ok">停止直读、仅收起</td><td>可恢复；原文件不动</td></tr>
+          <tr><td><b>建立索引</b></td><td>—（已是索引）</td><td class="ok">转为索引模式</td><td>建索引后可检索；不移动文件</td></tr>
+          <tr><td><b>删除文件夹</b></td><td class="warn">不提供（用"从图库移除"）</td><td class="warn">待确认</td><td>默认不提供磁盘删除</td></tr>
+          <tr><td><b>删除照片</b></td><td colspan="2">只在查看器 / 网格右键提供</td><td>移到废纸篓，可恢复</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- ================= 3. 查看器删除 ================= -->
+    <div class="card full">
+      <h2>③ 查看器 · 删除文件</h2>
+      <p class="desc">顶栏加一个明确的「删除」入口（图标 + 文字），不藏在菜单里；点击弹现有移入废纸篓确认卡，键盘 <b>⌫</b> 同效，底栏常驻提示。</p>
+
+      <div style="display:grid;grid-template-columns:1.4fr .9fr;gap:20px;align-items:start">
+        <div class="stage">
+          <div class="vtop">
+            <span class="pill">← 返回</span>
+            <span class="pill">♡ 收藏</span>
+            <span class="pill">▤ 位置</span>
+            <span class="pill">⇆ 比较</span>
+            <span class="vg"><span class="on">适合</span><span>100%</span><span>−</span><span>+</span></span>
+            <span>IMG_0042.HEIC</span>
+            <span class="sp"></span>
+            <span class="del"><svg viewBox="0 0 16 16"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/></svg>删除</span>
+            <span class="pill">ⓘ 照片信息</span>
+          </div>
+          <div class="vimg"></div>
+          <div class="vbot">
+            <span>IMG_0042.HEIC</span><span>4032 × 3024</span><span>第 12 / 147 张</span>
+            <span class="hot">⌫ 移到废纸篓</span><span>← → 切换</span><span>I 信息</span>
+          </div>
+        </div>
+
+        <div>
+          <div class="confirm">
+            <h3>删除这张照片？</h3>
+            <p>文件会移到系统废纸篓，可从废纸篓恢复；索引、标签与相册归属同时清除。</p>
+            <div class="obj"><span class="thumb"></span><div><div style="font-weight:600">IMG_0042.HEIC</div>
+              <div style="font-size:10.5px;color:var(--text3)">147 张中的第 12 张 · 4.2 MB</div></div></div>
+            <div class="foot">
+              <button class="btn">取消</button>
+              <button class="btn dgr">移到废纸篓</button>
+            </div>
+          </div>
+          <ol class="notes">
+            <li>入口固定出现在顶栏右侧（信息按钮左边），<b>图标 + 12px 文字</b>，不只靠图标。</li>
+            <li>键盘 <b>Delete</b> 与点击同路径；确认卡沿用现有实现（预览缩略图 + 张数 + 可恢复说明）。</li>
+            <li>删除后自动跳到下一张，最后一张则停在新的末张；相册/标签同步变化。</li>
+            <li>文件（直读）模式的照片同样可删——删除的是磁盘原文件，走同一废纸篓流程。</li>
+            <li>不提供「彻底删除」；没有二次确认之外的额外步骤。</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= 待确认 & 影响范围 ================= -->
+    <div class="card full">
+      <h2>④ 开工前需要你拍板的三件事</h2>
+      <ol class="qlist">
+        <li><b>「右键删除」删的是什么？</b>
+          <span class="opt"><span>A 照片文件（移废纸篓）</span><span>B 侧栏文件夹（仅移除）</span><span>C 索引（清空/删除索引）</span></span><br>
+          我按 <b>A + B</b> 设计：侧栏菜单负责"收起/移除"，照片删除在查看器与网格右键；C 走索引管理页。</li>
+        <li><b>「关闭文件夹」用在文件行上的语义？</b>
+          <span class="opt"><span>A 停止直读、仅收起（推荐）</span><span>B 加排除、不再显示</span></span><br>
+          索引行两者都有（关闭保留索引 / 移除删索引）；文件行没有索引，我按 A 设计，且不写排除项。</li>
+        <li><b>文件行要不要「建立索引」？</b>
+          <span class="opt"><span>A 要（本次做）</span><span>B 先不做，只加关闭</span></span><br>
+          这是"索引相关的内容"的落点；需要新增 <code>enqueue_scan(index=true)</code> 的入口，工作量约半天。</li>
+      </ol>
+
+      <h2 style="margin-top:18px">改动影响范围（实现时）</h2>
+      <div class="scope">
+        <div>侧栏计数：<code>sidebar.rs</code> 行尾布局 + <code>FolderRowView.count</code> 直读行回填；直读未扫描显示占位</div>
+        <div>右键菜单：<code>app.rs</code> 菜单分支按 <code>row.direct</code> 分流；<code>folder_ctx_items</code> 扩为按模式</div>
+        <div>关闭文件夹：<code>close_root_and_cancel</code> / <code>exclude_folder</code> / 直读新增清理路径 + toast 文案</div>
+        <div>查看器删除：<code>viewer.rs</code> 顶栏按钮 + 快捷键分派；复用 <code>open_trash_confirm</code></div>
+        <div>测试：<code>folder_context_menu_splits_root_and_child_actions</code> 扩三态；查看器删除回归（点击 → 确认 → 废纸篓）</div>
+        <div>文档：<code>docs/30</code> §8.3 新增一行 M7-EXT-06（侧栏计数/菜单/删除）</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="foot">OpenPicasa · M7 设计稿 · 打开方式：浏览器直接打开本文件；暗色切换在右上角</div>
+</div>
+
+<script>
+  function setTheme(t){
+    document.documentElement.dataset.theme = t;
+    document.querySelectorAll('.switcher button').forEach((b,i)=>b.setAttribute('aria-pressed', String((i===0&&t==='light')||(i===1&&t==='dark'))));
+  }
+</script>
+</body>
+</html>

@@ -99,6 +99,7 @@ impl FolderNode {
             collapsed: self.collapsed,
             depth: self.depth,
             direct: false,
+            count_known: true,
         });
         if !self.collapsed {
             for c in &self.children {
@@ -125,6 +126,10 @@ pub struct FolderRowView {
     /// 点行名 = 进入该目录浏览（后台扫描），点箭头 = 列/收起 FS 子目录，
     /// **不**走 DB 的展开状态与 `folder_id`。
     pub direct: bool,
+    /// 这一行的文件数是否已统计（直读行未扫描时为 false，左栏画「…」占位）。
+    ///
+    /// 索引行的计数来自 `folders` 表，恒为 true。
+    pub count_known: bool,
 }
 
 /// 库会话。

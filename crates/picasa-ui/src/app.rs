@@ -161,6 +161,8 @@ fn set_tree_counts(
         .copied()
         .unwrap_or(0);
     node.photo_count = total.saturating_add(own);
+    // 收尾口径是整棵树的真数：此后左栏可以把它当「已知」，不再画「…」占位。
+    node.count_known = true;
     node.photo_count
 }
 
@@ -5197,6 +5199,18 @@ impl OpenPicasaApp {
                     self.close_viewer();
                 }
                 // M6 P1 S8：中缝同步锁。只在会话内保留，不落偏好（用户裁决）。
+                Some(ViewerAction::Delete) => {
+                    // M7：顶栏删除按钮 = ⌫ 的同一条路（确认张数与执行集合同源）。
+                    let visible = self
+                        .viewer
+                        .as_ref()
+                        .and_then(|v| self.lib.photos.get(v.index))
+                        .map(|p| p.id);
+                    let scope = viewer_scope(&self.lib.selection_ids(), visible);
+                    if !scope.is_empty() {
+                        self.open_trash_confirm(scope, true);
+                    }
+                }
                 Some(ViewerAction::ToggleCompareSync) => {
                     if let Some(v) = self.viewer.as_mut() {
                         v.compare_sync = !v.compare_sync;
@@ -5798,10 +5812,48 @@ impl OpenPicasaApp {
                                 .root_paths()
                                 .iter()
                                 .any(|r| r.to_string_lossy().as_ref() == path.as_str());
+                            // 直读行（文件模式）的菜单是另一套：不能「关闭此文件夹=
+                            // 写排除规则」，也不能删索引——用户 2026-12-14 拍板：
+                            // 直读文件夹只提供「从侧栏移除（不删文件）」与「收起」。
+                            let direct_root = self.find_direct_root_for(&path);
+                            let kind = if direct_root.as_deref() == Some(path.as_str()) {
+                                FolderCtxKind::DirectRoot
+                            } else if direct_root.is_some() {
+                                FolderCtxKind::DirectChild
+                            } else if is_root {
+                                FolderCtxKind::IndexRoot
+                            } else {
+                                FolderCtxKind::IndexChild
+                            };
 
                             ui.separator();
 
-                            if is_root {
+                            if matches!(kind, FolderCtxKind::DirectRoot) {
+                                // 直读根：仅从侧栏移除，不删文件、索引与缩略图原样保留。
+                                if ui
+                                    .add(egui::Button::new("从侧栏移除（不删文件）").frame(false))
+                                    .clicked()
+                                {
+                                    self.close_root_and_cancel(std::path::Path::new(&path));
+                                    self.board.forget(&path);
+                                    self.viewer = None;
+                                    self.restore_scroll = Some(0.0);
+                                    self.lib.toast = Some((
+                                        "已从侧栏移除（不删文件，索引保留）".into(),
+                                        3.0,
+                                    ));
+                                    close = true;
+                                }
+                            } else if matches!(kind, FolderCtxKind::DirectChild) {
+                                // 直读子目录：仅收起（不写排除规则、不动索引）。
+                                if ui
+                                    .add(egui::Button::new("收起此文件夹").frame(false))
+                                    .clicked()
+                                {
+                                    self.expand_direct_node(&path);
+                                    close = true;
+                                }
+                            } else if matches!(kind, FolderCtxKind::IndexRoot) {
                                 // 根本身：「关闭」保留索引（可秒开），「移除」删索引
                                 if ui
                                     .add(
@@ -8135,13 +8187,29 @@ pub fn error_banner_visible(viewer_open: bool, last_error: Option<&str>) -> bool
 /// 根上**不能**有「关闭此文件夹（不再显示）」，子文件夹上**不能**有
 /// 「关闭关注文件夹（保留索引）」与「从图库移除」——两条路径的作用范围不同，
 /// 混在一起就会让用户在错误的层级执行危险动作。
-pub fn folder_ctx_items(is_root: bool) -> Vec<&'static str> {
+/// 右键菜单面对的文件夹行类型（决定菜单项集合）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FolderCtxKind {
+    /// 关注根（索引行）：可关闭（保留索引）或移除（删索引不删文件）。
+    IndexRoot,
+    /// 索引子文件夹：关闭 = 写排除规则。
+    IndexChild,
+    /// 直读根（文件行）：仅从侧栏移除，不删文件。
+    DirectRoot,
+    /// 直读子文件夹：仅收起。
+    DirectChild,
+}
+
+pub fn folder_ctx_items(kind: FolderCtxKind) -> Vec<&'static str> {
     let mut items = vec![crate::index_mgr::reveal_label(), "刷新此文件夹"];
-    if is_root {
-        items.push("关闭关注文件夹（保留索引）");
-        items.push(crate::copy_text::REMOVE_ROOT_LABEL);
-    } else {
-        items.push("关闭此文件夹（不再显示）");
+    match kind {
+        FolderCtxKind::IndexRoot => {
+            items.push("关闭关注文件夹（保留索引）");
+            items.push(crate::copy_text::REMOVE_ROOT_LABEL);
+        }
+        FolderCtxKind::IndexChild => items.push("关闭此文件夹（不再显示）"),
+        FolderCtxKind::DirectRoot => items.push("从侧栏移除（不删文件）"),
+        FolderCtxKind::DirectChild => items.push("收起此文件夹"),
     }
     items
 }
@@ -8349,7 +8417,9 @@ mod m5_chrome_tests {
 
 #[cfg(test)]
 mod m5r5_tests {
-    use super::{error_banner_visible, folder_ctx_items, library_scope, viewer_scope};
+    use super::{
+        error_banner_visible, folder_ctx_items, library_scope, viewer_scope, FolderCtxKind,
+    };
 
     /// `AC-SH-ERROR`：`last_error` 有值 → 图库可见可关；查看器内不叠加。
     #[test]
@@ -8368,7 +8438,7 @@ mod m5r5_tests {
     /// `AC-SB-ROOTCTX`：根与子文件夹的右键项是**两套**，不能混。
     #[test]
     fn folder_context_menu_splits_root_and_child_actions() {
-        let root = folder_ctx_items(true);
+        let root = folder_ctx_items(FolderCtxKind::IndexRoot);
         assert!(root.contains(&crate::index_mgr::reveal_label()), "{root:?}");
         assert!(root.contains(&"刷新此文件夹"), "{root:?}");
         assert!(
@@ -8386,7 +8456,7 @@ mod m5r5_tests {
             "根上不该出现子文件夹的那条关闭：{root:?}"
         );
 
-        let child = folder_ctx_items(false);
+        let child = folder_ctx_items(FolderCtxKind::IndexChild);
         assert!(
             child.contains(&crate::index_mgr::reveal_label()),
             "{child:?}"
@@ -8406,6 +8476,27 @@ mod m5r5_tests {
         );
         // 两条路径的文案必须能区分「保留索引」与「不再显示」
         assert_ne!(root[2], child[2]);
+    }
+
+    /// 直读行（文件模式）的右键菜单只有两条：从侧栏移除（不删文件）/ 收起。
+    /// 用户 2026-12-14 拍板：不写排除规则、不删索引、不删文件。
+    #[test]
+    fn direct_folder_menu_never_mentions_index_or_exclusion() {
+        let root = folder_ctx_items(FolderCtxKind::DirectRoot);
+        assert!(root.contains(&crate::index_mgr::reveal_label()), "{root:?}");
+        assert!(root.contains(&"刷新此文件夹"), "{root:?}");
+        assert!(root.contains(&"从侧栏移除（不删文件）"), "{root:?}");
+        assert!(
+            !root.iter().any(|i| i.contains("关闭关注文件夹") || i.contains("删索引")),
+            "直读根不该出现索引语义：{root:?}"
+        );
+
+        let child = folder_ctx_items(FolderCtxKind::DirectChild);
+        assert!(child.contains(&"收起此文件夹"), "{child:?}");
+        assert!(
+            !child.iter().any(|i| i.contains("排除") || i.contains("关闭此文件夹")),
+            "直读子目录只收起，不写排除规则：{child:?}"
+        );
     }
 
     /// `AC-FS-CONFIRM` / `M5-FS-01` / `M5-VW-15`：废纸篓确认集合 = 执行集合。

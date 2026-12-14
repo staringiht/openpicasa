@@ -1182,6 +1182,7 @@ fn merge_direct_tree(
         let mut root = base.clone();
         root.direct = true;
         root.count = tree.photo_count;
+        root.count_known = tree.count_known;
         root.has_children = direct_has_children(tree);
         root.collapsed = !tree.expanded;
         out.push(root);
@@ -1232,6 +1233,7 @@ fn push_direct_rows(
         collapsed: !node.expanded,
         depth,
         direct: true,
+        count_known: node.count_known,
     });
     if node.expanded
         && let Some(children) = &node.children
@@ -1654,9 +1656,18 @@ fn render_tree_rows(
                 // 进直读后计数按 FS 实际扫描结果盖上去，所以这里先不显示，
                 // 免得同一个目录在两种模式下报两个数。
                 let stale_direct = !row.direct && ctx.direct_roots.contains(&row.path);
+                // 直读行还没统计过（`count_known == false`）时画「…」占位：
+                // 与「真的 0 张」分开，避免把一个正在扫描的目录读成空目录。
+                let pending_count = row.direct && !row.count_known && row.count == 0;
                 let mut count_w = 0.0;
-                if row.count > 0 && !stale_direct {
-                    let text = row.count.to_string();
+                let count_text = if pending_count {
+                    Some("…".to_string())
+                } else if row.count > 0 && !stale_direct {
+                    Some(row.count.to_string())
+                } else {
+                    None
+                };
+                if let Some(text) = count_text {
                     count_w = painter
                         .layout_no_wrap(text.clone(), count_font.clone(), t.sidebar_section_text)
                         .size()
@@ -2109,6 +2120,7 @@ mod imported_index_tests {
             collapsed: false,
             depth: 1,
             direct: false,
+            count_known: true,
         }
     }
 
@@ -2305,6 +2317,7 @@ mod direct_merge_tests {
             collapsed: false,
             depth,
             direct: false,
+            count_known: true,
         }
     }
 

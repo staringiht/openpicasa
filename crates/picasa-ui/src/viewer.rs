@@ -296,11 +296,11 @@ const ZOOM_PILL_H: f32 = 34.0;
 const ZOOM_PILL_CELL: f32 = 30.0;
 const ZOOM_PILL_READ: f32 = 52.0;
 
-/// 顶栏左簇四个图标按钮：返回 / 收藏 / 显示位置 / 比较（原型 `.vtop .vtbtn` 26×24）。
-pub fn topbar_left_rects(top: Rect) -> [Rect; 4] {
+/// 顶栏左簇五个图标按钮：返回 / 收藏 / 显示位置 / 比较 / 删除（原型 `.vtop .vtbtn` 26×24）。
+pub fn topbar_left_rects(top: Rect) -> [Rect; 5] {
     let y = topbar_ctrl_top(top, TB_BTN_H);
     let mut x = top.left() + TB_PAD;
-    let mut out = [Rect::ZERO; 4];
+    let mut out = [Rect::ZERO; 5];
     for slot in out.iter_mut() {
         *slot = Rect::from_min_size(pos2(x, y), vec2(TB_BTN_W, TB_BTN_H));
         x += TB_BTN_W + TB_BTN_GAP;
@@ -328,7 +328,7 @@ pub fn info_toggle_rect(top: Rect) -> Rect {
 /// 顶栏文件名槽位：右对齐到信息按钮左侧，最多 `TB_NAME_MAX` 宽。
 pub fn filename_slot_rect(top: Rect) -> Rect {
     let info = info_toggle_rect(top);
-    let left_limit = topbar_left_rects(top)[3].right() + 24.0;
+    let left_limit = topbar_left_rects(top)[4].right() + 24.0;
     let right = info.left() - TB_NAME_GAP;
     let w = (right - left_limit).clamp(0.0, TB_NAME_MAX);
     Rect::from_min_size(pos2(right - w, top.top()), vec2(w, top.height()))
@@ -765,6 +765,8 @@ pub enum ViewerAction {
     ZoomActual,
     /// M6 P1 S8：并排比较的缩放/平移是否同步（点中缝圆钮切换）。
     ToggleCompareSync,
+    /// M7：移到废纸篓（顶栏按钮；与 ⌫ 走同一套确认与执行集合）。
+    Delete,
     /// M6 P1 S14：幻灯片暂停/继续。
     ToggleSlideshowPause,
     /// M6 P1 S14：退出幻灯片（Esc 或 HUD ✕），回到进入前的网格。
@@ -1620,7 +1622,7 @@ fn draw_topbar(
     };
 
     // 原型 `.vtop` 左簇：返回 / 收藏 / 显示位置 / 比较（26×24，圆角 6）。
-    let [back, fav, reveal, compare] = topbar_left_rects(top);
+    let [back, fav, reveal, compare, delete] = topbar_left_rects(top);
     let icon_btn = |id: &str,
                     rect: Rect,
                     icon: Icon,
@@ -1672,6 +1674,11 @@ fn draw_topbar(
         "并排比较 · C",
     ) {
         *action = Some(ViewerAction::ToggleCompare);
+    }
+
+    // 删除（原型顶栏「🗑」）：与 ⌫ 完全同一条确认流程，只是多一个看得见的按钮。
+    if icon_btn("viewer-delete", delete, Icon::Trash, fg, "移到废纸篓 · ⌫") {
+        *action = Some(ViewerAction::Delete);
     }
 
     // 文件名：右对齐到信息按钮左侧（原型 `.vname` 11.5px，压不到信息/宽按钮）。
@@ -3536,7 +3543,7 @@ mod tests {
     #[test]
     fn reveal_button_is_icon_only_and_compact() {
         let lay = layout(stage_rect(), true, false, false);
-        let [_, heart, reveal, _] = topbar_left_rects(lay.top);
+        let [_, heart, reveal, ..] = topbar_left_rects(lay.top);
         assert!(
             (reveal.width() - heart.width()).abs() < 0.01,
             "四个图标钮应等宽：reveal={reveal:?} heart={heart:?}"

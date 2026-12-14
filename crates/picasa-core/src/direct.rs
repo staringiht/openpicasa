@@ -121,6 +121,11 @@ pub struct DirectTreeNode {
     pub expanded: bool,
     /// 该目录（含子树）里本次扫描到的图片数。流式扫描过程中会持续增长。
     pub photo_count: u32,
+    /// 这个计数是不是**已知**的（扫描收尾 / 后台列子目录时是真数，刚建出来是未知）。
+    ///
+    /// 左栏直读行用它区分「真的 0 张」与「还没统计」：未知画「…」占位，
+    /// 免得把一个正在扫描的目录读成空目录（用户 2026-12-14 要求侧栏显示文件数）。
+    pub count_known: bool,
 }
 
 impl DirectTreeNode {
@@ -133,6 +138,7 @@ impl DirectTreeNode {
             children: None,
             expanded: false,
             photo_count: 0,
+            count_known: false,
         }
     }
 
@@ -151,6 +157,7 @@ impl DirectTreeNode {
                         self.depth + 1,
                     );
                     n.photo_count = count;
+                    n.count_known = true;
                     n
                 })
                 .collect(),
@@ -776,4 +783,26 @@ mod integration_tests {
         let names: Vec<_> = rows.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, vec!["a.png", "b.jpg", "c.heic"]);
     }
+
+
+#[cfg(test)]
+mod count_known_tests {
+    use super::DirectTreeNode;
+
+    /// 刚建出来的节点计数未知（左栏画「…」），列过子目录后是真数。
+    #[test]
+    fn counts_are_unknown_until_listed() {
+        let mut n = DirectTreeNode::new("/tmp/a", "a", 0);
+        assert!(!n.count_known, "新节点计数未知");
+        n.set_children(vec![
+            ("b".to_string(), std::path::PathBuf::from("/tmp/a/b"), 7),
+            ("c".to_string(), std::path::PathBuf::from("/tmp/a/c"), 0),
+        ]);
+        assert!(!n.count_known, "父节点自己的计数仍未统计（要等扫描收尾）");
+        let kids = n.children.as_ref().unwrap();
+        assert!(kids.iter().all(|k| k.count_known), "子节点计数也是真数");
+        assert_eq!(kids[0].photo_count, 7);
+        assert_eq!(kids[1].photo_count, 0, "0 张也是已知的 0");
+    }
+}
 }
