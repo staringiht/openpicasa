@@ -1429,6 +1429,24 @@ struct TreeSlot<'a> {
     max_h: f32,
 }
 
+/// 某一行是否为「当前」行（纯函数，可单测）。
+///
+/// 直读与索引是两套互斥的状态：直读进行中时索引行一律不高亮，否则
+/// 「直读根 + 旧索引视图」会同时亮两行（用户实机：两个目录被同时选中）。
+pub(crate) fn tree_row_active(
+    direct: bool,
+    direct_current: Option<&str>,
+    path: &str,
+    folder_id: Option<i64>,
+    active: Option<i64>,
+) -> bool {
+    if direct {
+        direct_current.is_some_and(|p| p == path)
+    } else {
+        direct_current.is_none() && active.is_some() && active == folder_id
+    }
+}
+
 /// 一组文件夹行（本机树 / 导入来源树共用同一套绘制与交互，IDX-21 ②）。
 ///
 /// `marks` 控制「导入的索引」专用的视觉标记（导入角标 / 离线置灰 / 本机已有），
@@ -1459,11 +1477,15 @@ fn render_tree_rows(
                 // 直读行（读磁盘）没有 `folder_id`，按路径与照片区当前目录比对；
                 // 索引行仍按 folder_id。两套状态不能混用：直读时 `lib.view`
                 // 可能还停在某个索引视图上，用 folder_id 会错亮一行。
-                let active = if row.direct {
-                    ctx.direct_current.is_some_and(|p| p == row.path)
-                } else {
-                    active.is_some() && active == row.folder_id
-                };
+                // 反过来也一样：直读进行中时索引行一律不高亮——否则「直读根 +
+                // 旧索引视图」会同时亮两行（用户实机：两个目录被同时选中）。
+                let active = tree_row_active(
+                    row.direct,
+                    ctx.direct_current,
+                    &row.path,
+                    row.folder_id,
+                    active,
+                );
                 let (rect, resp) =
                     ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
                 let painter = ui.painter_at(rect);
@@ -2400,5 +2422,27 @@ mod direct_merge_tests {
         // FS 子目录再下一级
         assert_eq!(merged[2].depth, 2);
         assert!(merged[2].direct);
+    }
+}
+
+#[cfg(test)]
+mod active_row_tests {
+    use super::tree_row_active;
+
+    /// 直读进行中：直读行亮，索引行不亮（只能有一行）。
+    #[test]
+    fn direct_and_index_rows_never_both_light() {
+        let direct = tree_row_active(true, Some("/a"), "/a", None, Some(7));
+        let indexed = tree_row_active(false, Some("/a"), "/a", Some(7), Some(7));
+        assert!(direct, "直读根应高亮");
+        assert!(!indexed, "直读进行中索引行不得同时高亮");
+    }
+
+    /// 非直读：按 folder_id 命中，路径不参与。
+    #[test]
+    fn index_row_lights_by_folder_id_only_when_not_direct() {
+        assert!(tree_row_active(false, None, "/a", Some(7), Some(7)));
+        assert!(!tree_row_active(false, None, "/a", Some(8), Some(7)));
+        assert!(!tree_row_active(true, None, "/a", None, None));
     }
 }
