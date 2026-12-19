@@ -3053,6 +3053,7 @@ mod tests {
             starred: id % 2 == 0,
             rating: 0,
             flag: false,
+            format: 0,
         }
     }
 

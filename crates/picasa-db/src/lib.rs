@@ -108,6 +108,11 @@ pub struct Db {
     has_starred_col: bool,
     /// v11 的 `rating` / `flag` 是否在（迁移失败回退的旧库没有）。
     has_rating_col: bool,
+    /// v6（m3_scale_realtime_formats）的 `photos.format` 是否在。
+    ///
+    /// M7.1 列表现需要每行的格式（类型列 + 按格式排序）。迁移失败回退到更旧的
+    /// schema 时没有这一列，查询退回常量 0，不让整个列表崩掉。
+    has_format_col: bool,
     /// v9 身份骨架表是否可用（标记守恒，见 `identity.rs`）。
     ///
     /// 探测 `photo_identities` 表而不是看 `schema_version()`：迁移失败回滚后版本号
@@ -153,6 +158,7 @@ impl Db {
             has_eff_col: false,
             has_starred_col: false,
             has_rating_col: false,
+            has_format_col: false,
             has_identity: false,
         };
         if report.error.is_none() {
@@ -168,6 +174,7 @@ impl Db {
         db.has_eff_col = Self::detect_eff_col(&db.conn);
         db.has_starred_col = Self::detect_starred_col(&db.conn);
         db.has_rating_col = Self::detect_starred_col_named(&db.conn, "rating");
+        db.has_format_col = Self::detect_starred_col_named(&db.conn, "format");
         db.has_identity = db.table_exists("photo_identities")?;
         let mut report = report;
         report.to = db.schema_version()?;
@@ -185,12 +192,14 @@ impl Db {
             has_eff_col: false,
             has_starred_col: false,
             has_rating_col: false,
+            has_format_col: false,
             has_identity: false,
         };
         db.migrate()?;
         db.has_eff_col = Self::detect_eff_col(&db.conn);
         db.has_starred_col = Self::detect_starred_col(&db.conn);
         db.has_rating_col = Self::detect_starred_col_named(&db.conn, "rating");
+        db.has_format_col = Self::detect_starred_col_named(&db.conn, "format");
         db.has_identity = db.table_exists("photo_identities")?;
         Ok(db)
     }
@@ -259,7 +268,7 @@ impl Db {
             "p.id, p.folder_id, f.path, p.name, p.size_bytes, p.mtime_ns,
              p.width, p.height, p.orientation, p.taken_at, p.taken_at_src,
              p.thumb_state, p.decoder_ver, {} AS eff_taken_at, {},
-             {}",
+             {}, {}",
             self.eff_col(),
             // v7 之前的库（迁移失败回退场景）没有 starred 列：给常量 0，
             // 让降级路径「能用」而不是一点开就 no such column 崩掉。
@@ -273,6 +282,12 @@ impl Db {
                 "COALESCE(p.rating, 0) AS rating, COALESCE(p.flag, 0) AS flag"
             } else {
                 "0 AS rating, 0 AS flag"
+            },
+            // M7.1：列表的类型列 / 按格式排序要 `photos.format`（v6 才有）。
+            if self.has_format_col {
+                "p.format"
+            } else {
+                "0 AS format"
             }
         )
     }
@@ -709,7 +724,7 @@ impl Db {
             SortKey::ModifiedAt => "p.mtime_ns".to_string(),
             SortKey::Size => "p.size_bytes".to_string(),
             // 其余走 OFFSET（见 `range_keyset` 的注释），这里给个不会用到的占位
-            SortKey::Name | SortKey::Dimensions => "p.id".to_string(),
+            SortKey::Name | SortKey::Dimensions | SortKey::Format => "p.id".to_string(),
         }
     }
 
@@ -3356,6 +3371,7 @@ pub(crate) fn map_photo(r: &rusqlite::Row<'_>) -> rusqlite::Result<PhotoRow> {
             .get::<_, Option<i64>>(16)?
             .map(|v| v != 0)
             .unwrap_or(false),
+        format: r.get::<_, Option<i64>>(17)?.unwrap_or(0),
     })
 }
 
@@ -3636,6 +3652,8 @@ pub enum SortKey {
     ModifiedAt,
     Size,
     Dimensions,
+    /// M7.1：照片列表的「类型」列（按 `photos.format` 的码值排序）。
+    Format,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -3680,6 +3698,8 @@ impl SortSpec {
             (SortKey::Dimensions, false) => {
                 "COALESCE(p.width,0)*COALESCE(p.height,0) ASC".to_string()
             }
+            (SortKey::Format, true) => "p.format DESC, p.name_key ASC".to_string(),
+            (SortKey::Format, false) => "p.format ASC, p.name_key ASC".to_string(),
         }
     }
 }

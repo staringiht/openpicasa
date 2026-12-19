@@ -165,6 +165,10 @@ pub struct PhotoRow {
     pub rating: i64,
     /// 旗标（v11）。只存应用库，不写文件。
     pub flag: bool,
+    /// 实际格式码（`photos.format`，`PhotoFormat` 的整数编码；M7.1 列表的类型列）。
+    ///
+    /// 没有这列的老库（迁移失败回退）读出来是 0 = `Unknown`。
+    pub format: i64,
 }
 
 impl PhotoRow {

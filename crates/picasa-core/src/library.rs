@@ -4,7 +4,7 @@
 //! 单次几十毫秒），没有后台线程参与。**简单性优先**——M1 的性能瓶颈在渲染与解码，不在查询。
 
 use crate::{
-    CoreError, Result, Tier, ViewMode,
+    CoreError, ListDensity, Result, Tier, ViewMode,
     paths::{self, AppPaths},
     prefs::Preferences,
     scanner::CoreEvent,
@@ -581,6 +581,15 @@ impl Library {
         }
         self.view_mode = mode;
         self.prefs.view_mode = mode;
+        self.dirty_prefs = true;
+    }
+
+    /// 切换照片列表视图的行密度（M7.1）。只动显示偏好，不重载、不查库。
+    pub fn set_list_density(&mut self, density: ListDensity) {
+        if self.prefs.list_density == density {
+            return;
+        }
+        self.prefs.list_density = density;
         self.dirty_prefs = true;
     }
 
@@ -1335,7 +1344,12 @@ impl Library {
         } else {
             self.sort = SortSpec {
                 key,
-                descending: matches!(key, SortKey::TakenAt | SortKey::ModifiedAt | SortKey::Size),
+                // 换列时的默认方向（M7.1 原型 DEF_DIR）：日期 / 大小 / 尺寸降序，
+                // 名称 / 类型升序。点同一列再翻转。
+                descending: matches!(
+                    key,
+                    SortKey::TakenAt | SortKey::ModifiedAt | SortKey::Size | SortKey::Dimensions
+                ),
             };
         }
         self.prefs.sort = self.sort;

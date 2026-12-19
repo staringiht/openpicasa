@@ -490,6 +490,7 @@ pub fn show(
             SortKey::ModifiedAt => "排序：修改时间",
             SortKey::Size => "排序：文件大小",
             SortKey::Dimensions => "排序：图片尺寸",
+            SortKey::Format => "排序：类型",
         },
         &btn_font,
     );
@@ -833,7 +834,7 @@ fn text_icon_btn(
     resp
 }
 
-/// 排布胶囊：三枚无文字图标（方格 / 纵向瀑布 / 横向瀑布），**白底胶囊 + 软阴影**，
+/// 排布胶囊：三枚无文字图标（方格 / 纵向瀑布 / 照片列表），**白底胶囊 + 软阴影**，
 /// 选中片为**淡橙圆**（定稿效果图采样，`09` §7.2 像素校准）。
 fn draw_layout_pill(
     ui: &mut Ui,
@@ -856,7 +857,7 @@ fn draw_layout_pill(
     let modes = [
         (ViewMode::Grid, Icon::LayoutGrid, "方格"),
         (ViewMode::MasonryV, Icon::LayoutMasonryV, "纵向瀑布"),
-        (ViewMode::MasonryH, Icon::LayoutMasonryH, "横向瀑布"),
+        (ViewMode::List, Icon::ListLines, "照片列表"),
     ];
     for (i, (mode, icon, label)) in modes.iter().enumerate() {
         let piece = Rect::from_min_size(

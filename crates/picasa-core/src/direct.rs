@@ -265,6 +265,14 @@ fn make_row(path: PathBuf, meta: fs::Metadata) -> PhotoRow {
         starred: false,
         rating: 0,
         flag: false,
+        // 直读没有索引库的嗅探结果：按扩展名预填一个候选码（与 v6 迁移预填同一张表），
+        // 够列表的类型列显示；真正的魔数判定仍归索引路径。
+        format: path
+            .extension()
+            .and_then(|e| e.to_str())
+            .and_then(picasa_db::PhotoFormat::from_extension)
+            .map(|f| f.code())
+            .unwrap_or(0),
     }
 }
 

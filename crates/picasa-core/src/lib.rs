@@ -98,21 +98,24 @@ pub enum CoreError {
 
 pub type Result<T> = std::result::Result<T, CoreError>;
 
-/// 栅格视图模式（M3 追加：用户要求的瀑布流支持）。
+/// 视图模式（M3 追加瀑布流；M7.1 把第三枚「横向瀑布流」换成照片列表）。
 ///
 /// - `Grid`：默认等宽等高方格（对齐 Picasa 3.9）。
 /// - `MasonryV`：纵向瀑布流——列宽固定、图片按真实宽高比缩放、放进当前最矮的列。
-/// - `MasonryH`：横向瀑布流——行高固定、图片按真实宽高比缩放、放进当前最窄的行。
+/// - `List`：照片列表——一行一张照片，显示名称 / 类型 / 拍摄日期 / 大小 / 尺寸 / 星标。
 ///
-/// 两种 masonry 都依赖照片的真实宽高比（`photos.width/height`），宽高缺失时按 1:1
-/// 占位，回填后布局自动重排。日期分组头在 masonry 下**不显示**：贪心放置的坐标
-/// 无法与「每组的起始行」对齐（分组头会插在图片流中间，而不是行边界上）。
+/// 纵向瀑布流依赖照片的真实宽高比（`photos.width/height`），宽高缺失时按 1:1
+/// 占位，回填后布局自动重排；日期分组头在瀑布流下**不显示**。
+///
+/// 旧偏好里存过 `MasonryH`（横向瀑布流，M7.1 已移除）：反序列化时按 `List` 读，
+/// 不报错、不丢配置（`#[serde(alias = "MasonryH")]`）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ViewMode {
     #[default]
     Grid,
     MasonryV,
-    MasonryH,
+    #[serde(alias = "MasonryH")]
+    List,
 }
 
 impl ViewMode {
@@ -120,7 +123,36 @@ impl ViewMode {
         match self {
             ViewMode::Grid => "默认视图",
             ViewMode::MasonryV => "纵向瀑布流",
-            ViewMode::MasonryH => "横向瀑布流",
+            ViewMode::List => "照片列表",
+        }
+    }
+}
+
+/// 照片列表视图的行密度（M7.1）：标准 56 px / 紧凑 40 px。
+///
+/// 只是显示偏好，存 `prefs.json` 的 `list_density`；旧偏好里没有这个键时
+/// `#[serde(default)]` 落到 `Std`。序列化成 `"std"` / `"compact"`。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ListDensity {
+    #[default]
+    Std,
+    Compact,
+}
+
+impl ListDensity {
+    pub fn label(self) -> &'static str {
+        match self {
+            ListDensity::Std => "标准",
+            ListDensity::Compact => "紧凑",
+        }
+    }
+
+    /// 行高（逻辑 px）。
+    pub fn row_h(self) -> f32 {
+        match self {
+            ListDensity::Std => 56.0,
+            ListDensity::Compact => 40.0,
         }
     }
 }

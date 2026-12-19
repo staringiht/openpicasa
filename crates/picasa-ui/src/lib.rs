@@ -33,6 +33,7 @@ pub mod import_task;
 pub mod index_mgr;
 pub mod live_photo;
 pub mod index_progress;
+pub mod list;
 pub mod macos;
 pub mod settings;
 pub mod shortcuts;

@@ -340,6 +340,12 @@ pub struct OpenPicasaApp {
     cache: TextureCache,
     /// 栅格布局缓存（C1）：photos 不变时布局一次都不重算
     grid_layout: grid::GridCache,
+    /// M7.1：照片列表视图的游标 / 锚点 / 滚动状态
+    list_state: crate::list::ListState,
+    /// M7.1：照片列表的条目表缓存（photos / 排序 / 密度不变时不重建）
+    list_layout: crate::list::ListLayoutCache,
+    /// M7.1：本帧列表视图的行动作（在卡片内产生、底栏之后统一处理）
+    list_out: Option<crate::list::ListOut>,
     service: ThumbService,
     rx: Receiver<CoreEvent>,
     /// 后台 → UI 的事件发送端。监视器曾经用它转发 `FsChanged`；
@@ -691,6 +697,9 @@ impl OpenPicasaApp {
             theme: Theme::for_appearance(start_appearance),
             cache: TextureCache::new(),
             grid_layout: grid::GridCache::new(),
+            list_state: crate::list::ListState::default(),
+            list_layout: crate::list::ListLayoutCache::default(),
+            list_out: None,
             service,
             rx,
             tx,
@@ -4233,6 +4242,16 @@ impl OpenPicasaApp {
                             self.lib.set_view_mode(mode);
                             // 切布局等于换了一个视图：滚动位置回顶，避免落在空洞处
                             self.restore_scroll = Some(0.0);
+                            // M7.1：进入列表视图时把键盘游标放在第一张选中照片上
+                            if mode == picasa_core::ViewMode::List {
+                                self.list_state.cursor = self
+                                    .lib
+                                    .photos
+                                    .iter()
+                                    .find(|p| self.lib.selection.contains(&p.id))
+                                    .map(|p| p.id);
+                                self.list_state.anchor = self.list_state.cursor;
+                            }
                         }
                         TopbarAction::ToggleSortMenu => {
                             self.sort_menu_open = !self.sort_menu_open;
@@ -4411,33 +4430,60 @@ impl OpenPicasaApp {
                 // 底栏（status）画在这块矩形的底部 32px 内。
                 let card_rect = ui.available_rect_before_wrap();
                 let placeholders = self.ingest_pending();
-                let out = grid::show(
-                    ui,
-                    &self.lib.photos,
-                    &self.lib.selection,
-                    None,
-                    matches!(self.lib.sort.key, SortKey::TakenAt),
-                    self.lib.view_mode,
-                    self.restore_scroll,
-                    anchor,
-                    &db,
-                    &self.service,
-                    &mut self.cache,
-                    &mut self.grid_layout,
-                    &theme,
-                    &snap,
-                    &mut self.atlas,
-                    self.zoom.cell_px(),
-                    self.grid_show_filename,
-                    if self.direct_pending_root.is_some() {
-                        // 直读扫描还没回来：空网格要说「正在读取」，不是「没有照片」。
-                        grid::EmptyReason::Loading
-                    } else {
-                        grid::empty_reason(&self.lib.search, self.lib.filter.as_ref())
-                    },
-                    Metrics::STATUS_H,
-                    placeholders,
-                );
+                self.list_out = None;
+                let out = if self.lib.view_mode == picasa_core::ViewMode::List
+                    && !self.lib.photos.is_empty()
+                {
+                    // M7.1：照片列表视图（一行一张照片）。空库 / 筛选无结果仍回退网格的空态。
+                    let mut lo = crate::list::show(
+                        ui,
+                        &self.lib.photos,
+                        &self.lib.selection,
+                        &self.lib.sort,
+                        self.lib.prefs.list_density,
+                        &mut self.list_state,
+                        self.restore_scroll.take(),
+                        anchor,
+                        &db,
+                        &self.service,
+                        &mut self.cache,
+                        &mut self.list_layout,
+                        &theme,
+                        Metrics::STATUS_H,
+                        self.lib.filter.as_ref(),
+                    );
+                    let g = std::mem::take(&mut lo.grid);
+                    self.list_out = Some(lo);
+                    g
+                } else {
+                    grid::show(
+                        ui,
+                        &self.lib.photos,
+                        &self.lib.selection,
+                        None,
+                        matches!(self.lib.sort.key, SortKey::TakenAt),
+                        self.lib.view_mode,
+                        self.restore_scroll,
+                        anchor,
+                        &db,
+                        &self.service,
+                        &mut self.cache,
+                        &mut self.grid_layout,
+                        &theme,
+                        &snap,
+                        &mut self.atlas,
+                        self.zoom.cell_px(),
+                        self.grid_show_filename,
+                        if self.direct_pending_root.is_some() {
+                            // 直读扫描还没回来：空网格要说「正在读取」，不是「没有照片」。
+                            grid::EmptyReason::Loading
+                        } else {
+                            grid::empty_reason(&self.lib.search, self.lib.filter.as_ref())
+                        },
+                        Metrics::STATUS_H,
+                        placeholders,
+                    )
+                };
                 // `OPENPICASA_PERF=1`：首张缩略图**真正上屏**的时刻。
                 // 比「首帧」更接近用户感知——窗口出来了但满屏格子，不算看到照片。
                 if !self.perf_first_photo && !self.cache.is_empty() {
@@ -4527,6 +4573,12 @@ impl OpenPicasaApp {
                     if out.zoom_released {
                         self.persist_zoom();
                     }
+                    // M7.1：列表视图底栏的密度分段。
+                    if let Some(d) = out.density_toggle {
+                        self.lib.set_list_density(d);
+                        self.lib.mark_prefs_dirty();
+                        ctx.request_repaint();
+                    }
                     // S18：底栏上沿的导入进度（只在「导入即建索引」期间出现）。
                     self.draw_ingest_pill(ui, card_rect, &theme);
                     // M5-TB-10：底栏最右是线性滑块（22–512，step=1）。
@@ -4586,6 +4638,11 @@ impl OpenPicasaApp {
                 // 放在 `drop(db)` 之后——`request_visible` 只是往 channel 里塞 id，
                 // 不需要也不该在持有 DB 锁的时候做。
                 self.dims.request_visible(&out.need_dims);
+
+                // M7.1：列表视图的动作（排序 / 密度 / 选择 / 行内快捷按钮 / 筛选条）。
+                if let Some(lo) = self.list_out.take() {
+                    self.handle_list_out(lo, &ctx);
+                }
 
                 // M6 S15：点在星串上 = 打分（网格里的独立热区，不选中、不打开）。
                 if let Some((index, n)) = out.rating_click {
@@ -7122,6 +7179,73 @@ impl OpenPicasaApp {
         }
     }
 
+    /// M7.1：处理照片列表视图的一帧输出（排序 / 密度 / 选择 / 行内快捷按钮 / 筛选条）。
+    fn handle_list_out(&mut self, lo: crate::list::ListOut, ctx: &egui::Context) {
+        use crate::list::ListSelectOp;
+        if let Some(key) = lo.sort_click {
+            self.pick_sort(key);
+        }
+        if let Some(d) = lo.density {
+            self.lib.set_list_density(d);
+            self.lib.mark_prefs_dirty();
+        }
+        if let Some(op) = lo.select_op {
+            match op {
+                ListSelectOp::Toggle(i) => self.lib.click_select(i, true, false),
+                ListSelectOp::Range { anchor, cursor } => {
+                    let n = self.lib.photos.len();
+                    if n > 0 {
+                        let (a, b) = if anchor <= cursor {
+                            (anchor, cursor)
+                        } else {
+                            (cursor, anchor)
+                        };
+                        let a = a.min(n - 1);
+                        let b = b.min(n - 1);
+                        self.lib.selection =
+                            self.lib.photos[a..=b].iter().map(|p| p.id).collect();
+                        self.lib.anchor = Some(cursor.min(n - 1));
+                    }
+                }
+            }
+        }
+        if lo.select_all {
+            self.lib.select_all();
+        }
+        if let Some(y) = lo.scroll_to {
+            self.restore_scroll = Some(y);
+        }
+        if let Some((index, on)) = lo.star
+            && let Some(p) = self.lib.photos.get(index)
+        {
+            let id = p.id;
+            if let Err(e) = self.lib.batch_set_starred_ids(vec![id], on) {
+                tracing::warn!(error = %e, "列表收藏切换失败");
+            }
+        }
+        if let Some(index) = lo.info {
+            // 行内「信息」= 打开查看器并展开信息栏。
+            self.open_viewer(index);
+            if let Some(v) = self.viewer.as_mut() {
+                v.info_open = true;
+            }
+            self.lib.prefs.viewer_info_open = true;
+            self.lib.mark_prefs_dirty();
+        }
+        if let Some((index, pos)) = lo.more {
+            self.lib.click_select(index, false, false);
+            self.folder_ctx = None;
+            self.photo_ctx = Some((index, pos));
+            self.photo_ctx_frame = ctx.cumulative_frame_nr();
+        }
+        if let Some(f) = lo.filter_change {
+            if let Err(e) = self.lib.set_filter(f) {
+                tracing::warn!(error = %e, "筛选变更失败");
+            }
+            self.restore_scroll = Some(0.0);
+        }
+    }
+
     fn pick_sort(&mut self, key: SortKey) {
         if let Err(e) = self.lib.set_sort(key) {
             tracing::warn!(error = %e, "排序失败");
@@ -8447,6 +8571,7 @@ mod m5_date_span_tests {
             starred: false,
             rating: 0,
             flag: false,
+            format: 0,
         }
     }
     fn local(y: i32, m: u32, d: u32, h: u32) -> i64 {

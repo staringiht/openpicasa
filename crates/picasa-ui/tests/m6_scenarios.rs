@@ -46,6 +46,7 @@ fn photo_row(id: i64, folder: &Path, name: &str, taken: Option<i64>) -> PhotoRow
         starred: false,
         rating: 0,
         flag: false,
+        format: 1,
     }
 }
 

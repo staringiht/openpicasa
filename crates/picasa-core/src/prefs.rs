@@ -2,7 +2,7 @@
 //!
 //! 落盘位置由 [`crate::paths::AppPaths::preferences_file`] 决定，**永远不在照片目录**。
 
-use crate::{Result, Tier, ViewMode, paths::AppPaths, tag_counts::TagsSort};
+use crate::{ListDensity, Result, Tier, ViewMode, paths::AppPaths, tag_counts::TagsSort};
 use picasa_db::SortSpec;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -113,8 +113,10 @@ pub struct Preferences {
     pub viewer_scroll_page: bool,
     /// 窗口几何（x, y, w, h）。
     pub window: Option<[f32; 4]>,
-    /// 栅格视图模式（默认方格 / 纵向瀑布流 / 横向瀑布流）。
+    /// 视图模式（默认方格 / 纵向瀑布流 / 照片列表）。
     pub view_mode: ViewMode,
+    /// 照片列表视图的行密度（M7.1；默认标准 56 px，紧凑 40 px）。
+    pub list_density: ListDensity,
     /// M4.3 IDX-22 ④：左栏标签列表的排序方式。**默认按名称**（P-M43-11 改变了
     /// 旧的「按数量降序」默认），组头菜单可切换，重启保留。
     pub tags_sort: TagsSort,
@@ -156,6 +158,7 @@ impl Default for Preferences {
             viewer_scroll_page: false,
             window: None,
             view_mode: ViewMode::default(),
+            list_density: ListDensity::default(),
             tags_sort: TagsSort::default(),
             show_zero_tags: false,
             appearance: Appearance::Light,

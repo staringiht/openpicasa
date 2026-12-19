@@ -48,6 +48,8 @@ pub struct StatusbarOut {
     pub zoom_px: Option<f32>,
     /// 滑块松手（或点击轨道后）——把值写进 `settings.grid_cell_px`。
     pub zoom_released: bool,
+    /// M7.1 列表视图：密度分段被点 → 新的密度（标准 / 紧凑）。
+    pub density_toggle: Option<picasa_core::ListDensity>,
 }
 
 /// 像素文案宽度（「512 px」）。原型 `span.tnum` 实测 46（x1210..1256），定值让滑块不随数字长度抖动。
@@ -117,7 +119,12 @@ pub fn show(
 
     // ---- 右区：缩略图滑块 + 实时像素文案（成组贴右）----
     // 先画右区，拿到它的左缘，左区才知道自己能用多少宽度。
-    let slider = draw_zoom_slider(ui, &painter, rect, theme, zoom_px, &mut out);
+    let slider = if lib.view_mode == picasa_core::ViewMode::List {
+        // M7.1：列表视图没有「格边长」，右区换成密度分段（标准 / 紧凑）。
+        draw_density_toggle(ui, &painter, rect, theme, lib.prefs.list_density, &mut out)
+    } else {
+        draw_zoom_slider(ui, &painter, rect, theme, zoom_px, &mut out)
+    };
 
     // ---- 左区：只读运行状态（不可点）----
     // 有运行任务时先报索引任务、再报 IO；都空闲时才显示「已选 N 张」。
@@ -269,6 +276,72 @@ pub fn io_status_text(io: &IoUi) -> Option<String> {
 /// * 范围 **22–512**、线性 **step=1**（用 `egui::Slider::integer()`）；
 /// * `input` 即刻生效：滑块值每帧写回 `ZoomState`（由调用方执行）；
 /// * 松手才落库（`M5-TB-10`「松开后写入偏好」）。
+/// 列表视图底栏右区：密度分段「标准 / 紧凑」（M7.1）。
+fn draw_density_toggle(
+    ui: &mut Ui,
+    painter: &egui::Painter,
+    rect: Rect,
+    theme: &Theme,
+    current: picasa_core::ListDensity,
+    out: &mut StatusbarOut,
+) -> Rect {
+    use picasa_core::ListDensity;
+    let font = FontId::new(11.0, egui::FontFamily::Proportional);
+    let items = [ListDensity::Std, ListDensity::Compact];
+    let seg_w = 38.0;
+    let pad = 3.0;
+    let h = 22.0;
+    let group_w = seg_w * 2.0 + pad * 2.0;
+    let group = Rect::from_min_size(
+        pos2(
+            rect.right() - STATUS_RIGHT_PAD - group_w,
+            rect.center().y - h / 2.0,
+        ),
+        vec2(group_w, h),
+    );
+    painter.rect_filled(group, 11.0, theme.seg_bg);
+    for (i, d) in items.iter().enumerate() {
+        let chip = Rect::from_min_size(
+            pos2(group.left() + pad + i as f32 * seg_w, group.top() + pad),
+            vec2(seg_w, h - pad * 2.0),
+        );
+        let active = *d == current;
+        if active {
+            painter.rect_filled(chip, (h - pad * 2.0) / 2.0, theme.seg_active);
+        }
+        let color = if active {
+            theme.text_primary
+        } else {
+            theme.text_secondary
+        };
+        let galley = painter.layout_no_wrap(d.label().to_string(), font.clone(), color);
+        painter.galley(
+            pos2(
+                chip.center().x - galley.size().x / 2.0,
+                chip.center().y - galley.size().y / 2.0,
+            ),
+            galley,
+            color,
+        );
+        let hit = Rect::from_min_size(
+            pos2(group.left() + pad + i as f32 * seg_w, group.top()),
+            vec2(seg_w, h),
+        );
+        let resp = ui.interact(
+            hit,
+            ui.scope_id().with(("statusbar-density", i)),
+            egui::Sense::click(),
+        );
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp.clicked() && !active {
+            out.density_toggle = Some(*d);
+        }
+    }
+    group
+}
+
 fn draw_zoom_slider(
     ui: &mut Ui,
     painter: &egui::Painter,

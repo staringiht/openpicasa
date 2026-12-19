@@ -2360,6 +2360,7 @@ mod tests {
             starred: false,
             rating: 0,
             flag: false,
+            format: 0,
         };
         assert_eq!(thumb_relative_path("/media", &row), "2020/a.jpg");
         // 目录本身就是范围根时，得到纯文件名，`join_scope` 仍能拼回全路径。

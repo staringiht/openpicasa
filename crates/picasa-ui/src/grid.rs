@@ -61,36 +61,6 @@ pub struct Group {
     pub count: usize,
 }
 
-/// 横向瀑布流的行数。
-///
-/// 两个约束同时成立才不会出现「右侧大片空白、下面一条几乎不能滚的横条」：
-///
-/// 1. 行数不能多于视口高度塞得下的行（这个模式只做横向滚动，超高的行会被裁掉）；
-/// 2. 在此之上尽量少分行，让每一行的平均宽度仍 ≥ 视口宽度。照片不够铺满时退回 1 行。
-fn masonry_h_rows(viewport_w: f32, viewport_h: f32, slot_h: f32, total_w: f32) -> usize {
-    let gap = Metrics::CELL_GAP;
-    let pad = Metrics::GRID_PAD;
-    let mut rows_fit = 1usize;
-    loop {
-        let next = rows_fit + 1;
-        if next > 64 {
-            break;
-        }
-        let h = pad * 2.0 + next as f32 * slot_h + (next - 1) as f32 * gap;
-        if h > viewport_h + 0.5 {
-            break;
-        }
-        rows_fit = next;
-    }
-    let target = (viewport_w - 2.0 * pad).max(slot_h);
-    let rows_fill = (total_w / target).floor() as usize;
-    if rows_fill == 0 {
-        1
-    } else {
-        rows_fill.min(rows_fit).max(1)
-    }
-}
-
 /// 栅格布局（每帧重建；重建代价 O(分组数)，10 万张约 3000 天分组 → 可忽略）。
 pub struct GridLayout {
     pub cell: f32,
@@ -104,7 +74,7 @@ pub struct GridLayout {
     pub content_w: f32,
     pub show_filename: bool,
     pub has_headers: bool,
-    /// 视图模式。`MasonryV`/`MasonryH` 下坐标由 `masonry_rects` 决定，
+    /// 视图模式。`MasonryV` 下坐标由 `masonry_rects` 决定，
     /// `thumb_rect` 走瀑布流坐标而不是等宽方格坐标。
     pub mode: ViewMode,
     /// masonry 模式下每个索引的（x, y, w, h）——**内容坐标**，按索引升序。
@@ -209,6 +179,7 @@ impl GridLayout {
                 0.0
             };
 
+        let _ = viewport_h; // 横向瀑布流移除后只有纵向，视口高度不再参与布局
         let mut layout = if mode == ViewMode::Grid {
             Self::build_grid(
                 photos,
@@ -220,7 +191,7 @@ impl GridLayout {
                 show_filename,
             )
         } else {
-            Self::build_masonry(photos, viewport_w, viewport_h, cell, mode)
+            Self::build_masonry(photos, viewport_w, cell)
         };
         layout.mode = mode;
         layout
@@ -291,29 +262,21 @@ impl GridLayout {
         }
     }
 
-    /// masonry 瀑布流布局（M3 追加）。
+    /// 纵向瀑布流布局（M3 追加；M7.1 起只有纵向一档，横向瀑布流换成照片列表）。
     ///
-    /// - `MasonryV`：列宽 = `cell`，图片按真实宽高比缩放到列宽，放进**最矮的列**；纵向滚动。
-    /// - `MasonryH`：行高 = `cell`，图片按真实宽高比缩放到行高，放进**最窄的行**；横向滚动。
-    ///   行数取「平均行宽仍能铺满视口宽度」与「塞进视口高度」的较小值，避免小图库被排成窄竖条。
+    /// `MasonryV`：列宽 = `cell`，图片按真实宽高比缩放到列宽，放进**最矮的列**；纵向滚动。
     ///
     /// 宽高缺失（`width/height` 为 `None`）按 1:1 占位；DimsService 回填后布局重排。
     /// 分组头不画（贪心坐标无法对齐行边界，见 `ViewMode` 文档），`groups` 只放一个
     /// 覆盖全量的哑分组让 `group_of`/`groups_in_range` 继续工作。
-    fn build_masonry(
-        photos: &[PhotoRow],
-        viewport_w: f32,
-        viewport_h: f32,
-        cell: f32,
-        mode: ViewMode,
-    ) -> Self {
+    fn build_masonry(photos: &[PhotoRow], viewport_w: f32, cell: f32) -> Self {
         let gap = Metrics::CELL_GAP;
         let pad = Metrics::GRID_PAD;
 
         let mut sizes = Vec::with_capacity(photos.len());
         let mut positions = Vec::with_capacity(photos.len());
 
-        let (total_w, total_h) = match mode {
+        let (total_w, total_h) = match ViewMode::MasonryV {
             ViewMode::MasonryV => {
                 let width = viewport_w;
                 let usable = (width - 2.0 * pad).max(cell);
@@ -338,40 +301,11 @@ impl GridLayout {
                 let bottom = col_y.iter().copied().fold(pad, f32::max);
                 (width, bottom + pad)
             }
-            ViewMode::MasonryH => {
-                // 图片行高 = cell；文件名带跟在图下方（与纵向瀑布流同一占位），
-                // 否则文件名会画进图片底边里。
-                let img_h = cell;
-                let slot_h = img_h + Metrics::FILENAME_H;
-                let widths: Vec<f32> = photos
-                    .iter()
-                    .map(|row| (img_h * masonry_ratio(row)).clamp(img_h * 0.3, img_h * 8.0))
-                    .collect();
-                let total_w: f32 = widths.iter().map(|w| w + gap).sum();
-                let rows = masonry_h_rows(viewport_w, viewport_h, slot_h, total_w);
-                let mut row_x = vec![pad; rows];
-                for w in widths {
-                    let (ri, x) = row_x
-                        .iter()
-                        .enumerate()
-                        .min_by(|a, b| a.1.total_cmp(b.1).then(a.0.cmp(&b.0)))
-                        .map(|(i, x)| (i, *x))
-                        .unwrap_or((0, pad));
-                    let y = pad + ri as f32 * (slot_h + gap);
-                    positions.push(egui::vec2(x, y));
-                    sizes.push(egui::vec2(w, slot_h));
-                    row_x[ri] = x + w + gap;
-                }
-                let right = row_x.iter().copied().fold(pad, f32::max);
-                let content_h =
-                    pad * 2.0 + rows as f32 * slot_h + (rows.saturating_sub(1)) as f32 * gap;
-                (right + pad, content_h)
-            }
-            ViewMode::Grid => unreachable!("build_masonry 只处理瀑布流模式"),
+            ViewMode::Grid | ViewMode::List => unreachable!("build_masonry 只处理瀑布流模式"),
         };
 
-        // 视口裁剪桶：按主轴（V=y / H=x）记录每 128 个索引的 (min, max)。
-        let vertical = mode == ViewMode::MasonryV;
+        // 视口裁剪桶：按主轴（y）记录每 128 个索引的 (min, max)。
+        let vertical = true;
         let mut buckets: Vec<(f32, f32)> = Vec::new();
         for chunk in positions.chunks(MASONRY_BUCKET) {
             let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
@@ -398,7 +332,7 @@ impl GridLayout {
             content_w: total_w,
             show_filename: true,
             has_headers: false,
-            mode,
+            mode: ViewMode::MasonryV,
             masonry: sizes,
             masonry_pos: positions,
             masonry_buckets: buckets,
@@ -874,11 +808,7 @@ impl GridCache {
             headers: has_headers,
             mode: mode as u8,
             show_filename,
-            cross_bits: if mode == ViewMode::MasonryH {
-                cross.to_bits()
-            } else {
-                0
-            },
+            cross_bits: 0,
             dims_sig,
             first_id: photos.first().map(|p| p.id).unwrap_or(0),
             last_id: photos.last().map(|p| p.id).unwrap_or(0),
@@ -937,6 +867,7 @@ pub struct ClickInfo {
 /// 上万条 id 穿一次 channel 是几百 KB，而回填线程一次也只做一张，报了也没用。
 const NEED_DIMS_MAX: usize = 256;
 
+#[derive(Default)]
 pub struct GridOutput {
     pub clicked: Option<ClickInfo>,
     pub opened: Option<usize>,
@@ -1290,7 +1221,8 @@ pub fn show(
     // 滚动位置：显式 `restore_scroll` 优先（切视图/搜索要回顶）；
     // 否则若给了锚点 id，就把它滚到视口顶部——这就是「重载后用户还在看同一张」。
     // 注意 O(n) 的 position 只在锚定这一帧跑一次，滚动时 `anchor_id` 恒为 None，不产生每帧开销。
-    let horizontal = mode == ViewMode::MasonryH;
+    // M7.1：横向瀑布流已移除（换成照片列表），栅格滚动永远是纵向。
+    let horizontal = false;
     let anchor_off = anchor_id.and_then(|id| {
         let idx = photos.iter().position(|p| p.id == id)?;
         layout.thumb_rect(idx).map(|r| {
@@ -1968,7 +1900,7 @@ pub fn show(
 ///
 /// H6：日期旁边显示该组**真实张数**「N 张」。张数来自 `Group::count`（= 该日期分组
 /// 的照片数），与虚拟滚动无关——只画当前可见的分组头，不遍历全库。
-fn draw_group_header(
+pub(crate) fn draw_group_header(
     painter: &egui::Painter,
     bar: Rect,
     title: &str,
@@ -2117,7 +2049,7 @@ fn rounded_image_shape(rect: Rect, tex_id: egui::TextureId, uv: Rect) -> egui::e
 }
 
 /// 同上，但圆角由调用方给（`M5-TB-10`：极小尺寸按 [`thumb_radius_for`] 收窄）。
-fn rounded_image_shape_r(
+pub(crate) fn rounded_image_shape_r(
     rect: Rect,
     tex_id: egui::TextureId,
     uv: Rect,
@@ -3043,6 +2975,7 @@ mod tests {
             starred: false,
             rating: 0,
             flag: false,
+            format: 0,
         }
     }
 
@@ -3637,90 +3570,7 @@ mod tests {
     }
 
     /// 横向瀑布流：按宽高比得宽，横向滚动；总宽 > 视口宽。
-    #[test]
-    fn masonry_h_extends_horizontally() {
-        let mut photos = same_day(60);
-        for (i, p) in photos.iter_mut().enumerate() {
-            if i < 3 {
-                p.width = Some(400);
-                p.height = Some(300);
-            } else {
-                p.width = Some(300);
-                p.height = Some(600);
-            }
-        }
-        let layout = GridLayout::build(&photos, 400.0, 128.0, true, ViewMode::MasonryH);
-        assert_eq!(layout.mode, ViewMode::MasonryH);
-        let r0 = layout.thumb_rect(0).unwrap();
-        let r3 = layout.thumb_rect(3).unwrap();
-        // 同行等高
-        assert_eq!(r0.height(), r3.height());
-        // 横图比竖图宽（同行高下）
-        assert!(
-            r0.width() > r3.width(),
-            "4:3 应比 9:16 宽：{:?} vs {:?}",
-            r0,
-            r3
-        );
-        // 内容比视口宽（需要横向滚动）
-        assert!(layout.content_w > 400.0, "content_w={}", layout.content_w);
-        assert!(
-            layout.total_h <= 400.0 + 1.0,
-            "横向模式只横滚，内容不能高出视口：total_h={}",
-            layout.total_h
-        );
-    }
-
     /// B6：小图库在又宽又高的视口里应沿横向铺开，而不是按高度排成贴左的两列。
-    #[test]
-    fn masonry_h_small_library_fills_width() {
-        let mut photos = same_day(9);
-        for p in photos.iter_mut() {
-            p.width = Some(1000);
-            p.height = Some(1000);
-        }
-        let viewport_w = 960.0;
-        let viewport_h = 800.0;
-        let cell = 128.0;
-        let layout = GridLayout::build_in_viewport(
-            &photos,
-            viewport_w,
-            viewport_h,
-            cell,
-            true,
-            ViewMode::MasonryH,
-        );
-        let r0 = layout.thumb_rect(0).unwrap();
-        assert!(
-            (r0.height() - cell - Metrics::FILENAME_H).abs() < 0.5,
-            "图片行高应≈cell（外加文件名带）：{:?}",
-            r0
-        );
-        assert!(
-            layout.content_w >= viewport_w * 0.85,
-            "横向没铺满宽度：content_w={} viewport={viewport_w}",
-            layout.content_w
-        );
-        let y0 = r0.top();
-        for i in 1..9 {
-            let y = layout.thumb_rect(i).unwrap().top();
-            assert!(
-                (y - y0).abs() < 1.0,
-                "9 张正方形应排成一行而不是多列：index {i} y={y} y0={y0}"
-            );
-        }
-        assert!(
-            layout.total_h <= viewport_h + 1.0,
-            "内容高出视口：total_h={}",
-            layout.total_h
-        );
-        assert!(
-            layout.content_w > viewport_w,
-            "content_w={}",
-            layout.content_w
-        );
-    }
-
     /// masonry 下宽高回填（None → Some）必须触发布局重排。
     #[test]
     fn masonry_rebuilds_when_dims_backfill() {
@@ -4025,7 +3875,7 @@ mod tests {
     #[test]
     fn m41_three_modes_share_filename_height_and_radius() {
         assert_eq!(Metrics::THUMB_RADIUS, 8.0);
-        for mode in [ViewMode::Grid, ViewMode::MasonryV, ViewMode::MasonryH] {
+        for mode in [ViewMode::Grid, ViewMode::MasonryV] {
             let photos: Vec<PhotoRow> = (0..6).map(|i| photo(i, 1_600_000_000 + i)).collect();
             let layout = GridLayout::build(&photos, 1000.0, 96.0, false, mode);
             // 每个模式的格子/文件名矩形都应可求，且不含「直角」特殊常量
@@ -4059,21 +3909,23 @@ mod tests {
         assert_eq!(brush.uv, uv);
     }
 
-    /// `AC-LAY-01` / `M5-TB-09` / `M5-GR-14`：实装布局只有三种，且
-    /// **瀑布流不画日期分组头**、**主区没有列表布局**。
+    /// `AC-LAY-01` / `M5-TB-09` / `M5-GR-14`（M7.1 修订）：实装布局只有三种
+    /// ——方格 / 纵向瀑布流 / 照片列表；横向瀑布流已移除；
+    /// **瀑布流不画日期分组头**。
     #[test]
     fn m5_only_three_layouts_exist_and_masonry_has_no_date_headers() {
         use picasa_core::ViewMode;
-        let all = [ViewMode::Grid, ViewMode::MasonryV, ViewMode::MasonryH];
+        let all = [ViewMode::Grid, ViewMode::MasonryV, ViewMode::List];
         assert_eq!(all.len(), 3, "实装布局必须只有三种");
-        for m in all {
-            assert!(
-                !format!("{m:?}").to_ascii_lowercase().contains("list"),
-                "不许出现列表布局：{m:?}"
-            );
-        }
+        assert_eq!(ViewMode::List.label(), "照片列表");
+        assert_eq!(ViewMode::MasonryV.label(), "纵向瀑布流");
+        assert_eq!(ViewMode::Grid.label(), "默认视图");
+        assert!(
+            !format!("{:?}", ViewMode::List).contains("Masonry"),
+            "第三枚必须是列表而不是瀑布流"
+        );
         let photos = same_day(6);
-        for mode in [ViewMode::MasonryV, ViewMode::MasonryH] {
+        for mode in [ViewMode::MasonryV] {
             // 即使调用方误传 has_headers = true，瀑布流也不该画日期组头
             let layout = GridLayout::build(&photos, 1000.0, 128.0, true, mode);
             assert_eq!(layout.mode, mode);

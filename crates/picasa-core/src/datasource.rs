@@ -432,6 +432,7 @@ fn sort_value_of(p: &PhotoRow, key: SortKey) -> i64 {
         SortKey::ModifiedAt => p.mtime_ns,
         SortKey::Size => p.size_bytes,
         SortKey::Dimensions => p.width.unwrap_or(0) * p.height.unwrap_or(0),
+        SortKey::Format => p.format,
     }
 }
 
@@ -592,6 +593,7 @@ mod tests {
                 starred: false,
                 rating: 0,
                 flag: false,
+                format: 0,
             })
             .collect();
         assert_eq!(thumb_ids_in(&rows).len(), IN_LIST_MAX);
@@ -619,6 +621,7 @@ mod tests {
                 starred: false,
                 rating: 0,
                 flag: false,
+                format: 0,
             })
             .collect();
         rows[0].thumb_state = ThumbState::Pending as i64;
