@@ -263,6 +263,7 @@ python3 tools/pngprobe.py shot.png --rect 1180,1495,1380,1540 # 某区域主色
 | `docs/22-M6-Picasa编辑功能梳理.md` | Picasa 3 编辑能力梳理，供 M6 取舍（讨论稿） |
 | `docs/23-M6-技术方案.md` | M6 技术方案讨论稿（James 只读对账；非开工令） |
 | `docs/24-M6-界面原型设计.md` | M6 界面原型设计：18 屏线框、状态与反馈、交互流程、追溯矩阵（配套 `prototypes/m6-full-prototype.html`） |
+| `docs/34-M7.1-规划与原型-照片列表视图.md` | M7.1 规划：横向瀑布流 → 照片列表（列定义 / 排序筛选 / 断点 / 验收，配套 `prototypes/m7.1-list-prototype.html`） |
 | `docs/adr/` | 架构决策记录 0001–0006 |
 | `docs/ui-baseline/` | 界面基线截图与实测几何数值（本程序自渲染） |
 
