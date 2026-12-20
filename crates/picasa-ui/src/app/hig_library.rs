@@ -1042,13 +1042,14 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
             }
             widths.push(pill_w); // add folder
             widths.push(search_w); // search
+            widths.push(icon_s); // sort（搜索框后、筛选前，纯图标）
             widths.push(icon_s); // filter
             widths.push(icon_s); // inspector
             widths.push(icon_s); // more
             let total: f32 = widths.iter().sum::<f32>() + gap * (widths.len().saturating_sub(1)) as f32;
             let right_left = rect.right() - 14.0 - total;
 
-            // 视图切换与排序按钮的尺寸要先算出来：左边的标题区只能使用
+            // 视图切换按钮的尺寸要先算出来：左边的标题区只能使用
             // 「右侧按钮组之前、减去视图切换按钮」的剩余空间，长目录才不会盖住
             // 方格 / 瀑布 / 列表按钮。
             let seg_items: Vec<(Option<Icon>, &str)> = if narrow {
@@ -1057,12 +1058,6 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
                 vec![(Some(Icon::LayoutGrid), "方格"), (Some(Icon::LayoutMasonryV), "瀑布"), (Some(Icon::ListLines), "列表")]
             };
             let seg_w = hig::segmented_width(&painter, &seg_items, 12.0);
-            let sort_label = if narrow { "" } else { "排序" };
-            let sort_w = if narrow {
-                icon_s
-            } else {
-                hig::pill_width(&painter, sort_label, Some(Icon::SortArrows))
-            };
 
             // ---------- 左侧：侧栏开关 ----------
             let sb_rect = Rect::from_min_size(pos2(rect.left() + 14.0, cy - 14.0), vec2(28.0, 28.0));
@@ -1084,9 +1079,9 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
                 thousands(app.lib.photos_total.max(app.lib.photos.len()) as u64)
             );
             let cw = hig::text_width(&painter, &count_txt, f_count.clone());
-            // 标题右侧固定要给「计数 + 排序按钮」留位置；标题最少留 72px
+            // 标题右侧固定要给「计数」留位置；标题最少留 72px
             // （仍不够时下面会用省略号简化），面包屑的祖先目录也按同一预算取舍。
-            let title_side_w = 8.0 + cw + 8.0 + sort_w;
+            let title_side_w = 8.0 + cw;
             let title_min = 72.0_f32;
             let mut x = crumb_left;
             let mut crumb_click: Option<Option<i64>> = None;
@@ -1173,27 +1168,7 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
             let count_x = x + tw + 8.0;
             painter.text(pos2(count_x, cy), Align2::LEFT_CENTER, &count_txt, f_count.clone(), pal.label_tertiary());
 
-            // 排序按钮：与顶栏其他控件同高（28px）、带图标和文字；窄窗退化为纯图标。
-            let sort_x = count_x + cw + 8.0;
-            let sort_rect = Rect::from_min_size(pos2(sort_x, cy - 14.0), vec2(sort_w, 28.0));
-            let sort_resp = if narrow {
-                hig::icon_button(ui, pal, sort_rect, Icon::SortArrows, false, true)
-            } else {
-                hig::pill_button(
-                    ui,
-                    pal,
-                    sort_rect,
-                    sort_label,
-                    Some(Icon::SortArrows),
-                    BtnKind::Plain,
-                    true,
-                )
-            };
-            let sort_resp = hig::hover_tip(&sort_resp, "排序方式");
-            if sort_resp.clicked() {
-                sort_anchor = Some(sort_rect.left_bottom() + vec2(0.0, 4.0));
-            }
-            let crumbs_end = sort_rect.right().min(right_left);
+            let crumbs_end = crumb_right.min(right_left);
 
             // ---------- 中部：分段视图切换 ----------
             let seg_h = 28.0_f32;
@@ -1353,6 +1328,14 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
                     let _ = app.lib.set_search(String::new());
                     app.restore_scroll = Some(0.0);
                 }
+            }
+
+            // 排序：搜索框后、筛选按钮前，只保留图标（hover 提示说明用途）。
+            let sort_rect = slot_rect(icon_s);
+            let sort_resp = hig::icon_button(ui, pal, sort_rect, Icon::SortArrows, false, true);
+            let sort_resp = hig::hover_tip(&sort_resp, "排序方式");
+            if sort_resp.clicked() {
+                sort_anchor = Some(sort_rect.left_bottom() + vec2(0.0, 4.0));
             }
 
             // 筛选
