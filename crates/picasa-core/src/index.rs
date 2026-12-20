@@ -146,6 +146,8 @@ pub struct TaskSnapshot {
     pub percent: Option<u32>,
     /// 异常原因短语（失败/不可访问/暂停）
     pub reason: Option<String>,
+    /// 该任务自身开始时间（Unix 秒），避免多任务并行时共用批起始时间互相覆盖。
+    pub started_at: f64,
     /// 最近更新时间（Unix 秒）
     pub last_update: f64,
     /// 失败项明细（给面板展开用；内部已限长，见 [`MAX_FAILURES`]）
@@ -340,11 +342,14 @@ struct Task {
     discovered: u64,
     completed: u64,
     failures: Vec<FailureItem>,
+    /// 所有失败过的 `photo_id`（独立于 `failures` 的 500 条展示截断，保证去重与总数准确）。
+    failed_ids: std::collections::HashSet<i64>,
     failed: u64,
     percent_displayed: u32,
     /// 分母是否已冻结（进入生成阶段）
     frozen: bool,
     reason: Option<String>,
+    started_at: f64,
     last_update: f64,
     /// 进入 `暂停` 前的状态，恢复时原样回去
     resume_to: Option<IndexState>,
@@ -373,6 +378,7 @@ impl Task {
                 None
             },
             reason: self.reason.clone(),
+            started_at: self.started_at,
             last_update: self.last_update,
             failures: self.failures.clone(),
             system_paused: self.system_paused,
@@ -404,6 +410,8 @@ struct Inner {
     last_finished: Option<f64>,
     /// 汇总百分比的上包络（换批时重置）
     agg_displayed: u32,
+    /// 全局用户显式暂停标志：系统休眠唤醒（`resume_all_system`）不得越过它。
+    global_user_paused: bool,
 }
 
 impl Inner {
@@ -453,6 +461,7 @@ impl IndexBoard {
                 last_started: 0.0,
                 last_finished: None,
                 agg_displayed: 0,
+                global_user_paused: false,
             }),
             revision: AtomicU64::new(0),
             dirs: AtomicU64::new(0),
@@ -685,13 +694,12 @@ impl IndexBoard {
         let Some(t) = inner.find_mut(path) else {
             return;
         };
-        if t.failures.iter().any(|f| f.photo_id == item.photo_id) {
+        if !t.failed_ids.insert(item.photo_id) {
             return;
         }
-        t.failures.push(item);
-        t.failed = t.failures.len() as u64;
-        if t.failures.len() > MAX_FAILURES {
-            t.failures.truncate(MAX_FAILURES);
+        t.failed = t.failed_ids.len() as u64;
+        if t.failures.len() < MAX_FAILURES {
+            t.failures.push(item);
         }
         t.last_update = now;
         drop(inner);
@@ -706,6 +714,8 @@ impl IndexBoard {
             t.state = IndexState::Unreachable;
             t.reason = Some(reason.into());
             t.last_update = now;
+        }
+        if !inner.tasks.iter().any(|t| t.state.is_running()) {
             inner.last_finished = Some(now);
         }
         drop(inner);
@@ -756,6 +766,10 @@ impl IndexBoard {
     /// 前者有「继续索引」，后者没有（恢复由系统事件自动发生）。两者都让任务进入
     /// `Paused`，只靠状态字分不出来，所以 `system_paused` 必须由调用方声明。
     pub fn pause_all(&self, reason: &str) {
+        {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.global_user_paused = true;
+        }
         self.pause_everything(reason, false);
     }
 
@@ -787,15 +801,38 @@ impl IndexBoard {
         }
     }
 
-    /// 系统恢复：回到进入暂停前的状态，数字从冻结值继续（不回退）。
+    /// 用户点击全局「继续」：清除全局用户暂停，恢复所有未被单任务暂停的 `Paused` 任务。
     pub fn resume_all(&self) {
         let now = now_secs();
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.global_user_paused = false;
         let mut changed = false;
         for t in inner.tasks.iter_mut() {
-            // 用户逐任务暂停的任务必须**跳过**：系统休眠恢复不能越过用户意愿
-            // （M4.3 TC-M43-05 / IDX-07）。只有系统暂停的能自动回去。
+            // 用户逐任务暂停的任务必须**跳过**：恢复全部不能越过单任务意愿。
             if t.state == IndexState::Paused && !t.user_paused {
+                t.state = t.resume_to.take().unwrap_or(IndexState::Thumbnailing);
+                t.reason = None;
+                t.system_paused = false;
+                t.last_update = now;
+                changed = true;
+            }
+        }
+        drop(inner);
+        if changed {
+            self.bump();
+        }
+    }
+
+    /// 系统休眠唤醒恢复：仅恢复 `system_paused` 且未被全局/单任务用户暂停的任务。
+    pub fn resume_all_system(&self) {
+        let now = now_secs();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.global_user_paused {
+            return;
+        }
+        let mut changed = false;
+        for t in inner.tasks.iter_mut() {
+            if t.state == IndexState::Paused && t.system_paused && !t.user_paused {
                 t.state = t.resume_to.take().unwrap_or(IndexState::Thumbnailing);
                 t.reason = None;
                 t.system_paused = false;
@@ -917,10 +954,12 @@ fn new_task(path: String, name: String, batch: u64, now: f64) -> Task {
         discovered: 0,
         completed: 0,
         failures: Vec::new(),
+        failed_ids: std::collections::HashSet::new(),
         failed: 0,
         percent_displayed: 0,
         frozen: false,
         reason: None,
+        started_at: now,
         last_update: now,
         resume_to: None,
         user_paused: false,
@@ -1289,5 +1328,18 @@ mod tests {
             );
         }
         assert!(TaskStatus::from_code(7).is_none());
+    }
+
+    #[test]
+    fn system_resume_never_overrides_global_user_pause() {
+        let board = IndexBoard::new();
+        board.begin_batch(&["/a".into()]);
+        board.note_discovered("/a", 10);
+        board.pause_all("用户全局暂停");
+        board.pause_all_system("系统休眠");
+        board.resume_all_system();
+        assert_eq!(board.snapshot().tasks[0].state, IndexState::Paused);
+        board.resume_all();
+        assert_eq!(board.snapshot().tasks[0].state, IndexState::Waiting);
     }
 }

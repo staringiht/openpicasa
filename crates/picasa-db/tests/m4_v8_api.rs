@@ -43,11 +43,11 @@ fn open(path: &Path) -> Db {
 fn v8_migration_is_last_and_adds_expected_tables() {
     // M4.3 阶段 0：v9 身份骨架/检查点；M6 P0-3：v10 补 color_space/gps 两列。
     // v8 的 EXIF/相册列与表仍须存在。
-    assert_eq!(SCHEMA_VERSION, 11);
-    assert_eq!(MIGRATIONS.last().unwrap().version, 11);
+    assert_eq!(SCHEMA_VERSION, 13);
+    assert_eq!(MIGRATIONS.last().unwrap().version, 13);
     let tmp = tempfile::tempdir().unwrap();
     let db = Db::open(tmp.path().join("lib.sqlite")).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 11);
+    assert_eq!(db.schema_version().unwrap(), 13);
     let cols = db.column_names("photos").unwrap();
     for c in [
         "camera_make",

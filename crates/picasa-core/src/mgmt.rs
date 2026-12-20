@@ -467,6 +467,12 @@ impl MgmtSnapshot {
         if offline > 0 {
             out.push(format!("{} 个根目录离线", offline));
         }
+        if self.watch_degraded_roots > 0 {
+            out.push(format!(
+                "{} 个目录实时监视已降级为轮询",
+                self.watch_degraded_roots
+            ));
+        }
         out
     }
 
@@ -857,44 +863,50 @@ fn exclusion_view(row: &ExclusionRow, root: Option<&str>) -> ExclusionView {
 /// （首次索引 / 刷新 / 重建 / 恢复 / 回填尺寸 / 校验）。
 pub fn live_task_views(board: &crate::index::IndexSnapshot) -> Vec<TaskView> {
     let now = crate::index::now_secs();
-    // 「已用」从**批次开始**算，不是从最近一次进度更新算：后者每次都归零，
-    // 界面上表现为「已用 00:00」永远不动（`M5-IDX-03` 的「已用 mm:ss」）。
-    let elapsed_ms = if board.started_at > 0.0 {
-        ((now - board.started_at).max(0.0) * 1000.0) as i64
-    } else {
-        0
-    };
+    // 「已用」优先使用每条任务自己的 `started_at`，多任务并行时互不覆盖。
     board
         .tasks
         .iter()
         .filter(|t| t.state.is_running())
-        .map(|t| TaskView {
-            // 板上没有 task_id（它按 path 认任务），给 0 表示「会话内任务」。
-            // 界面据此知道：它不能走「按 id 重试」那条路。
-            task_id: 0,
-            root_id: None,
-            scope: t.path.clone(),
-            kind: "索引".to_string(),
-            status: t.state.label().to_string(),
-            running: true,
-            discovered: t.discovered,
-            completed: t.completed,
-            failed: t.failed,
-            stage: match t.state {
-                IndexState::Scanning => "扫描中",
-                IndexState::Thumbnailing => "生成缩略图",
-                IndexState::Waiting => "排队中",
-                _ => "—",
+        .map(|t| {
+            let started = if t.started_at > 0.0 {
+                t.started_at
+            } else {
+                board.started_at
+            };
+            let elapsed_ms = if started > 0.0 {
+                ((now - started).max(0.0) * 1000.0) as i64
+            } else {
+                0
+            };
+            TaskView {
+                // 板上没有 task_id（它按 path 认任务），给 0 表示「会话内任务」。
+                // 界面据此知道：它不能走「按 id 重试」那条路。
+                task_id: 0,
+                root_id: None,
+                scope: t.path.clone(),
+                kind: "索引".to_string(),
+                status: t.state.label().to_string(),
+                running: true,
+                discovered: t.discovered,
+                completed: t.completed,
+                failed: t.failed,
+                stage: match t.state {
+                    IndexState::Scanning => "扫描中",
+                    IndexState::Thumbnailing => "生成缩略图",
+                    IndexState::Waiting => "排队中",
+                    _ => "—",
+                }
+                .to_string(),
+                batch: Some(t.batch),
+                started_at: Some(started as i64),
+                elapsed_text: format_mmss(elapsed_ms),
+                outcome: None,
+                // 板上活任务的真实暂停态来自 DB 意图，build_snapshot 里覆盖。
+                user_paused: false,
+                skipped: 0,
+                cancel_reason: None,
             }
-            .to_string(),
-            batch: Some(t.batch),
-            started_at: Some(board.started_at as i64),
-            elapsed_text: format_mmss(elapsed_ms),
-            outcome: None,
-            // 板上活任务的真实暂停态来自 DB 意图，build_snapshot 里覆盖。
-            user_paused: false,
-            skipped: 0,
-            cancel_reason: None,
         })
         .collect()
 }

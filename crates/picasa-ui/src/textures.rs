@@ -33,18 +33,25 @@ use picasa_core::perf::{FrameBudget, UPLOAD_SLOTS_INIT};
 pub const L2_CAP_BYTES: usize = 48 * 1024 * 1024;
 /// 后台已解码待上传 RGBA 的内存上限（64 MB ≈ 64 张 512² 或 ~150 张常规缩略图）。
 const READY_RGBA_CAP_BYTES: usize = 64 * 1024 * 1024;
+/// 已解码缩略图的 RAM LRU 缓存上限（64 MB，GPU 120 张淘汰后回滚免 SQLite / JPEG 解码）。
+const DECODED_RGBA_CAP_BYTES: usize = 64 * 1024 * 1024;
 /// 单帧纯 GPU 上传墙钟时间预算（ms）。
-const UPLOAD_BUDGET_MS: f32 = 3.0;
+const UPLOAD_BUDGET_MS: f32 = 4.0;
 /// 单帧纯 GPU 上传张数上限（后台已解好 RGBA，纯上传约 0.1–0.2 ms/张）。
-const UPLOAD_MAX_PER_FRAME: usize = 16;
+const UPLOAD_MAX_PER_FRAME: usize = 24;
 /// 后台单次批量读取 BLOB 的最大张数。
 const LOADER_BATCH_SIZE: usize = 48;
-/// 后台并行解码 JPEG 线程数。
-const LOADER_DECODE_WORKERS: usize = 3;
+
+/// 后台并行解码 JPEG 线程数：取逻辑核数的一半并夹在 3..=6。
+fn loader_decode_workers() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| (n.get() / 2).clamp(3, 6))
+        .unwrap_or(4)
+}
 
 /// 后台异步缩略图读取与并行解码的结果。
 enum LoadedThumb {
-    Ready { id: i64, img: egui::ColorImage },
+    Ready { id: i64, img: Arc<egui::ColorImage> },
     MissingInDb(i64),
     Corrupt(i64),
 }
@@ -52,26 +59,31 @@ enum LoadedThumb {
 struct LoaderState {
     epoch: u64,
     wanted: Vec<i64>,
+    wanted_set: HashSet<i64>,
     shutdown: bool,
 }
 
 struct DecodeQueue {
     jobs: VecDeque<(u64, i64, Vec<u8>)>,
-    current_gen: u64,
+    queued_ids: HashSet<i64>,
+    wanted_set: HashSet<i64>,
+    decoding: HashSet<i64>,
+    clear_gen: u64,
     shutdown: bool,
 }
 
-/// 后台缩略图加载器（M7.2）：1 条独立只读 SQLite IO 线程 + 3 条并行 JPEG 解码线程。
+/// 后台缩略图加载器（M7.2 / M8 滚动优化）：1 条独立只读 SQLite IO 线程 + 3..=6 条并行 JPEG 解码线程。
 ///
-/// 采用 latest-wins 代次（`gen`）取消：用户快速甩动滚到新区域时，旧视口尚未读/解的
-/// 批次立即丢弃，只服务最新视口，彻底消除 UI 主线程读 11 GB DB 与解 JPEG 的卡顿。
+/// 采用 `wanted_set` 增量淘汰 + `clear_gen` 清空代次：连续滚动时只剔除真正滚出视口/预取窗的
+/// 待解任务，**绝不**清空仍在视口内或刚完成的解码结果，彻底消除快速滚动时的取消活锁。
 struct ThumbLoader {
     shared: Arc<(Mutex<LoaderState>, Condvar)>,
     decode_shared: Arc<(Mutex<DecodeQueue>, Condvar)>,
     rx: Receiver<LoadedThumb>,
     io_handle: Option<JoinHandle<()>>,
     workers: Vec<JoinHandle<()>>,
-    last_submitted: HashSet<i64>,
+    last_submitted: Vec<i64>,
+    last_submitted_set: HashSet<i64>,
     epoch: u64,
 }
 
@@ -82,6 +94,7 @@ impl ThumbLoader {
             Mutex::new(LoaderState {
                 epoch: 0,
                 wanted: Vec::new(),
+                wanted_set: HashSet::new(),
                 shutdown: false,
             }),
             Condvar::new(),
@@ -89,16 +102,20 @@ impl ThumbLoader {
         let decode_shared = Arc::new((
             Mutex::new(DecodeQueue {
                 jobs: VecDeque::new(),
-                current_gen: 0,
+                queued_ids: HashSet::new(),
+                wanted_set: HashSet::new(),
+                decoding: HashSet::new(),
+                clear_gen: 0,
                 shutdown: false,
             }),
             Condvar::new(),
         ));
         let (tx, rx) = mpsc::channel::<LoadedThumb>();
 
-        // 3 条并行 JPEG 解码线程
-        let mut workers = Vec::with_capacity(LOADER_DECODE_WORKERS);
-        for wi in 0..LOADER_DECODE_WORKERS {
+        // 3..=6 条并行 JPEG 解码线程
+        let n_workers = loader_decode_workers();
+        let mut workers = Vec::with_capacity(n_workers);
+        for wi in 0..n_workers {
             let dq = decode_shared.clone();
             let tx_w = tx.clone();
             let ctx_w = ctx.clone();
@@ -106,7 +123,7 @@ impl ThumbLoader {
                 .name(format!("op-thumb-dec-{wi}"))
                 .spawn(move || {
                     loop {
-                        let (job_gen, id, data) = {
+                        let (job_clear_gen, id, data) = {
                             let (lock, cvar) = &*dq;
                             let mut st = match lock.lock() {
                                 Ok(g) => g,
@@ -117,9 +134,11 @@ impl ThumbLoader {
                                     return;
                                 }
                                 if let Some((g, id, data)) = st.jobs.pop_front() {
-                                    if g != st.current_gen {
-                                        continue; // 已过期，直接丢弃
+                                    st.queued_ids.remove(&id);
+                                    if g != st.clear_gen || !st.wanted_set.contains(&id) {
+                                        continue; // 已清空或已滚出需求集，解码前直接跳过
                                     }
+                                    st.decoding.insert(id);
                                     break (g, id, data);
                                 }
                                 st = match cvar.wait(st) {
@@ -129,11 +148,20 @@ impl ThumbLoader {
                             }
                         };
                         let res = match decode_jpeg(&data) {
-                            Some(img) => LoadedThumb::Ready { id, img },
+                            Some(img) => LoadedThumb::Ready {
+                                id,
+                                img: Arc::new(img),
+                            },
                             None => LoadedThumb::Corrupt(id),
                         };
-                        let stale = decode_shared_is_stale(&dq, job_gen);
-                        if !stale {
+                        let valid = match dq.0.lock() {
+                            Ok(mut st) => {
+                                st.decoding.remove(&id);
+                                !st.shutdown && st.clear_gen == job_clear_gen
+                            }
+                            Err(_) => false,
+                        };
+                        if valid {
                             if tx_w.send(res).is_err() {
                                 return;
                             }
@@ -156,9 +184,10 @@ impl ThumbLoader {
             .name("op-thumb-io".to_string())
             .spawn(move || {
                 let mut seen_gen = 0u64;
+                let mut batch_clear_gen = 0u64;
                 let mut queue: Vec<i64> = Vec::new();
                 loop {
-                    // 等待新任务或继续处理当前代次剩余批次
+                    // 等待新任务或继续处理当前需求集剩余批次
                     {
                         let (lock, cvar) = &*io_shared;
                         let mut st = match lock.lock() {
@@ -176,11 +205,28 @@ impl ThumbLoader {
                         }
                         if st.epoch != seen_gen {
                             seen_gen = st.epoch;
-                            queue = std::mem::take(&mut st.wanted);
-                            // 取消旧代次的待解码队列，立即让位于最新视口
+                            let wanted_set = st.wanted_set.clone();
+                            let raw_queue = std::mem::take(&mut st.wanted);
+                            // 更新需求集：只丢弃已滚出需求集的待解任务，保留仍在视口/预取窗内的任务。
                             if let Ok(mut dq) = io_dq.0.lock() {
-                                dq.current_gen = seen_gen;
-                                dq.jobs.clear();
+                                batch_clear_gen = dq.clear_gen;
+                                dq.wanted_set = wanted_set;
+                                let dq = &mut *dq;
+                                let wanted_ref = &dq.wanted_set;
+                                dq.jobs.retain(|(g, id, _)| {
+                                    *g == batch_clear_gen && wanted_ref.contains(id)
+                                });
+                                let retained: HashSet<i64> =
+                                    dq.jobs.iter().map(|(_, id, _)| *id).collect();
+                                dq.queued_ids = retained;
+                                queue = raw_queue
+                                    .into_iter()
+                                    .filter(|id| {
+                                        !dq.queued_ids.contains(id) && !dq.decoding.contains(id)
+                                    })
+                                    .collect();
+                            } else {
+                                queue = raw_queue;
                             }
                         }
                     }
@@ -196,24 +242,23 @@ impl ThumbLoader {
                             continue;
                         }
                     };
-                    // 检查期间是否已被新视口抢占
-                    let still_current = io_shared
-                        .0
-                        .lock()
-                        .map(|st| st.epoch == seen_gen && !st.shutdown)
-                        .unwrap_or(false);
-                    if !still_current {
-                        continue;
-                    }
+                    // 不因滚动期间 epoch 递增而整批丢弃：只要未被 bump_clear 清空且仍被需要就入队解码。
                     let mut missing_any = false;
                     let mut pushed = 0usize;
                     if let Ok(mut dq) = io_dq.0.lock()
-                        && dq.current_gen == seen_gen
+                        && !dq.shutdown
+                        && dq.clear_gen == batch_clear_gen
                     {
                         for id in batch {
                             if let Some(buf) = blobs.get(&id) {
-                                dq.jobs.push_back((seen_gen, id, buf.data.clone()));
-                                pushed += 1;
+                                if dq.wanted_set.contains(&id)
+                                    && !dq.decoding.contains(&id)
+                                    && dq.queued_ids.insert(id)
+                                {
+                                    dq.jobs
+                                        .push_back((batch_clear_gen, id, buf.data.clone()));
+                                    pushed += 1;
+                                }
                             } else {
                                 let _ = io_tx.send(LoadedThumb::MissingInDb(id));
                                 missing_any = true;
@@ -236,46 +281,52 @@ impl ThumbLoader {
             rx,
             io_handle,
             workers,
-            last_submitted: HashSet::new(),
+            last_submitted: Vec::new(),
+            last_submitted_set: HashSet::new(),
             epoch: 0,
         })
     }
 
     fn submit(&mut self, ids: Vec<i64>) {
-        // 没有新进入视口的照片时，不递增 epoch、不清空正在跑的后台解码队列。
+        // 没有新进入视口的照片且顺序未变时，不递增 epoch。
         if ids.is_empty() && self.last_submitted.is_empty() {
             return;
         }
-        if !ids.is_empty() && ids.iter().all(|id| self.last_submitted.contains(id)) {
+        if !ids.is_empty()
+            && (ids == self.last_submitted
+                || (ids.len() <= self.last_submitted.len()
+                    && ids.iter().all(|id| self.last_submitted_set.contains(id))))
+        {
             return;
         }
-        self.last_submitted = ids.iter().copied().collect();
+        let set: HashSet<i64> = ids.iter().copied().collect();
+        self.last_submitted_set = set.clone();
+        self.last_submitted = ids.clone();
         self.epoch = self.epoch.wrapping_add(1);
         if let Ok(mut st) = self.shared.0.lock() {
             st.epoch = self.epoch;
             st.wanted = ids;
+            st.wanted_set = set;
         }
         self.shared.1.notify_one();
     }
 
     fn bump_clear(&mut self) {
         self.last_submitted.clear();
+        self.last_submitted_set.clear();
         self.epoch = self.epoch.wrapping_add(1);
         if let Ok(mut st) = self.shared.0.lock() {
             st.epoch = self.epoch;
             st.wanted.clear();
+            st.wanted_set.clear();
         }
         if let Ok(mut dq) = self.decode_shared.0.lock() {
-            dq.current_gen = self.epoch;
+            dq.clear_gen = dq.clear_gen.wrapping_add(1);
             dq.jobs.clear();
+            dq.queued_ids.clear();
+            dq.wanted_set.clear();
         }
     }
-}
-
-fn decode_shared_is_stale(dq: &Arc<(Mutex<DecodeQueue>, Condvar)>, job_gen: u64) -> bool {
-    dq.0.lock()
-        .map(|st| st.shutdown || st.current_gen != job_gen)
-        .unwrap_or(true)
 }
 
 impl Drop for ThumbLoader {
@@ -287,6 +338,8 @@ impl Drop for ThumbLoader {
         if let Ok(mut dq) = self.decode_shared.0.lock() {
             dq.shutdown = true;
             dq.jobs.clear();
+            dq.queued_ids.clear();
+            dq.wanted_set.clear();
         }
         self.decode_shared.1.notify_all();
         if let Some(h) = self.io_handle.take() {
@@ -346,9 +399,13 @@ pub struct TextureCache {
     /// M7.2：后台无锁只读 DB 加载与并行 JPEG 解码器（纯内存库 / 单测为 `None`）。
     loader: Option<ThumbLoader>,
     /// 后台已解好的 RGBA（待 UI 线程按时间预算上传到 GPU）。
-    ready_rgba: HashMap<i64, egui::ColorImage>,
+    ready_rgba: HashMap<i64, Arc<egui::ColorImage>>,
     ready_order: VecDeque<i64>,
     ready_bytes: usize,
+    /// 已解码缩略图的 RAM 缓存（GPU 纹理淘汰后滚回时免 SQLite / JPEG 解码）。
+    decoded_rgba: HashMap<i64, Arc<egui::ColorImage>>,
+    decoded_order: VecDeque<i64>,
+    decoded_bytes: usize,
     /// 已确认 SQLite 中不存在 BLOB 的 photo_id（避免每帧重复查询）。
     missing_in_db: HashSet<i64>,
     /// 本帧视口内尚无纹理、需优先加载的 photo_id。
@@ -393,6 +450,9 @@ impl TextureCache {
             ready_rgba: HashMap::new(),
             ready_order: VecDeque::new(),
             ready_bytes: 0,
+            decoded_rgba: HashMap::new(),
+            decoded_order: VecDeque::new(),
+            decoded_bytes: 0,
             missing_in_db: HashSet::new(),
             wanted_this_frame: Vec::new(),
             frame_upload_start: None,
@@ -410,6 +470,11 @@ impl TextureCache {
         self.loader = ThumbLoader::spawn(db_path, ctx);
     }
 
+    /// 是否已启用后台只读 SQLite 加载线程（启用后 UI 线程无需锁 `db`）。
+    pub fn has_loader(&self) -> bool {
+        self.loader.is_some()
+    }
+
     /// 帧首调用：把后台线程已解码完成的缩略图回收到内存队列。
     pub fn drain_loaded(&mut self) {
         let Some(loader) = self.loader.as_mut() else {
@@ -423,6 +488,7 @@ impl TextureCache {
             match item {
                 LoadedThumb::Ready { id, img } => {
                     if self.textures.contains_key(&id) {
+                        self.store_decoded_rgba(id, img);
                         continue;
                     }
                     self.missing_in_db.remove(&id);
@@ -454,6 +520,28 @@ impl TextureCache {
         }
     }
 
+    fn store_decoded_rgba(&mut self, id: i64, img: Arc<egui::ColorImage>) {
+        let bytes = img.size[0] * img.size[1] * 4;
+        if let Some(old) = self.decoded_rgba.insert(id, img) {
+            self.decoded_bytes = self
+                .decoded_bytes
+                .saturating_sub(old.size[0] * old.size[1] * 4);
+        } else {
+            self.decoded_order.push_back(id);
+        }
+        self.decoded_bytes += bytes;
+        while self.decoded_bytes > DECODED_RGBA_CAP_BYTES {
+            let Some(front) = self.decoded_order.pop_front() else {
+                break;
+            };
+            if let Some(old) = self.decoded_rgba.remove(&front) {
+                self.decoded_bytes = self
+                    .decoded_bytes
+                    .saturating_sub(old.size[0] * old.size[1] * 4);
+            }
+        }
+    }
+
     /// 帧末调用：把本帧视口内缺失 id（高优）+ 预取 id 提交给后台线程。
     pub fn submit_wanted(&mut self, prefetch_ids: &[i64]) {
         if self.loader.is_none() {
@@ -466,6 +554,7 @@ impl TextureCache {
         for id in wanted.into_iter().chain(prefetch_ids.iter().copied()) {
             if self.textures.contains_key(&id)
                 || self.ready_rgba.contains_key(&id)
+                || self.decoded_rgba.contains_key(&id)
                 || self.missing_in_db.contains(&id)
                 || self.failed.contains(&id)
             {
@@ -538,6 +627,9 @@ impl TextureCache {
         self.ready_rgba.clear();
         self.ready_order.clear();
         self.ready_bytes = 0;
+        self.decoded_rgba.clear();
+        self.decoded_order.clear();
+        self.decoded_bytes = 0;
         self.missing_in_db.clear();
         self.wanted_this_frame.clear();
         if let Some(loader) = self.loader.as_mut() {
@@ -576,6 +668,16 @@ impl TextureCache {
         self.requested.remove(&photo_id);
         if let Some(t) = self.textures.remove(&photo_id) {
             drop(t);
+        }
+        if let Some(old) = self.ready_rgba.remove(&photo_id) {
+            self.ready_bytes = self
+                .ready_bytes
+                .saturating_sub(old.size[0] * old.size[1] * 4);
+        }
+        if let Some(old) = self.decoded_rgba.remove(&photo_id) {
+            self.decoded_bytes = self
+                .decoded_bytes
+                .saturating_sub(old.size[0] * old.size[1] * 4);
         }
         self.sizes.remove(&photo_id);
     }
@@ -628,6 +730,18 @@ impl TextureCache {
         service: &ThumbService,
         row: &PhotoRow,
     ) -> TexState {
+        self.get_opt_db(ctx, Some(db), service, row)
+    }
+
+    /// 与 [`Self::get`] 相同，但在已启用后台异步加载器时允许传入 `db: None`，
+    /// 彻底避免 UI 线程在滚动期间竞争 `db` 互斥锁。
+    pub fn get_opt_db(
+        &mut self,
+        ctx: &Context,
+        db: Option<&Db>,
+        service: &ThumbService,
+        row: &PhotoRow,
+    ) -> TexState {
         if self.textures.contains_key(&row.id) {
             let tex_id = self.textures[&row.id].id();
             let size = self.sizes.get(&row.id).copied().unwrap_or(egui::Vec2::ZERO);
@@ -638,7 +752,7 @@ impl TextureCache {
             return TexState::Failed;
         }
 
-        // ①a 后台已解好的 RGBA：纯 GPU 上传（~0.15ms/张，3ms 预算内最多 16 张）
+        // ①a 后台已解好的 RGBA：纯 GPU 上传（~0.15ms/张，4ms 预算内最多 24 张）
         if self.ready_rgba.contains_key(&row.id) {
             if !self.try_gpu_upload_budget() {
                 ctx.request_repaint();
@@ -648,14 +762,26 @@ impl TextureCache {
                 self.ready_bytes = self
                     .ready_bytes
                     .saturating_sub(img.size[0] * img.size[1] * 4);
-                self.upload(ctx, row.id, img);
+                self.upload_arc(ctx, row.id, img);
                 let tex = self.textures[&row.id].id();
                 let size = self.sizes[&row.id];
                 return TexState::Ready(tex, size);
             }
         }
 
-        // ①b 内存里已有 JPEG（ThumbService 刚生成的新图）：解码 + 上传
+        // ①b RAM 已解码缓存命中（GPU 120 张淘汰后滚回免 DB/JPEG 解码）
+        if let Some(img) = self.decoded_rgba.get(&row.id).cloned() {
+            if !self.try_gpu_upload_budget() {
+                ctx.request_repaint();
+                return TexState::Pending;
+            }
+            self.upload_arc(ctx, row.id, img);
+            let tex = self.textures[&row.id].id();
+            let size = self.sizes[&row.id];
+            return TexState::Ready(tex, size);
+        }
+
+        // ①c 内存里已有 JPEG（ThumbService 刚生成的新图）：解码 + 上传
         if self.bytes.contains_key(&row.id) {
             if !self.frame.try_upload() {
                 return TexState::Pending;
@@ -664,7 +790,7 @@ impl TextureCache {
                 self.l2_bytes = self.l2_bytes.saturating_sub(bytes.len());
                 match decode_jpeg(&bytes) {
                     Some(img) => {
-                        self.upload(ctx, row.id, img);
+                        self.upload_arc(ctx, row.id, Arc::new(img));
                         let tex = self.textures[&row.id].id();
                         let size = self.sizes[&row.id];
                         return TexState::Ready(tex, size);
@@ -677,7 +803,7 @@ impl TextureCache {
             }
         }
 
-        // ①c M7.2 异步快路径：UI 线程零 DB 查询、零 JPEG 解码！
+        // ①d M7.2 异步快路径：UI 线程零 DB 查询、零 JPEG 解码！
         if self.loader.is_some() {
             if self.missing_in_db.contains(&row.id) {
                 return self.handle_missing_thumb(service, row);
@@ -685,6 +811,10 @@ impl TextureCache {
             self.wanted_this_frame.push(row.id);
             return TexState::Pending;
         }
+
+        let Some(db) = db else {
+            return TexState::Pending;
+        };
 
         // M7.2：如果本帧上传配额已用完，且该行已知有缩略图，就不白查 DB。
         if self.frame.slots_left() == 0 && row.thumb_state == 1 {
@@ -700,7 +830,7 @@ impl TextureCache {
                 }
                 match decode_jpeg(&buf.data) {
                     Some(img) => {
-                        self.upload(ctx, row.id, img);
+                        self.upload_arc(ctx, row.id, Arc::new(img));
                         let tex = self.textures[&row.id].id();
                         let size = self.sizes[&row.id];
                         TexState::Ready(tex, size)
@@ -752,12 +882,17 @@ impl TextureCache {
         TexState::Pending
     }
 
-    fn upload(&mut self, ctx: &Context, id: i64, img: egui::ColorImage) {
+    fn upload_arc(&mut self, ctx: &Context, id: i64, img: Arc<egui::ColorImage>) {
         let size = egui::vec2(img.size[0] as f32, img.size[1] as f32);
         // 字节数按 RGBA8 算：`w * h * 4`。这是 GPU 上真实占用的下限
         // （驱动可能还有对齐填充与 mipmap，`07` §6.1 只要求登记这个下限）。
         let bytes = (img.size[0] * img.size[1] * 4) as u32;
-        let tex = ctx.load_texture(format!("thumb-{id}"), img, TextureOptions::LINEAR);
+        self.store_decoded_rgba(id, img.clone());
+        let tex = ctx.load_texture(
+            format!("thumb-{id}"),
+            egui::ImageData::Color(img),
+            TextureOptions::LINEAR,
+        );
         self.textures.insert(id, tex);
         self.sizes.insert(id, size);
         self.budget.register(id, bytes, 0);
@@ -910,9 +1045,17 @@ fn physical_memory_bytes() -> Option<u64> {
 }
 
 fn decode_jpeg(bytes: &[u8]) -> Option<egui::ColorImage> {
-    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
-    let size = [img.width() as usize, img.height() as usize];
-    Some(egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()))
+    match image::load_from_memory(bytes).ok()? {
+        image::DynamicImage::ImageRgb8(rgb) => {
+            let size = [rgb.width() as usize, rgb.height() as usize];
+            Some(egui::ColorImage::from_rgb(size, rgb.as_raw()))
+        }
+        other => {
+            let img = other.to_rgba8();
+            let size = [img.width() as usize, img.height() as usize];
+            Some(egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -977,5 +1120,22 @@ mod tests {
         assert!(cache.bytes.len() < 80, "超上限时必须真的丢图");
         assert!(cache.bytes.contains_key(&79), "最新到达的那张不能先丢");
         assert!(!cache.bytes.contains_key(&0), "最早到达的那张应当被淘汰");
+    }
+
+    #[test]
+    fn decoded_rgba_cache_is_bounded_and_cleared_on_failure() {
+        let mut cache = TextureCache::with_budget(TextureBudget::from_physical_memory(4096));
+        assert!(!cache.has_loader());
+        // 512x512 RGBA = 1 MB each
+        let make_img = || Arc::new(egui::ColorImage::new([512, 512], vec![egui::Color32::GRAY; 512 * 512]));
+        for i in 0..80 {
+            cache.store_decoded_rgba(i, make_img());
+        }
+        assert!(cache.decoded_bytes <= DECODED_RGBA_CAP_BYTES);
+        assert!(cache.decoded_rgba.contains_key(&79));
+        assert!(!cache.decoded_rgba.contains_key(&0));
+
+        cache.mark_failed(79);
+        assert!(!cache.decoded_rgba.contains_key(&79));
     }
 }

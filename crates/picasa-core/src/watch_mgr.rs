@@ -44,6 +44,8 @@ pub struct RootWatchConfig {
     pub enabled: bool,
     /// 轮询间隔（`roots.poll_interval_s`，`None` = 用默认）
     pub poll_interval_s: Option<u32>,
+    /// 该根下已关闭/排除的子目录绝对路径（归一化 compare_key，供 WATCH-03 剪枝）
+    pub exclusions: Vec<String>,
 }
 
 /// 默认轮询间隔（网络卷 300 s ⚠️ P-24 待实测，本地 600 s）。
@@ -64,6 +66,12 @@ pub enum WatchOut {
 pub struct WatchManager {
     handles: HashMap<i64, WatchHandle>,
     debouncers: HashMap<i64, Debouncer>,
+    /// 每个根上次生效的配置签名 `(enabled, poll_interval_s, exclusions)`，用于增量重装。
+    root_configs: HashMap<i64, (bool, Option<u32>, Vec<String>)>,
+    /// 每个根的归一化排除前缀（`poll()` 剪枝用，不碰 DB）。
+    exclusions_by_root: HashMap<i64, Vec<String>>,
+    /// 每个根路径的 `is_network` 探测缓存，避免重复文件系统探测。
+    network_cache: HashMap<PathBuf, bool>,
     /// 上一次 poll 时刻（debounce 的判据）
     last_poll: Instant,
     /// 探测注入点（测试用假的网络卷 / 配额）
@@ -83,10 +91,22 @@ impl WatchManager {
         Self {
             handles: HashMap::new(),
             debouncers: HashMap::new(),
+            root_configs: HashMap::new(),
+            exclusions_by_root: HashMap::new(),
+            network_cache: HashMap::new(),
             last_poll: Instant::now(),
             probe: Box::new(SystemProbe),
             pending_root_refresh: Vec::new(),
         }
+    }
+
+    fn is_network_cached(&mut self, path: &Path) -> bool {
+        if let Some(&cached) = self.network_cache.get(path) {
+            return cached;
+        }
+        let val = self.probe.is_network(path);
+        self.network_cache.insert(path.to_path_buf(), val);
+        val
     }
 
     /// 注入自定义探测（测试：模拟网络卷 / inotify 配额）。
@@ -112,25 +132,35 @@ impl WatchManager {
         for id in stale {
             self.handles.remove(&id);
             self.debouncers.remove(&id);
+            self.root_configs.remove(&id);
+            self.exclusions_by_root.remove(&id);
         }
 
-        // 2) 装上该有的
+        // 2) 装上该有的（或配置变化时重建/更新排除集）
         for c in configs {
+            let sig = (c.enabled, c.poll_interval_s, c.exclusions.clone());
             if self.handles.contains_key(&c.root_id) {
-                continue;
-            }
-            // 目录数决定 inotify 配额判断（WATCH-06）
-            let dir_count = db
-                .folder_counts()
-                .map(|m| m.len() as u32)
-                .unwrap_or(1)
-                .max(1);
-            let interval = c.poll_interval_s.unwrap_or_else(|| {
-                if self.probe.is_network(&c.path) {
-                    POLL_INTERVAL_NETWORK_S
-                } else {
-                    POLL_INTERVAL_DEFAULT_S
+                if let Some(prev) = self.root_configs.get(&c.root_id) {
+                    if prev.0 == sig.0 && prev.1 == sig.1 {
+                        if prev.2 != sig.2 {
+                            self.exclusions_by_root
+                                .insert(c.root_id, c.exclusions.clone());
+                            self.root_configs.insert(c.root_id, sig);
+                        }
+                        continue;
+                    }
                 }
+                // enabled 或 poll_interval_s 变了 → 卸载旧句柄后重装
+                self.handles.remove(&c.root_id);
+                self.debouncers.remove(&c.root_id);
+            }
+            // 按单个根统计目录数，决定 inotify 配额判断（WATCH-06）
+            let dir_count = db.folder_count_for_root(c.root_id).unwrap_or(1).max(1);
+            let is_net = self.is_network_cached(&c.path);
+            let interval = c.poll_interval_s.unwrap_or(if is_net {
+                POLL_INTERVAL_NETWORK_S
+            } else {
+                POLL_INTERVAL_DEFAULT_S
             });
             let state = decide_state(c.enabled, dir_count, &c.path, self.probe.as_ref(), interval);
             match WatchHandle::install(&c.path, state, WATCH_EVENT_CHAN) {
@@ -142,6 +172,9 @@ impl WatchManager {
                     );
                     self.debouncers.insert(c.root_id, Debouncer::new());
                     self.handles.insert(c.root_id, h);
+                    self.exclusions_by_root
+                        .insert(c.root_id, c.exclusions.clone());
+                    self.root_configs.insert(c.root_id, sig);
                 }
                 None => {
                     // 装不上：留一个 `BackendError` 的壳，**不静默**
@@ -157,11 +190,66 @@ impl WatchManager {
                     if let Some(h) = fallback {
                         self.debouncers.insert(c.root_id, Debouncer::new());
                         self.handles.insert(c.root_id, h);
+                        self.exclusions_by_root
+                            .insert(c.root_id, c.exclusions.clone());
+                        self.root_configs.insert(c.root_id, sig);
                     }
                 }
             }
         }
         Ok(())
+    }
+
+    /// 异步版 `sync`（UI 线程用）；返回是否有句柄变动。
+    pub fn sync_async(&mut self, db: &Db, configs: &[RootWatchConfig]) -> Result<bool> {
+        let want: HashMap<i64, &RootWatchConfig> = configs.iter().map(|c| (c.root_id, c)).collect();
+        let mut changed = false;
+        let stale: Vec<i64> = self
+            .handles
+            .keys()
+            .filter(|id| !want.contains_key(id))
+            .copied()
+            .collect();
+        for id in stale {
+            self.handles.remove(&id);
+            self.debouncers.remove(&id);
+            self.root_configs.remove(&id);
+            self.exclusions_by_root.remove(&id);
+            changed = true;
+        }
+        for c in configs {
+            let sig = (c.enabled, c.poll_interval_s, c.exclusions.clone());
+            if self.handles.contains_key(&c.root_id) {
+                if let Some(prev) = self.root_configs.get(&c.root_id)
+                    && prev.0 == sig.0
+                    && prev.1 == sig.1
+                {
+                    if prev.2 != sig.2 {
+                        self.exclusions_by_root.insert(c.root_id, c.exclusions.clone());
+                        self.root_configs.insert(c.root_id, sig);
+                        changed = true;
+                    }
+                    continue;
+                }
+                self.handles.remove(&c.root_id);
+                self.debouncers.remove(&c.root_id);
+            }
+            let dir_count = db.folder_count_for_root(c.root_id).unwrap_or(1).max(1);
+            let is_net = self.is_network_cached(&c.path);
+            let interval = c.poll_interval_s.unwrap_or(if is_net {
+                POLL_INTERVAL_NETWORK_S
+            } else {
+                POLL_INTERVAL_DEFAULT_S
+            });
+            let state = decide_state(c.enabled, dir_count, &c.path, self.probe.as_ref(), interval);
+            let h = WatchHandle::install_async(&c.path, state, WATCH_EVENT_CHAN);
+            self.debouncers.insert(c.root_id, Debouncer::new());
+            self.handles.insert(c.root_id, h);
+            self.exclusions_by_root.insert(c.root_id, c.exclusions.clone());
+            self.root_configs.insert(c.root_id, sig);
+            changed = true;
+        }
+        Ok(changed)
     }
 
     /// 每个根的当前状态（填进快照用）。
@@ -206,7 +294,8 @@ impl WatchManager {
         let mut out = Vec::new();
 
         // 1) 收事件，喂进各自的去抖器
-        for (root_id, handle) in &self.handles {
+        for (root_id, handle) in &mut self.handles {
+            handle.poll_init();
             let DrainResult {
                 dirs,
                 dropped,
@@ -222,8 +311,23 @@ impl WatchManager {
                 continue;
             }
             if let Some(d) = self.debouncers.get_mut(root_id) {
+                let excl = self.exclusions_by_root.get(root_id);
                 for dir in dirs {
-                    d.push_at(dir, now, |_p| false);
+                    d.push_at(dir, now, |p| {
+                        let Some(prefixes) = excl else {
+                            return false;
+                        };
+                        if prefixes.is_empty() {
+                            return false;
+                        }
+                        let key = crate::paths::compare_key(&p.to_string_lossy());
+                        prefixes.iter().any(|pref| {
+                            key == *pref
+                                || key
+                                    .strip_prefix(pref.as_str())
+                                    .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('\\'))
+                        })
+                    });
                 }
             }
         }
@@ -263,19 +367,20 @@ impl WatchManager {
     /// 根级刷新完成后调：把 `Overflow` 收回正常状态（`07` §2.3：
     /// 「瞬态，全量刷新完成后回到 0 或 1」）。
     pub fn note_root_refreshed(&mut self, root_id: i64, db: &Db, config: &RootWatchConfig) {
-        let Some(h) = self.handles.get_mut(&root_id) else {
-            return;
-        };
-        if h.state != WatchState::Overflow {
+        if self.handles.get(&root_id).map(|h| &h.state) != Some(&WatchState::Overflow) {
             return;
         }
         // 重新判定一次（环境可能在溢出期间变过，比如盘被拔了）
-        let dir_count = db
-            .folder_counts()
-            .map(|m| m.len() as u32)
-            .unwrap_or(1)
-            .max(1);
-        let interval = config.poll_interval_s.unwrap_or(POLL_INTERVAL_DEFAULT_S);
+        let dir_count = db.folder_count_for_root(root_id).unwrap_or(1).max(1);
+        let is_net = self.is_network_cached(&config.path);
+        let interval = config.poll_interval_s.unwrap_or(if is_net {
+            POLL_INTERVAL_NETWORK_S
+        } else {
+            POLL_INTERVAL_DEFAULT_S
+        });
+        let Some(h) = self.handles.get_mut(&root_id) else {
+            return;
+        };
         h.state = decide_state(
             config.enabled,
             dir_count,
@@ -298,16 +403,34 @@ impl WatchManager {
     }
 }
 
-/// 从 DB 读出每个根的监视配置（`roots.watch_enabled` / `poll_interval_s`）。
+/// 从 DB 读出每个根的监视配置（`roots.watch_enabled` / `poll_interval_s` / 排除前缀）。
 pub fn load_configs(db: &Db) -> Result<Vec<RootWatchConfig>> {
     let rows = db.root_watch_configs()?;
+    let mut excl_map: HashMap<i64, Vec<String>> = HashMap::new();
+    let root_paths: HashMap<i64, PathBuf> = rows
+        .iter()
+        .map(|r| (r.root_id, PathBuf::from(&r.path)))
+        .collect();
+    if let Ok(excls) = db.all_exclusions() {
+        for e in excls {
+            if let Some(root_path) = root_paths.get(&e.root_id) {
+                let full = root_path.join(&e.relative_path);
+                let key = crate::paths::compare_key(&full.to_string_lossy());
+                excl_map.entry(e.root_id).or_default().push(key);
+            }
+        }
+    }
     Ok(rows
         .into_iter()
-        .map(|r| RootWatchConfig {
-            root_id: r.root_id,
-            path: PathBuf::from(r.path),
-            enabled: r.enabled,
-            poll_interval_s: r.poll_interval_s.map(|v| v.max(1) as u32),
+        .map(|r| {
+            let exclusions = excl_map.remove(&r.root_id).unwrap_or_default();
+            RootWatchConfig {
+                root_id: r.root_id,
+                path: PathBuf::from(r.path),
+                enabled: r.enabled,
+                poll_interval_s: r.poll_interval_s.map(|v| v.max(1) as u32),
+                exclusions,
+            }
         })
         .collect())
 }

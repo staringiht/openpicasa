@@ -371,9 +371,45 @@ pub(crate) fn upgrade_file(path: &Path) -> Result<UpgradeReport> {
         return Ok(report);
     }
 
-    // 1) 备份（失败即中止升级，原库一个字节不动）
+    // 1) 备份（失败即中止升级，原库一个字节不动）。
+    //
+    // 先做磁盘余量预检：`VACUUM INTO` 会再写一份与逻辑库几乎等大的文件。
+    // 余量不足时如果照常开始，会把系统盘写到 0 字节（连窗口/日志都写不了）
+    // 并留下半截备份。这里提前返回带 `error` 的报告：调用方按既有的
+    // 「迁移失败」路径沿用旧 schema 打开原库（一个字节不动），本次不升级；
+    // 用户腾出空间后，下次启动会自动重试。
     let backup = next_backup_path(&conn, path, current)?;
-    conn.execute("VACUUM INTO ?1", params![backup.to_string_lossy()])?;
+    if let Some(free) = backup.parent().and_then(free_space_bytes) {
+        let page_count: i64 = conn
+            .query_row("PRAGMA page_count", [], |r| r.get(0))
+            .unwrap_or(0);
+        let page_size: i64 = conn
+            .query_row("PRAGMA page_size", [], |r| r.get(0))
+            .unwrap_or(0);
+        let logical = (page_count.max(0) as u64).saturating_mul(page_size.max(0) as u64);
+        let file_bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        let db_bytes = logical.max(file_bytes);
+        let need = backup_space_required(db_bytes);
+        if free < need {
+            let msg = format!(
+                "升级前备份磁盘空间不足：可用 {:.1} GB，至少需要 {:.1} GB（索引库 {:.1} GB，另留 256 MB 余量）；\
+                 已中止升级，原索引库未改动。请清理 {} 下的旧备份或其它文件后重启应用重试。",
+                free as f64 / GIB as f64,
+                need as f64 / GIB as f64,
+                db_bytes as f64 / GIB as f64,
+                Db::backup_dir(path).display()
+            );
+            tracing::warn!(free, need, db_bytes, "升级前磁盘余量不足，跳过本次升级");
+            report.error = Some(msg);
+            return Ok(report);
+        }
+        tracing::info!(free, need, db_bytes, "升级前磁盘余量检查通过");
+    }
+    if let Err(e) = conn.execute("VACUUM INTO ?1", params![backup.to_string_lossy()]) {
+        // 中途失败（含磁盘写满）可能留下半截备份：及时删掉，别让失败的升级继续占盘。
+        let _ = std::fs::remove_file(&backup);
+        return Err(e.into());
+    }
     tracing::info!(
         from = current,
         to = SCHEMA_VERSION,
@@ -468,4 +504,70 @@ fn next_backup_path(conn: &Connection, db_path: &Path, from: i64) -> Result<Path
         n += 1;
     }
     Ok(candidate)
+}
+
+const MIB: u64 = 1024 * 1024;
+const GIB: u64 = 1024 * MIB;
+
+/// 升级备份需要的最低可用空间：库大小的 1.05 倍 + 256 MiB。
+///
+/// `VACUUM INTO` 的产物约等于逻辑库大小；多留 5% 与 256 MiB 是为了容纳
+/// 迁移期间的 WAL / 临时写，避免写到 99% 时再失败一次。
+fn backup_space_required(db_bytes: u64) -> u64 {
+    db_bytes.saturating_mul(105) / 100 + 256 * MIB
+}
+
+/// 解析 `df -Pk` 第一块文件系统的可用空间（字节）。
+///
+/// POSIX `df -P` 的列是 `Filesystem 1024-blocks Used Available Capacity Mounted-on`。
+/// 挂载点可能含空格，所以先找带 `%` 的 Capacity 列，再取它前一列的 Available。
+/// 解析不出返回 `None`。
+fn parse_df_available_bytes(text: &str) -> Option<u64> {
+    let line = text.lines().nth(1)?;
+    let fields: Vec<&str> = line.split_whitespace().collect();
+    let cap = fields.iter().position(|f| f.ends_with('%'))?;
+    fields.get(cap.checked_sub(1)?)?.parse::<u64>().ok()?.checked_mul(1024)
+}
+
+/// 某目录所在文件系统的可用字节数。探测失败返回 `None`（跳过预检，不阻止升级）。
+#[cfg(unix)]
+fn free_space_bytes(dir: &Path) -> Option<u64> {
+    let out = std::process::Command::new("df")
+        .arg("-Pk")
+        .arg(dir)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    parse_df_available_bytes(&String::from_utf8_lossy(&out.stdout))
+}
+
+#[cfg(not(unix))]
+fn free_space_bytes(_dir: &Path) -> Option<u64> {
+    None
+}
+
+#[cfg(test)]
+mod space_tests {
+    use super::*;
+
+    #[test]
+    fn backup_space_keeps_margin_above_database_size() {
+        assert!(backup_space_required(0) >= 256 * MIB);
+        assert!(backup_space_required(11 * GIB) > 11 * GIB);
+        assert_eq!(backup_space_required(1000), 1050 + 256 * MIB);
+    }
+
+    #[test]
+    fn df_parser_handles_spaces_in_mount_point() {
+        let mac = "Filesystem     1024-blocks      Used Available Capacity Mounted on\n\
+                   /dev/disk3s1s1    239362496  13107200  48287744       22% /Volumes/My Passport\n";
+        assert_eq!(parse_df_available_bytes(mac), Some(48287744 * 1024));
+        let linux = "Filesystem 1024-blocks Used Available Capacity Mounted on\n\
+                     /dev/nvme0n1p2 1000000 100 900000 10% /\n";
+        assert_eq!(parse_df_available_bytes(linux), Some(900000 * 1024));
+        assert_eq!(parse_df_available_bytes("garbage"), None);
+        assert_eq!(parse_df_available_bytes("Filesystem blocks Used Available\n"), None);
+    }
 }

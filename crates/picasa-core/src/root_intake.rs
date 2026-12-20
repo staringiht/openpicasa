@@ -95,15 +95,17 @@ pub fn classify(candidate: &str, existing: &[String]) -> RootIntake {
 }
 
 /// `child` 是否严格位于 `parent` 之下（不含相等）。
+/// 统一走 `paths::compare_key`（NFC + 小写），避免 macOS 大小写不敏感 APFS 漏判父子重叠根。
 fn is_within(child: &str, parent: &str) -> bool {
-    if child == parent {
+    let ck = crate::paths::compare_key(child);
+    let mut pk = crate::paths::compare_key(parent);
+    if ck == pk {
         return false;
     }
-    let mut p = parent.to_string();
-    if !p.ends_with('/') {
-        p.push('/');
+    if !pk.ends_with('/') {
+        pk.push('/');
     }
-    child.starts_with(&p)
+    ck.starts_with(&pk)
 }
 
 /// 入口处就探一次目录可读性（`IDX-01` 验收要求「权限失败给原因」）。
@@ -232,6 +234,18 @@ mod tests {
             unreadable_reason(&missing)
                 .expect("缺失目录也要说明")
                 .contains("没有挂载")
+        );
+    }
+
+    #[test]
+    fn mixed_case_parent_and_child_detected_on_case_insensitive_fs() {
+        assert_eq!(
+            classify("/users/me/photos/2020", &s(&["/Users/Me/Photos"])),
+            RootIntake::ChildOf("/Users/Me/Photos".into())
+        );
+        assert_eq!(
+            classify("/users/me/photos", &s(&["/Users/Me/Photos/2020"])),
+            RootIntake::ParentOf(vec!["/Users/Me/Photos/2020".into()])
         );
     }
 }

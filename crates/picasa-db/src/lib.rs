@@ -89,6 +89,26 @@ fn unix_now_secs() -> i64 {
         .unwrap_or(0)
 }
 
+/// 缩略图批处理写操作（供扫描器独立 writer 线程单事务提交，避免解码线程争抢 DB 锁）。
+pub enum ThumbWriteOp {
+    PutThumb {
+        photo_id: i64,
+        tier: i64,
+        buf: ThumbBuf,
+    },
+    MarkCloudOnly {
+        photo_id: i64,
+    },
+    MarkFailed {
+        photo_id: i64,
+        state: ThumbState,
+        task_id: Option<i64>,
+        rel_path: Option<String>,
+        reason: String,
+        kind: FailureKind,
+    },
+}
+
 /// 索引库句柄。
 ///
 /// 内部 `Connection` 不是 `Sync`，上层（`picasa-core`）用一把锁把它串起来；
@@ -1002,6 +1022,32 @@ impl Db {
             .flatten())
     }
 
+    /// 一次性批量读取某个根下所有非空 `dir_mtime`（避免校验启动时的 N+1 查询）。
+    pub fn folder_dir_mtimes(&self, root_id: i64) -> Result<std::collections::HashMap<i64, i64>> {
+        let mut st = self.conn.prepare(
+            "SELECT id, dir_mtime FROM folders WHERE root_id = ?1 AND dir_mtime IS NOT NULL",
+        )?;
+        let rows = st.query_map(params![root_id], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+        })?;
+        let mut out = std::collections::HashMap::new();
+        for item in rows {
+            let (id, mtime) = item?;
+            out.insert(id, mtime);
+        }
+        Ok(out)
+    }
+
+    /// 某个根下的已入库目录数（供监视器判断单个根的配额，避免全库扫描）。
+    pub fn folder_count_for_root(&self, root_id: i64) -> Result<u32> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM folders WHERE root_id = ?1",
+            params![root_id],
+            |r| r.get(0),
+        )?;
+        Ok(n.max(0) as u32)
+    }
+
     /// 落库线程在**目录遍历完成时**写 `dir_mtime`（`07` §3.2 VERIFY-02：
     /// 与扫描结果同一事务，不是事后补一条）。
     pub fn set_folder_dir_mtime(&self, folder_id: i64, mtime_s: Option<i64>) -> Result<()> {
@@ -1259,17 +1305,48 @@ impl Db {
         force: bool,
         out: &mut ScanApply,
     ) -> Result<()> {
-        // 1) 一次性把该目录现有记录读进 HashMap（name_key → (id, size, mtime, ver)）
-        let mut existing: std::collections::HashMap<String, (i64, i64, i64, i64)> =
+        // 1) 一次性把该目录现有记录读进 HashMap（用于 L1 零写跳过判断）
+        #[derive(Clone)]
+        struct ExistingPhoto {
+            id: i64,
+            size_bytes: i64,
+            mtime_ns: i64,
+            decoder_ver: i64,
+            width: Option<i64>,
+            height: Option<i64>,
+            orientation: Option<i64>,
+            taken_at: Option<i64>,
+            taken_at_src: i64,
+            format: i64,
+            dims_status: i64,
+        }
+        let mut existing: std::collections::HashMap<String, ExistingPhoto> =
             std::collections::HashMap::new();
         {
             let mut st = self.conn.prepare(
-                "SELECT id, name_key, size_bytes, mtime_ns, decoder_ver
+                "SELECT id, name_key, size_bytes, mtime_ns, decoder_ver,
+                        width, height, orientation, taken_at, taken_at_src,
+                        format, dims_status
                  FROM photos WHERE folder_id = ?1",
             )?;
             let mut rows = st.query(params![folder_id])?;
             while let Some(r) = rows.next()? {
-                existing.insert(r.get(1)?, (r.get(0)?, r.get(2)?, r.get(3)?, r.get(4)?));
+                existing.insert(
+                    r.get(1)?,
+                    ExistingPhoto {
+                        id: r.get(0)?,
+                        size_bytes: r.get(2)?,
+                        mtime_ns: r.get(3)?,
+                        decoder_ver: r.get(4)?,
+                        width: r.get(5)?,
+                        height: r.get(6)?,
+                        orientation: r.get(7)?,
+                        taken_at: r.get(8)?,
+                        taken_at_src: r.get(9)?,
+                        format: r.get(10)?,
+                        dims_status: r.get(11)?,
+                    },
+                );
             }
         }
 
@@ -1279,46 +1356,57 @@ impl Db {
         for it in items {
             seen.insert(it.name_key.as_str());
             match existing.get(&it.name_key) {
-                Some((id, size, mtime, ver))
-                    if *size == it.size_bytes
-                        && *mtime == it.mtime_ns
-                        && *ver == decoder_ver
+                Some(ex)
+                    if ex.size_bytes == it.size_bytes
+                        && ex.mtime_ns == it.mtime_ns
+                        && ex.decoder_ver == decoder_ver
                         && !force =>
                 {
-                    // 缓存键相同：只更新可能变化的 EXIF 摘要字段，不改 thumb_state
-                    // dims_status 跟着宽高一起刷新：扫描器给了宽高就算「已完成」，
-                    // 没给就回到「待回填」（下一轮回填会再试）。
+                    // 缓存键相同：在内存中比较可能变化的 EXIF/格式/尺寸状态字段，
+                    // 完全一致时跳过 UPDATE，实现真正的 L1 零写。
                     //
-                    // ⚠️ 但**终态（2）必须保住**。`dims_status = 2` 的含义是「文件读得到、
-                    // 但拿不到宽高」（HEIC/AVIF/文件头损坏），它的 `width` 永远是 NULL。
-                    // 早期版本这里无条件写 0，于是这批照片每次启动都被打回「待回填」：
-                    // 25.9 万张的真实库里实测 **903 张**，每启动一次就把这 903 个文件头
-                    // 重读一遍、再由回填线程重新判一次失败——永远没有终止的一天。
-                    // 「文件没变过」是保住终态的前提；变了就把状态归零重试（见下面的分支）。
-                    self.conn.execute(
-                        "UPDATE photos SET width = ?2, height = ?3, orientation = ?4,
-                                           taken_at = ?5, taken_at_src = ?6,
-                                           -- `format = 0` 表示「这次没判」→ 保留库里的值。
-                                           -- 缓存命中的路径不重读文件头，它不该把已知格式抹掉。
-                                           format = CASE WHEN ?7 = 0 THEN format ELSE ?7 END,
-                                           dims_status = CASE
-                                               WHEN ?2 IS NOT NULL AND ?3 IS NOT NULL THEN 1
-                                               WHEN dims_status = 2 THEN 2
-                                               ELSE 0 END
-                         WHERE id = ?1",
-                        params![
-                            id,
-                            it.width,
-                            it.height,
-                            it.orientation,
-                            it.taken_at,
-                            it.taken_at_src,
-                            it.format
-                        ],
-                    )?;
+                    // ⚠️ 终态（2）必须保住（HEIC/AVIF/文件头损坏）。
+                    let new_format = if it.format == 0 {
+                        ex.format
+                    } else {
+                        it.format
+                    };
+                    let new_dims_status = if it.width.is_some() && it.height.is_some() {
+                        1
+                    } else if ex.dims_status == 2 {
+                        2
+                    } else {
+                        0
+                    };
+                    let unchanged_all = ex.width == it.width
+                        && ex.height == it.height
+                        && ex.orientation == it.orientation
+                        && ex.taken_at == it.taken_at
+                        && ex.taken_at_src == it.taken_at_src
+                        && ex.format == new_format
+                        && ex.dims_status == new_dims_status;
+                    if !unchanged_all {
+                        self.conn.execute(
+                            "UPDATE photos SET width = ?2, height = ?3, orientation = ?4,
+                                               taken_at = ?5, taken_at_src = ?6,
+                                               format = ?7, dims_status = ?8
+                             WHERE id = ?1",
+                            params![
+                                ex.id,
+                                it.width,
+                                it.height,
+                                it.orientation,
+                                it.taken_at,
+                                it.taken_at_src,
+                                new_format,
+                                new_dims_status,
+                            ],
+                        )?;
+                    }
                     out.unchanged += 1;
                 }
-                Some((id, ..)) => {
+                Some(ex) => {
+                    let id = &ex.id;
                     // 缓存键变了：元数据更新 + 缩略图作废（thumb_state 归零、BLOB 删掉）
                     self.conn.execute(
                         "UPDATE photos SET size_bytes = ?2, mtime_ns = ?3, width = ?4,
@@ -1391,7 +1479,7 @@ impl Db {
         let stale: Vec<(i64, String)> = existing
             .iter()
             .filter(|(k, _)| !seen.contains(k.as_str()))
-            .map(|(k, v)| (v.0, k.clone()))
+            .map(|(k, v)| (v.id, k.clone()))
             .collect();
         for (id, name_key) in stale {
             // M4.3 / R-M43-02：删 live 行前先快照用户标记，避免 CASCADE 静默带走。
@@ -1427,30 +1515,35 @@ impl Db {
             params![folder_id, dir_mtime],
         )?;
 
-        // ---- 递归计数缓存（`07` §4.1：同一事务维护 `total_count`）
+        // ---- 递归计数缓存（`07` §4.1：同一事务自底向上维护任意深度 `total_count`）
         //
-        // 只沿 parent 链往上走：一个目录的增删只影响它的祖先，不影响兄弟或子孙。
-        // 4330 个目录、平均深 4 层 → 约 4 次 UPDATE，可以忽略。
-        //
-        // ⚠️ 与 `folder_counts()` 的关系：后者读 `direct_count`（本层），
-        // 快照里的 `folder_totals` 由**同事务内存聚合**算出（见 `count_snapshot`）。
-        // 这一列只是缓存，给 M4+ 的查询用；**UI 不读它**。
-        self.conn.execute(
-            "WITH RECURSIVE up(id) AS (
-                 SELECT parent_id FROM folders WHERE id = ?1 AND parent_id IS NOT NULL
-                  UNION ALL
-                 SELECT f.parent_id FROM folders f JOIN up ON f.id = up.id
-                  WHERE f.parent_id IS NOT NULL
-             )
-             UPDATE folders SET total_count = COALESCE(
-                 (SELECT SUM(direct_count) FROM folders c
-                   WHERE c.id = folders.id
-                      OR c.parent_id = folders.id
-                      OR c.parent_id IN (SELECT id FROM folders WHERE parent_id = folders.id))
-             , 0)
-             WHERE id IN (SELECT id FROM up)",
-            params![folder_id],
-        )?;
+        // 从当前目录沿 parent_id 链逐层向上刷新，每层只汇总 direct_count 与直接子目录的
+        // total_count，不再受固定 2 层 CTE 限制。加 128 层上限防异常环。
+        let mut cur = Some(folder_id);
+        let mut steps = 0usize;
+        while let Some(fid) = cur {
+            if steps >= 128 {
+                break;
+            }
+            steps += 1;
+            self.conn.execute(
+                "UPDATE folders
+                 SET total_count = direct_count + COALESCE(
+                     (SELECT SUM(total_count) FROM folders c WHERE c.parent_id = ?1), 0
+                 )
+                 WHERE id = ?1",
+                params![fid],
+            )?;
+            cur = self
+                .conn
+                .query_row(
+                    "SELECT parent_id FROM folders WHERE id = ?1",
+                    params![fid],
+                    |r| r.get::<_, Option<i64>>(0),
+                )
+                .optional()?
+                .flatten();
+        }
         Ok(())
     }
 
@@ -2230,6 +2323,89 @@ impl Db {
         Ok(())
     }
 
+    /// 单事务批量应用缩略图写入/状态更新/失败记录，消除 Rayon 逐张抢锁与频繁提交。
+    pub fn apply_thumb_writes_batch(&self, ops: &[ThumbWriteOp]) -> Result<usize> {
+        if ops.is_empty() {
+            return Ok(0);
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        let mut applied = 0usize;
+        {
+            let mut st_put = tx.prepare_cached(
+                "INSERT INTO thumbs (photo_id, tier, w, h, format, data)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(photo_id, tier) DO UPDATE SET
+                     w = excluded.w, h = excluded.h,
+                     format = excluded.format, data = excluded.data",
+            )?;
+            let mut st_ok = tx.prepare_cached(
+                "UPDATE photos SET thumb_state = 1 WHERE id = ?1",
+            )?;
+            let mut st_cloud = tx.prepare_cached(
+                "UPDATE photos SET thumb_state = ?2 WHERE id = ?1 AND thumb_state != 1",
+            )?;
+            let mut st_state = tx.prepare_cached(
+                "UPDATE photos SET thumb_state = ?2 WHERE id = ?1",
+            )?;
+            let mut st_fail = tx.prepare_cached(
+                "INSERT INTO index_task_failures
+                     (task_id, relative_path, error_code, attempts, updated_at, kind, ignored)
+                 VALUES (?1, ?2, ?3, 1, strftime('%s','now'), ?4, 0)
+                 ON CONFLICT(task_id, relative_path) DO UPDATE SET
+                     error_code = excluded.error_code,
+                     attempts   = index_task_failures.attempts + 1,
+                     updated_at = excluded.updated_at",
+            )?;
+            for op in ops {
+                match op {
+                    ThumbWriteOp::PutThumb {
+                        photo_id,
+                        tier,
+                        buf,
+                    } => {
+                        match st_put.execute(params![
+                            photo_id,
+                            tier,
+                            buf.w,
+                            buf.h,
+                            buf.format,
+                            buf.data
+                        ]) {
+                            Ok(_) => {
+                                let _ = st_ok.execute(params![photo_id]);
+                            }
+                            Err(e) => {
+                                tracing::warn!(error = %e, photo_id, "写缩略图失败，标记为失败");
+                                let _ = st_state.execute(params![photo_id, ThumbState::Failed as i64]);
+                            }
+                        }
+                        applied += 1;
+                    }
+                    ThumbWriteOp::MarkCloudOnly { photo_id } => {
+                        let _ = st_cloud.execute(params![photo_id, ThumbState::CloudOnly as i64]);
+                        applied += 1;
+                    }
+                    ThumbWriteOp::MarkFailed {
+                        photo_id,
+                        state,
+                        task_id,
+                        rel_path,
+                        reason,
+                        kind,
+                    } => {
+                        let _ = st_state.execute(params![photo_id, *state as i64]);
+                        if let (Some(tid), Some(rel)) = (task_id, rel_path) {
+                            let _ = st_fail.execute(params![tid, rel, reason, kind.code()]);
+                        }
+                        applied += 1;
+                    }
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(applied)
+    }
+
     pub fn get_thumb(&self, photo_id: i64, tier: i64) -> Result<Option<ThumbBuf>> {
         Ok(self
             .conn
@@ -2393,13 +2569,17 @@ impl Db {
         if ids.is_empty() {
             return Ok(0);
         }
-        let placeholders = vec!["?"; ids.len()].join(",");
-        let sql = format!("SELECT COUNT(*) FROM photos WHERE folder_id IN ({placeholders})");
-        let mut st = self.conn.prepare(&sql)?;
-        let count = st.query_row(rusqlite::params_from_iter(ids.iter()), |r| {
-            r.get::<_, i64>(0)
-        })?;
-        Ok(count)
+        let mut total = 0i64;
+        for chunk in ids.chunks(500) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!("SELECT COUNT(*) FROM photos WHERE folder_id IN ({placeholders})");
+            let mut st = self.conn.prepare(&sql)?;
+            let count = st.query_row(rusqlite::params_from_iter(chunk.iter()), |r| {
+                r.get::<_, i64>(0)
+            })?;
+            total += count;
+        }
+        Ok(total)
     }
 
     /// M4.3 IDX-11：一个 root 下「带用户标记」的照片数（作用域确认框显示用）。
@@ -2424,19 +2604,25 @@ impl Db {
         if ids.is_empty() {
             return Ok(Some(0));
         }
-        let placeholders = vec!["?"; ids.len()].join(",");
-        let sql = format!(
-            "SELECT COUNT(*) FROM photos p WHERE p.folder_id IN ({placeholders}) \
-             AND (p.starred = 1 \
-                  OR EXISTS (SELECT 1 FROM captions c WHERE c.photo_id = p.id) \
-                  OR EXISTS (SELECT 1 FROM tags t WHERE t.photo_id = p.id) \
-                  OR EXISTS (SELECT 1 FROM album_photos ap WHERE ap.photo_id = p.id))"
-        );
-        let mut st = self.conn.prepare(&sql)?;
-        let count = st.query_row(rusqlite::params_from_iter(ids.iter()), |r| {
-            r.get::<_, i64>(0)
-        })?;
-        Ok(Some(count))
+        let mut total = 0i64;
+        for chunk in ids.chunks(500) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT COUNT(*) FROM photos p WHERE p.folder_id IN ({placeholders}) \
+                 AND (p.starred = 1 \
+                      OR p.rating != 0 \
+                      OR p.flag != 0 \
+                      OR EXISTS (SELECT 1 FROM captions c WHERE c.photo_id = p.id) \
+                      OR EXISTS (SELECT 1 FROM tags t WHERE t.photo_id = p.id) \
+                      OR EXISTS (SELECT 1 FROM album_photos ap WHERE ap.photo_id = p.id))"
+            );
+            let mut st = self.conn.prepare(&sql)?;
+            let count = st.query_row(rusqlite::params_from_iter(chunk.iter()), |r| {
+                r.get::<_, i64>(0)
+            })?;
+            total += count;
+        }
+        Ok(Some(total))
     }
 
     pub fn subtree_folder_ids(&self, folder_id: i64) -> Result<Vec<i64>> {
@@ -2970,14 +3156,16 @@ impl Db {
             return Ok(());
         }
         let now = unix_now_secs();
-        let holes = std::iter::repeat_n("?", folder_ids.len())
-            .collect::<Vec<_>>()
-            .join(",");
-        let sql = format!("UPDATE folders SET last_verified_at = ?1 WHERE id IN ({holes})");
-        let mut st = self.conn.prepare(&sql)?;
-        st.execute(rusqlite::params_from_iter(
-            std::iter::once(now).chain(folder_ids.iter().copied()),
-        ))?;
+        for chunk in folder_ids.chunks(500) {
+            let holes = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!("UPDATE folders SET last_verified_at = ?1 WHERE id IN ({holes})");
+            let mut st = self.conn.prepare(&sql)?;
+            st.execute(rusqlite::params_from_iter(
+                std::iter::once(now).chain(chunk.iter().copied()),
+            ))?;
+        }
         Ok(())
     }
 
@@ -3239,17 +3427,20 @@ impl Db {
         // folders 里有 root_id / parent_id 自引用：先断开父链再删，避免自引用外键顺序问题
         tx.execute("UPDATE folders SET parent_id = NULL", [])?;
         tx.execute("DELETE FROM folders", [])?;
-        tx.commit()?;
-        // M7-IDX-P0-1：全库清空后每个根都进入「索引已移除」态（持久、跨重启），
-        // 否则管理页照旧报「正常」、而照片一张都没有——用户不知道需要重建。
+        // M7-IDX-P0-1 / M8 P0：在同一事务内原子写入「索引已移除」标记，避免崩溃后空根显示「正常」。
         let root_ids: Vec<i64> = {
-            let mut st = self.conn.prepare("SELECT id FROM roots")?;
+            let mut st = tx.prepare("SELECT id FROM roots")?;
             let rows = st.query_map([], |r| r.get(0))?;
             rows.collect::<std::result::Result<Vec<_>, _>>()?
         };
         for id in root_ids {
-            let _ = self.mark_root_index_removed(id);
+            tx.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, '1')
+                 ON CONFLICT(key) DO UPDATE SET value = '1'",
+                params![format!("m43_index_removed_{id}")],
+            )?;
         }
+        tx.commit()?;
 
         Ok((photos.max(0) as u64, thumbs.max(0) as u64))
     }
@@ -3317,67 +3508,80 @@ impl Db {
         //    范围重新扫回来（IDX-11 / G11.3）。
         self.invalidate_scope_intents(&tx, root_id, &root_path)?;
         if folder_ids.is_empty() {
+            // 即便一行索引都没建过，也要在同一事务内原子落「已移除」标记。
+            tx.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, '1')
+                 ON CONFLICT(key) DO UPDATE SET value = '1'",
+                params![format!("m43_index_removed_{root_id}")],
+            )?;
             tx.commit()?;
-            // 即便一行索引都没建过，也要落「已移除」标记：用户点了删除，
-            // 界面必须能区分「删过」与「从没索引过」（IDX-10 的「隐藏范围」）。
-            self.mark_root_index_removed(root_id)?;
             return Ok((0, 0));
         }
-        let placeholders = vec!["?"; folder_ids.len()].join(",");
-        let in_ids = format!("({placeholders})");
 
-        // 1) 标记快照：整棵子树一把抓（集合式，5 条语句）。
-        //    早先版本逐个 folders.path 调 snapshot_for_folder，而那个函数又逐张照片
-        //    跑 6 条 SQL——9.6 万张照片 ≈ 58 万条语句挤在一个事务里，期间一直持有
-        //    DB 锁，UI 每帧抢锁就冻结五十秒（实机复现，见 v0.7-dev20）。
+        // 1) 标记快照：整棵子树一把抓（集合式，已按 500 分块）。
         if self.has_identity {
             identity::snapshot_for_folder_ids(&tx, &folder_ids)?;
         }
-        // 2) 计数 + 删子表 photos（thumbs / captions / tags / album_photos 靠 CASCADE）
-        let photos: i64 = tx.query_row(
-            &format!("SELECT COUNT(*) FROM photos WHERE folder_id IN {in_ids}"),
-            rusqlite::params_from_iter(folder_ids.iter()),
-            |r| r.get(0),
-        )?;
-        let thumbs: i64 = tx
-            .query_row(
-                &format!(
-                    "SELECT COUNT(*) FROM thumbs t JOIN photos p ON p.id = t.photo_id
-                      WHERE p.folder_id IN {in_ids}"
-                ),
-                rusqlite::params_from_iter(folder_ids.iter()),
-                |r| r.get(0),
-            )
-            .unwrap_or(0);
-        tx.execute(
-            &format!("DELETE FROM photos WHERE folder_id IN {in_ids}"),
-            rusqlite::params_from_iter(folder_ids.iter()),
-        )?;
+        // 2) 计数 + 删子表 photos（thumbs / captions / tags / album_photos 靠 CASCADE），均按 500 分块防超变量上限。
+        let mut photos = 0i64;
+        let mut thumbs = 0i64;
+        for chunk in folder_ids.chunks(500) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let in_ids = format!("({placeholders})");
+            photos += tx.query_row(
+                &format!("SELECT COUNT(*) FROM photos WHERE folder_id IN {in_ids}"),
+                rusqlite::params_from_iter(chunk.iter()),
+                |r| r.get::<_, i64>(0),
+            )?;
+            thumbs += tx
+                .query_row(
+                    &format!(
+                        "SELECT COUNT(*) FROM thumbs t JOIN photos p ON p.id = t.photo_id
+                          WHERE p.folder_id IN {in_ids}"
+                    ),
+                    rusqlite::params_from_iter(chunk.iter()),
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap_or(0);
+            tx.execute(
+                &format!("DELETE FROM photos WHERE folder_id IN {in_ids}"),
+                rusqlite::params_from_iter(chunk.iter()),
+            )?;
+        }
         // 3) 断开子树内/外指向这些 folder 的 parent_id，再删 folder 行
-        tx.execute(
-            &format!("UPDATE folders SET parent_id = NULL WHERE parent_id IN {in_ids}"),
-            rusqlite::params_from_iter(folder_ids.iter()),
-        )?;
-        tx.execute(
-            &format!("UPDATE folders SET parent_id = NULL WHERE id IN {in_ids}"),
-            rusqlite::params_from_iter(folder_ids.iter()),
-        )?;
-        tx.execute(
-            &format!("DELETE FROM folders WHERE id IN {in_ids}"),
-            rusqlite::params_from_iter(folder_ids.iter()),
-        )?;
-        // 4) 该 scope 的持久任务意图已在步骤 0（同一事务、且在「有没有已建索引」
-        //    的早退之前）统一作废，这里不必也不能重复开事务再写一遍。
-        // 失败明细属于被移除的范围，一并清掉（其它 root 的任务/失败不受影响）。
+        for chunk in folder_ids.chunks(500) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let in_ids = format!("({placeholders})");
+            tx.execute(
+                &format!("UPDATE folders SET parent_id = NULL WHERE parent_id IN {in_ids}"),
+                rusqlite::params_from_iter(chunk.iter()),
+            )?;
+            tx.execute(
+                &format!("UPDATE folders SET parent_id = NULL WHERE id IN {in_ids}"),
+                rusqlite::params_from_iter(chunk.iter()),
+            )?;
+        }
+        for chunk in folder_ids.chunks(500) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let in_ids = format!("({placeholders})");
+            tx.execute(
+                &format!("DELETE FROM folders WHERE id IN {in_ids}"),
+                rusqlite::params_from_iter(chunk.iter()),
+            )?;
+        }
+        // 4) 失败明细属于被移除的范围，一并清掉（其它 root 的任务/失败不受影响）。
         tx.execute(
             "DELETE FROM index_task_failures WHERE task_id IN \
                 (SELECT task_id FROM index_tasks WHERE root_id = ?1)",
             params![root_id],
         )?;
+        // IDX-10 / M8 P0：同一事务原子写入「已移除」标记。
+        tx.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, '1')
+             ON CONFLICT(key) DO UPDATE SET value = '1'",
+            params![format!("m43_index_removed_{root_id}")],
+        )?;
         tx.commit()?;
-        // IDX-10：移除索引后该根进入「已移除」态（持久、跨重启），
-        // 界面据此显示「索引已移除」而不是照旧报「正常」。
-        self.mark_root_index_removed(root_id)?;
 
         Ok((photos.max(0) as u64, thumbs.max(0) as u64))
     }
@@ -4111,5 +4315,101 @@ mod tests {
         // 只查子集时也只返回子集
         let sub = db.tags_for_ids(&[c]).unwrap();
         assert!(sub.is_empty());
+    }
+
+    #[test]
+    fn rating_and_flag_survive_clear_index_for_root_and_rescan() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("lib.sqlite")).unwrap();
+        let root_path = dir.path().join("photos");
+        std::fs::create_dir_all(&root_path).unwrap();
+        let root_str = root_path.to_string_lossy().to_string();
+        let root_key = pathutil::compare_key(&root_str);
+        let root_id = db.upsert_root(&root_str, 0, true).unwrap();
+        let fid = db.upsert_folder(&root_str, &root_key, None).unwrap();
+
+        let item = PhotoInput {
+            name: "keep.jpg".into(),
+            name_key: "keep.jpg".into(),
+            size_bytes: 123,
+            mtime_ns: 456,
+            width: Some(100),
+            height: Some(80),
+            orientation: Some(1),
+            taken_at: Some(1_700_000_000),
+            taken_at_src: 1,
+            format: 1,
+        };
+        db.apply_scan(fid, &root_str, &[item.clone()], 0).unwrap();
+        let pid = db.photos(Some(&[fid]), SortSpec::default(), 10).unwrap()[0].id;
+        db.set_rating(&[pid], 4).unwrap();
+        db.set_flag(&[pid], true).unwrap();
+        db.set_starred(&[pid], true).unwrap();
+
+        assert_eq!(db.marker_count_for_root(root_id).unwrap(), Some(1));
+        db.clear_index_for_root(root_id).unwrap();
+        assert!(db.root_index_removed(root_id).unwrap());
+
+        let fid2 = db.upsert_folder(&root_str, &root_key, None).unwrap();
+        db.apply_scan(fid2, &root_str, &[item], 0).unwrap();
+        let restored = &db.photos(Some(&[fid2]), SortSpec::default(), 10).unwrap()[0];
+        assert_eq!(restored.rating, 4);
+        assert!(restored.flag);
+        assert!(restored.starred);
+    }
+
+    #[test]
+    fn deep_total_count_and_l1_unchanged_skip() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("lib.sqlite")).unwrap();
+        let p0 = dir.path().join("r");
+        let p1 = p0.join("a");
+        let p2 = p1.join("b");
+        let p3 = p2.join("c");
+        std::fs::create_dir_all(&p3).unwrap();
+        let s0 = p0.to_string_lossy().to_string();
+        let s1 = p1.to_string_lossy().to_string();
+        let s2 = p2.to_string_lossy().to_string();
+        let s3 = p3.to_string_lossy().to_string();
+        let root_id = db.upsert_root(&s0, 0, true).unwrap();
+        let f0 = db.upsert_folder(&s0, &pathutil::compare_key(&s0), None).unwrap();
+        let f1 = db.upsert_folder(&s1, &pathutil::compare_key(&s1), None).unwrap();
+        let f2 = db.upsert_folder(&s2, &pathutil::compare_key(&s2), None).unwrap();
+        let f3 = db.upsert_folder(&s3, &pathutil::compare_key(&s3), None).unwrap();
+        db.conn.execute("UPDATE folders SET root_id = ?1 WHERE id = ?2", params![root_id, f0]).unwrap();
+        db.conn.execute("UPDATE folders SET root_id = ?1, parent_id = ?2 WHERE id = ?3", params![root_id, f0, f1]).unwrap();
+        db.conn.execute("UPDATE folders SET root_id = ?1, parent_id = ?2 WHERE id = ?3", params![root_id, f1, f2]).unwrap();
+        db.conn.execute("UPDATE folders SET root_id = ?1, parent_id = ?2 WHERE id = ?3", params![root_id, f2, f3]).unwrap();
+
+        let item = PhotoInput {
+            name: "deep.jpg".into(),
+            name_key: "deep.jpg".into(),
+            size_bytes: 10,
+            mtime_ns: 20,
+            width: Some(100),
+            height: Some(100),
+            orientation: Some(1),
+            taken_at: Some(1_700_000_000),
+            taken_at_src: 1,
+            format: 1,
+        };
+        db.apply_scan(f3, &s3, &[item.clone()], 0).unwrap();
+        for fid in [f0, f1, f2, f3] {
+            let total: i64 = db
+                .conn
+                .query_row("SELECT total_count FROM folders WHERE id = ?1", params![fid], |r| r.get(0))
+                .unwrap();
+            assert_eq!(total, 1, "folder {fid} total_count should include depth-4 child");
+        }
+        assert_eq!(db.folder_count_for_root(root_id).unwrap(), 4);
+        let mtimes = db.folder_dir_mtimes(root_id).unwrap();
+        assert!(mtimes.contains_key(&f3));
+
+        let changes_before = db.conn.total_changes();
+        let res = db.apply_scan(f3, &s3, &[item], 0).unwrap();
+        let changes_after = db.conn.total_changes();
+        assert_eq!(res.unchanged, 1);
+        // Only folders UPDATE (direct_count/dir_mtime/total_count) runs for 4 ancestors; photos row is NOT updated.
+        assert_eq!(changes_after - changes_before, 5);
     }
 }

@@ -485,6 +485,7 @@ mod tests {
                 Some(0)
             },
             reason: None,
+            started_at: 0.0,
             last_update: 0.0,
             failures: Vec::new(),
             system_paused: state == IndexState::Paused,

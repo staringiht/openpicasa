@@ -188,6 +188,9 @@ struct Inner {
     /// **在持有 db 锁时比较**，与 `delete_index` 在同一把锁下改号，
     /// 两者互斥，任何交错都不会让旧世代的行落库。
     epoch: AtomicU64,
+    /// 正在删除的单个根目录集合：单根删除不再抬高全局 `epoch` 或全局暂停，
+    /// 因此其他正在扫描的根不会被误杀。
+    cancelled_roots: Mutex<HashSet<String>>,
     /// 正在删除索引（防止连点重复触发）
     deleting: AtomicBool,
     /// 本次删除索引期间，抑制"索引完成"的收尾事件（否则会弹一条误导性的完成提示）
@@ -245,6 +248,7 @@ impl IndexService {
             queued: Mutex::new(HashSet::new()),
             paused: AtomicBool::new(persisted_pause),
             epoch: AtomicU64::new(0),
+            cancelled_roots: Mutex::new(HashSet::new()),
             deleting: AtomicBool::new(false),
             suppress_finish: AtomicBool::new(false),
             thumb_pool,
@@ -488,50 +492,59 @@ impl IndexService {
         let spawned = std::thread::Builder::new()
             .name(thread_name.into())
             .spawn(move || {
-                // ① 先停写：暂停 + 作废当前世代，让在跑的扫描放弃后续目录。
-                //    记下删除前的「用户暂停」状态：删除只是临时停写，不该顺手
-                //    把用户按下的**持久**暂停意图清掉（M4.3 IDX-07）。
-                let was_paused = inner.paused.load(Ordering::SeqCst);
-                inner.suppress_finish.store(true, Ordering::SeqCst);
-                inner.paused.store(true, Ordering::SeqCst);
-                inner.epoch.fetch_add(1, Ordering::SeqCst);
+                // 单根删除只标记该根进 `cancelled_roots`，不暂停全局、不抬高全局 `epoch`、
+                // 不清空其它根的 `pending`/`queued`（彻底消除跨根误杀与 `pending` 下溢）。
+                let is_full_wipe = scope.is_none();
+                let was_paused = if is_full_wipe {
+                    let wp = inner.paused.load(Ordering::SeqCst);
+                    inner.suppress_finish.store(true, Ordering::SeqCst);
+                    inner.paused.store(true, Ordering::SeqCst);
+                    inner.epoch.fetch_add(1, Ordering::SeqCst);
+                    let deadline = Instant::now() + Duration::from_secs(10);
+                    while inner.pending.load(Ordering::Relaxed) > 0 && Instant::now() < deadline {
+                        std::thread::sleep(Duration::from_millis(30));
+                    }
+                    wp
+                } else {
+                    if let Some(p) = &scope
+                        && let Ok(mut cr) = inner.cancelled_roots.lock()
+                    {
+                        cr.insert(p.clone());
+                    }
+                    false
+                };
 
-                // ② 等手里那一次 `apply_dir` 落完（它要么在锁内看到新世代而放弃，
-                //    要么已经写完——两种都由 db 锁串行化，这里只要等到队列安静）
-                let deadline = Instant::now() + Duration::from_secs(10);
-                while inner.pending.load(Ordering::Relaxed) > 0 && Instant::now() < deadline {
-                    std::thread::sleep(Duration::from_millis(30));
-                }
-
-                // ③ 删。**在同一把锁里再抬一次世代**：`apply_dir` 也是在锁内比世代，
-                //    所以此后再没有任何写入能漏进来。
+                // 执行删除。全库删除在同一把锁里再抬一次世代；单根删除由 `cancelled_roots` 在锁内守卫。
                 let outcome: Result<(u64, u64)> = match lock_db(&inner.db) {
                     Some(db) => {
-                        inner.epoch.fetch_add(1, Ordering::SeqCst);
+                        if is_full_wipe {
+                            inner.epoch.fetch_add(1, Ordering::SeqCst);
+                        }
                         op(&db)
                     }
                     None => Err(CoreError::Other("db 锁中毒".into())),
                 };
 
-                // ④ 收尾：计数器、排队集合、面板任务全部归零
-                inner.dirs.store(0, Ordering::Relaxed);
-                inner.found.store(0, Ordering::Relaxed);
-                inner.pending.store(0, Ordering::Relaxed);
-                if let Ok(mut q) = inner.queued.lock() {
-                    q.clear();
-                }
-                if let Ok(mut s) = inner.started.lock() {
-                    *s = None;
-                }
-                // 全库删除 → 面板整体复位；单根删除 → 只 forget 该 root 这一条，
-                // 别把其它 root 正在显示的任务也清掉（IDX-11 / G11.4）。
-                if let Some(p) = &scope {
-                    inner.board.forget(p);
-                } else {
+                if is_full_wipe {
+                    // 全库删除：计数器、排队集合、面板任务全部归零（worker 用 saturating_sub 防下溢）
+                    inner.dirs.store(0, Ordering::Relaxed);
+                    inner.found.store(0, Ordering::Relaxed);
+                    inner.pending.store(0, Ordering::Relaxed);
+                    if let Ok(mut q) = inner.queued.lock() {
+                        q.clear();
+                    }
+                    if let Ok(mut s) = inner.started.lock() {
+                        *s = None;
+                    }
                     inner.board.forget_all();
+                    inner.paused.store(was_paused, Ordering::SeqCst);
+                    inner.suppress_finish.store(false, Ordering::SeqCst);
+                } else if let Some(p) = &scope {
+                    inner.board.forget(p);
+                    if let Ok(mut cr) = inner.cancelled_roots.lock() {
+                        cr.remove(p);
+                    }
                 }
-                inner.paused.store(was_paused, Ordering::SeqCst);
-                inner.suppress_finish.store(false, Ordering::SeqCst);
                 inner.deleting.store(false, Ordering::SeqCst);
 
                 match outcome {
@@ -1026,7 +1039,19 @@ fn worker_loop(rx: Receiver<Job>, inner: Arc<Inner>) {
                     q.remove(&key);
                 }
                 run_job(&inner, job);
-                if inner.pending.fetch_sub(1, Ordering::Relaxed) <= 1 {
+                let mut prev = inner.pending.load(Ordering::Relaxed);
+                while prev > 0 {
+                    match inner.pending.compare_exchange_weak(
+                        prev,
+                        prev - 1,
+                        Ordering::Relaxed,
+                        Ordering::Relaxed,
+                    ) {
+                        Ok(_) => break,
+                        Err(actual) => prev = actual,
+                    }
+                }
+                if prev <= 1 {
                     // 删除索引期间不发"索引完成"：那条提示会让用户以为刚删掉的东西又建好了
                     if !inner.suppress_finish.swap(false, Ordering::SeqCst) {
                         let photos = inner.found.load(Ordering::Relaxed);
@@ -1299,7 +1324,9 @@ fn apply_dir(
         };
         // ⚠️ 世代判据必须在**持锁时**比较：`delete_index` 也是在锁内加号，
         // 两边互斥，所以不存在"删完了又被写回来"的交错。返回 `false` = 本目录没落库。
-        if inner.epoch.load(Ordering::SeqCst) != epoch {
+        if inner.epoch.load(Ordering::SeqCst) != epoch
+            || is_root_cancelled(inner, &dir_str)
+        {
             return Ok(None);
         }
         let folder_id = guard.upsert_folder(&dir_str, &dir_key, volume_id.as_deref())?;
@@ -1363,7 +1390,9 @@ fn walk_and_store(
             return Err(CoreError::Other("db 锁中毒".into()));
         };
         // 与 `apply_dir` 同一个判据：删索引那一瞬间不许再插回一行
-        if inner.epoch.load(Ordering::SeqCst) != epoch {
+        if inner.epoch.load(Ordering::SeqCst) != epoch
+            || is_root_cancelled(inner, key)
+        {
             return Ok(None);
         }
         let volume_id = volume_of(root);
@@ -1374,16 +1403,16 @@ fn walk_and_store(
     let dirs = collect_dirs(inner, root, &exclusion);
 
     // 1.5) 崩溃恢复：从上次提交的检查点**之后**继续（IDX-08）。
-    //     检查点存的是「本目录已完整落库」的 canonical 路径；`collect_dirs`
-    //     是排序 DFS，顺序稳定，所以按路径定位一次即可。暂停的任务靠
-    //     `resume_task` 重新入队时同样走这里，不会从根重复全扫。
+    //     使用词典序 `>` 定位首个尚未处理的目录，避免检查点目录被删除/改名时退回 0 重头全扫。
     let mut start = 0usize;
     if let Some(id) = task_id
         && let Ok(db) = inner.db.lock()
         && let Some(cp) = db.task_intent(id).ok().flatten().and_then(|t| t.checkpoint)
-        && let Some(pos) = dirs.iter().position(|d| paths::canonical_string(d) == cp)
     {
-        start = pos + 1;
+        start = dirs
+            .iter()
+            .position(|d| paths::canonical_string(d).as_str() > cp.as_str())
+            .unwrap_or(dirs.len());
     }
 
     // 2) 再逐目录处理（贵）：列直接文件 → probe → 落库 → 报进度
@@ -1426,8 +1455,8 @@ fn walk_and_store(
         {
             continue;
         }
-        // 索引被删了（世代变了）→ 剩下的目录没有意义，收工
-        if inner.epoch.load(Ordering::SeqCst) != epoch {
+        // 索引被删（全局 epoch 或单根 cancelled_roots）→ 剩下的目录没有意义，收工
+        if inner.epoch.load(Ordering::SeqCst) != epoch || is_root_cancelled(inner, key) {
             tracing::info!(root = %root.display(), "索引已删除，本次扫描作废");
             return Ok(None);
         }
@@ -1769,151 +1798,196 @@ fn process_batch(
     // 本批有效处理条数（写成功 + 标记失败）。若一批下来一条都没推进，
     // 说明状态写不进库——此时再循环就是死循环，必须退出去。
     let progressed = AtomicU64::new(0);
+    let abort = AtomicBool::new(false);
+    let intent_check = AtomicU64::new(0);
 
-    // 在**专用池**里跑，不用全局池——全局池线程数等于逻辑核数，
-    // 会把界面线程和合成器一起挤掉（见 `Inner::thumb_pool` 的注释）。
-    inner.thumb_pool.install(|| {
-        pending.par_iter().for_each(|row| {
-            // 暂停：在这里死等。缩略图阶段是「暂停索引」最贵的部分（每张都要解码），
-            // 不停下来的话用户按了暂停还在掉 CPU，等于按钮没生效。
-            block_while_paused(inner);
-            if inner.cancel.load(Ordering::Relaxed) || inner.epoch.load(Ordering::SeqCst) != epoch {
-                return;
-            }
-            // 每 64 张摸一次目录：外置盘拔掉时不必等几千张全部失败
-            if watched.fetch_add(1, Ordering::Relaxed).is_multiple_of(64) && !root.is_dir() {
-                return;
-            }
-            let path = row.abs_path();
-            // ---- 云端占位（OneDrive / iCloud dataless）：**不在这里读内容**
-            //
-            // 这类文件的目录项存在、`len()` 报原始大小，但本机没有字节；读它会去
-            // 问云，云客户端没跑就直接 `ETIMEDOUT`（实测单张 0.7～27 s）。若照旧
-            // 往下走：① 4 个缩略图线程会被几张占位图全部堵死；② 超时被归成
-            // `Unreachable` → `thumb_state = 2`「失败」，可这些文件**没坏**，只是
-            // 没下载，用户看到一片「失败」还重试不掉。
-            //
-            // 所以在这里就地判掉，并且**只标成 `CloudOnly` 不改别的**：已经有图
-            // 的（`thumb_state = 1`）绝不动，那是导入包带来的缩略图，必须保留。
-            if !picasa_imaging::has_local_content(&path) {
-                if let Ok(guard) = inner.db.lock() {
-                    if row.thumb_state != ThumbState::Ok as i64 {
-                        let _ = guard.set_thumb_state(row.id, ThumbState::CloudOnly);
-                    }
-                    progressed.fetch_add(1, Ordering::Relaxed);
+    // 独立单写者线程：解码线程只做 CPU 解码并把写操作送入通道，
+    // 攒够 64 条或超过 150ms 后单事务批量落库，彻底消除 Rayon 逐张抢 DB 锁。
+    std::thread::scope(|scope| {
+        let (w_tx, w_rx) = channel::<picasa_db::ThumbWriteOp>();
+        let writer_progressed = &progressed;
+        let writer_inner = inner;
+        scope.spawn(move || {
+            const FLUSH_BATCH: usize = 64;
+            const FLUSH_INTERVAL: Duration = Duration::from_millis(150);
+            let mut batch: Vec<picasa_db::ThumbWriteOp> = Vec::with_capacity(FLUSH_BATCH);
+            let flush = |batch: &mut Vec<picasa_db::ThumbWriteOp>| {
+                if batch.is_empty() {
+                    return;
                 }
-                let _ = inner.tx.send(CoreEvent::ThumbFailed {
-                    photo_id: row.id,
-                    reason: picasa_imaging::CLOUD_ONLY_REASON.to_string(),
-                });
-                return;
-            }
-            // ---- R-M3-10 解码隔离：**任何解码器对任何输入都不得崩进程**
-            //
-            // `catch_unwind` 不是防御性编程的装饰——`image` crate 的几个解码器
-            // 在畸形输入上**确实会 panic**（越界索引、除零、`unwrap` 一个 None）。
-            // 不罩住它，一个坏文件就带走整个进程，用户看到「软件崩了」而毫无线索。
-            //
-            // `AssertUnwindSafe` 在这里是成立的：解码只读文件、不碰共享状态，
-            // panic 后我们**不继续用**任何中间结果，直接把这张标成失败。
-            let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                picasa_imaging::thumb_t0(&path)
-            }));
-            let decoded = match decoded {
-                Ok(r) => r,
-                Err(payload) => {
-                    // panic → `Corrupt(DecoderPanic)` 可见失败 + 计一次熔断
-                    let fmt = format_name(&path);
-                    let msg = panic_text(&payload);
-                    tracing::warn!(
-                        path = %path.display(),
-                        format = fmt,
-                        panic = %msg,
-                        "★ 解码器 panic，已隔离（R-M3-10）"
-                    );
-                    picasa_imaging::format::global_guard().note_panic(fmt);
-                    if let Ok(guard) = inner.db.lock() {
-                        let _ = guard.set_thumb_state(row.id, ThumbState::Corrupt);
-                        if let Some(id) = task_id {
-                            let _ = guard.record_task_failure_kind(
-                                id,
-                                &thumb_relative_path(key, row),
-                                &msg,
-                                FailureKind::Corrupt,
-                            );
+                if let Ok(guard) = writer_inner.db.lock() {
+                    match guard.apply_thumb_writes_batch(batch) {
+                        Ok(n) => {
+                            writer_progressed.fetch_add(n as u64, Ordering::Relaxed);
                         }
-                        progressed.fetch_add(1, Ordering::Relaxed);
+                        Err(e) => {
+                            tracing::warn!(error = %e, count = batch.len(), "批量写缩略图事务失败");
+                        }
                     }
-                    inner.board.note_thumb_failed(
-                        key,
-                        FailureItem {
-                            photo_id: row.id,
-                            name: row.name.clone(),
-                            reason: format!("解码器异常（{msg}）"),
-                        },
-                    );
+                }
+                batch.clear();
+            };
+            loop {
+                match w_rx.recv_timeout(FLUSH_INTERVAL) {
+                    Ok(op) => {
+                        batch.push(op);
+                        while batch.len() < FLUSH_BATCH {
+                            match w_rx.try_recv() {
+                                Ok(next) => batch.push(next),
+                                Err(_) => break,
+                            }
+                        }
+                        if batch.len() >= FLUSH_BATCH {
+                            flush(&mut batch);
+                        }
+                    }
+                    Err(RecvTimeoutError::Timeout) => {
+                        flush(&mut batch);
+                    }
+                    Err(RecvTimeoutError::Disconnected) => {
+                        flush(&mut batch);
+                        break;
+                    }
+                }
+            }
+        });
+
+        // 在**专用池**里跑，不用全局池——全局池线程数等于逻辑核数，
+        // 会把界面线程和合成器一起挤掉（见 `Inner::thumb_pool` 的注释）。
+        inner.thumb_pool.install(|| {
+            pending.par_iter().for_each(|row| {
+                // 暂停：在这里死等。缩略图阶段是「暂停索引」最贵的部分（每张都要解码），
+                // 不停下来的话用户按了暂停还在掉 CPU，等于按钮没生效。
+                block_while_paused(inner);
+                if abort.load(Ordering::Relaxed)
+                    || inner.cancel.load(Ordering::Relaxed)
+                    || inner.epoch.load(Ordering::SeqCst) != epoch
+                    || is_root_cancelled(inner, key)
+                {
+                    return;
+                }
+                // 每 8 张检查一次单任务持久意图：缩略图阶段也能迅速响应暂停/取消。
+                if task_id.is_some()
+                    && intent_check.fetch_add(1, Ordering::Relaxed).is_multiple_of(8)
+                {
+                    match read_intent(inner, task_id) {
+                        TaskRunIntent::Paused => {
+                            inner.board.pause_one(key, "已手动暂停");
+                            abort.store(true, Ordering::Relaxed);
+                            return;
+                        }
+                        TaskRunIntent::Cancelled => {
+                            abort.store(true, Ordering::Relaxed);
+                            return;
+                        }
+                        TaskRunIntent::Run => {}
+                    }
+                }
+                // 每 64 张摸一次目录：外置盘拔掉时不必等几千张全部失败
+                if watched.fetch_add(1, Ordering::Relaxed).is_multiple_of(64) && !root.is_dir() {
+                    return;
+                }
+                let path = row.abs_path();
+                // ---- 云端占位（OneDrive / iCloud dataless）：**不在这里读内容**
+                if !picasa_imaging::has_local_content(&path) {
+                    let _ = w_tx.send(picasa_db::ThumbWriteOp::MarkCloudOnly {
+                        photo_id: row.id,
+                    });
                     let _ = inner.tx.send(CoreEvent::ThumbFailed {
                         photo_id: row.id,
-                        reason: format!("解码器异常（{fmt}）"),
+                        reason: picasa_imaging::CLOUD_ONLY_REASON.to_string(),
                     });
                     return;
                 }
-            };
-            match decoded {
-                Ok((jpeg, w, h)) => {
-                    if let Ok(guard) = inner.db.lock() {
+                // ---- R-M3-10 解码隔离：**任何解码器对任何输入都不得崩进程**
+                let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    picasa_imaging::thumb_t0(&path)
+                }));
+                let decoded = match decoded {
+                    Ok(r) => r,
+                    Err(payload) => {
+                        // panic → `Corrupt(DecoderPanic)` 可见失败 + 计一次熔断
+                        let fmt = format_name(&path);
+                        let msg = panic_text(&payload);
+                        tracing::warn!(
+                            path = %path.display(),
+                            format = fmt,
+                            panic = %msg,
+                            "★ 解码器 panic，已隔离（R-M3-10）"
+                        );
+                        picasa_imaging::format::global_guard().note_panic(fmt);
+                        let _ = w_tx.send(picasa_db::ThumbWriteOp::MarkFailed {
+                            photo_id: row.id,
+                            state: ThumbState::Corrupt,
+                            task_id,
+                            rel_path: task_id.map(|_| thumb_relative_path(key, row)),
+                            reason: msg.clone(),
+                            kind: FailureKind::Corrupt,
+                        });
+                        inner.board.note_thumb_failed(
+                            key,
+                            FailureItem {
+                                photo_id: row.id,
+                                name: row.name.clone(),
+                                reason: format!("解码器异常（{msg}）"),
+                            },
+                        );
+                        let _ = inner.tx.send(CoreEvent::ThumbFailed {
+                            photo_id: row.id,
+                            reason: format!("解码器异常（{fmt}）"),
+                        });
+                        return;
+                    }
+                };
+                match decoded {
+                    Ok((jpeg, w, h)) => {
                         let buf = picasa_db::ThumbBuf {
                             w: w as i64,
                             h: h as i64,
                             format: 0,
                             data: jpeg.clone(),
                         };
-                        if let Err(e) = guard.put_thumb(row.id, 0, &buf) {
-                            // ⚠️ 写失败也必须把状态改掉：留在 `thumb_state = 0`
-                            // 会被下一批原样再取出来，变成永远补不完的死循环。
-                            tracing::warn!(error = %e, "写缩略图失败，标记为失败");
-                            let _ = guard.set_thumb_state(row.id, ThumbState::Failed);
-                        }
-                        progressed.fetch_add(1, Ordering::Relaxed);
-                    }
-                    inner.board.note_thumb_ok(key);
-                    let _ = inner.tx.send(CoreEvent::ThumbReady {
-                        photo_id: row.id,
-                        w,
-                        h,
-                        jpeg,
-                    });
-                }
-                Err(e) => {
-                    let reason = classify(&e).to_string();
-                    tracing::debug!(path = %path.display(), error = %e, "缩略图生成失败");
-                    if let Ok(guard) = inner.db.lock() {
-                        let _ = guard.set_thumb_state(row.id, ThumbState::Failed);
-                        if let Some(id) = task_id {
-                            let _ = guard.record_task_failure_kind(
-                                id,
-                                &thumb_relative_path(key, row),
-                                &reason,
-                                failure_kind(&e),
-                            );
-                        }
-                        progressed.fetch_add(1, Ordering::Relaxed);
-                    }
-                    inner.board.note_thumb_failed(
-                        key,
-                        FailureItem {
+                        let _ = w_tx.send(picasa_db::ThumbWriteOp::PutThumb {
                             photo_id: row.id,
-                            name: row.name.clone(),
+                            tier: 0,
+                            buf,
+                        });
+                        inner.board.note_thumb_ok(key);
+                        let _ = inner.tx.send(CoreEvent::ThumbReady {
+                            photo_id: row.id,
+                            w,
+                            h,
+                            jpeg,
+                        });
+                    }
+                    Err(e) => {
+                        let reason = classify(&e).to_string();
+                        tracing::debug!(path = %path.display(), error = %e, "缩略图生成失败");
+                        let _ = w_tx.send(picasa_db::ThumbWriteOp::MarkFailed {
+                            photo_id: row.id,
+                            state: ThumbState::Failed,
+                            task_id,
+                            rel_path: task_id.map(|_| thumb_relative_path(key, row)),
                             reason: reason.clone(),
-                        },
-                    );
-                    let _ = inner.tx.send(CoreEvent::ThumbFailed {
-                        photo_id: row.id,
-                        reason,
-                    });
+                            kind: failure_kind(&e),
+                        });
+                        inner.board.note_thumb_failed(
+                            key,
+                            FailureItem {
+                                photo_id: row.id,
+                                name: row.name.clone(),
+                                reason: reason.clone(),
+                            },
+                        );
+                        let _ = inner.tx.send(CoreEvent::ThumbFailed {
+                            photo_id: row.id,
+                            reason,
+                        });
+                    }
                 }
-            }
+            });
         });
+        drop(w_tx);
     });
 
     progressed.load(Ordering::Relaxed) > 0
@@ -1939,8 +2013,19 @@ fn generate_thumbs_for_ids(
     }
     let watched = AtomicU64::new(0);
     for chunk in ids.chunks(THUMB_CHUNK) {
-        if inner.cancel.load(Ordering::Relaxed) || inner.epoch.load(Ordering::SeqCst) != epoch {
+        if inner.cancel.load(Ordering::Relaxed)
+            || inner.epoch.load(Ordering::SeqCst) != epoch
+            || is_root_cancelled(inner, key)
+        {
             return;
+        }
+        match read_intent(inner, task_id) {
+            TaskRunIntent::Paused => {
+                inner.board.pause_one(key, "已手动暂停");
+                return;
+            }
+            TaskRunIntent::Cancelled => return,
+            TaskRunIntent::Run => {}
         }
         let pending = match lock_db(&inner.db).and_then(|db| {
             // IDX-14：force 路径里旧缩略图仍是 thumb_state = 1(Ok)，
@@ -2173,11 +2258,32 @@ fn heartbeat_loop(inner: Arc<Inner>) {
             continue;
         }
         if paused {
-            inner.board.resume_all();
+            inner.board.resume_all_system();
             tracing::info!("系统已恢复，索引继续");
             paused = false;
         }
     }
+}
+
+/// 检查某路径（目录或根目录）是否属于正在被单根删除的范围。
+fn is_root_cancelled(inner: &Inner, path: &str) -> bool {
+    let Ok(cr) = inner.cancelled_roots.lock() else {
+        return false;
+    };
+    if cr.is_empty() {
+        return false;
+    }
+    let pk = paths::compare_key(path);
+    cr.iter().any(|r| {
+        let mut rk = paths::compare_key(r);
+        if pk == rk {
+            return true;
+        }
+        if !rk.ends_with('/') {
+            rk.push('/');
+        }
+        pk.starts_with(&rk)
+    })
 }
 
 /// 墙钟毫秒。**故意用墙钟**：系统休眠时单调时钟（`Instant`）也会停，

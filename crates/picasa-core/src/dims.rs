@@ -279,14 +279,22 @@ impl Inner {
         let Some(id) = slot.take() else {
             return;
         };
+        let done = self.done.load(Ordering::Relaxed);
         let failed = self.failed.load(Ordering::Relaxed);
-        let status = if failed == 0 {
-            TaskStatus::Completed
+        let (status, outcome) = if failed == 0 {
+            (TaskStatus::Completed, picasa_db::TaskOutcome::Success)
         } else {
-            TaskStatus::PartialFailed
+            (TaskStatus::PartialFailed, picasa_db::TaskOutcome::PartialFailed)
         };
         if let Some(db) = self.lock_db() {
-            let _ = db.set_task_status(id, status, (failed > 0).then_some("dims_read_failed"));
+            let _ = db.finish_task(
+                id,
+                status,
+                outcome,
+                done,
+                failed,
+                (failed > 0).then_some("dims_read_failed"),
+            );
         }
     }
 

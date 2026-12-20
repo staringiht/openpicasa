@@ -790,6 +790,14 @@ impl Library {
         Ok(())
     }
 
+    /// 当前已装入的照片列表里是否包含该 ID（O(1)）。
+    ///
+    /// UI 的缩略图回调可能晚到：照片已经翻页/筛选出列表时，先用这个判断
+    /// 可以省掉一次 O(n) 的 `photos.iter().find`。
+    pub fn has_photo_id(&self, photo_id: i64) -> bool {
+        self.photo_ids.contains(&photo_id)
+    }
+
     /// 追加下一页（C1）。返回 `true` 表示这次真的读到了新行。
     ///
     /// 由 UI 在**空闲帧**调用（一帧最多一次）：分页是为了让首屏快，
@@ -1870,19 +1878,19 @@ impl Library {
             CoreEvent::FolderScanned {
                 path,
                 added,
+                updated,
                 removed,
                 ..
             } => {
                 self.scanning = true;
-                tracing::debug!(path = %path, added, removed, "目录已落库");
-                // ⚠️ 这里**不能**直接 `reload_tree()`。
-                //
-                // 落库是逐目录一事务、逐目录一条事件：一个装照片的移动硬盘动辄几千个
-                // 相册目录。`tree_bench` 实测 8000 个目录时单次 `reload_tree` 46.8 ms，
-                // 若照事件数各来一次，累计 405 秒全花在 UI 线程重建树上——界面就是
-                // 「一动不动」。改成置脏，由 UI 侧节流调用 `flush_tree_if_due`。
-                self.tree_dirty = true;
-                true
+                tracing::debug!(path = %path, added, updated, removed, "目录已落库");
+                // 未变化目录不触发 UI 重载（9000+ 目录的启动扫描会拖死主线程）。
+                let changed = added > 0 || updated > 0 || removed > 0;
+                let unknown = !self.path_to_id.contains_key(&path);
+                if changed || unknown {
+                    self.tree_dirty = true;
+                }
+                changed || unknown
             }
             CoreEvent::ScanIssues {
                 root,

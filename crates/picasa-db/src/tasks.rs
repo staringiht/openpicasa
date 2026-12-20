@@ -565,25 +565,25 @@ impl Db {
         offset: usize,
         limit: usize,
     ) -> Result<(Vec<FailureItem>, u64)> {
-        let mut conds: Vec<&str> = Vec::new();
+        let mut conds: Vec<String> = Vec::new();
         let mut args: Vec<Value> = Vec::new();
         if !filter.kinds.is_empty() {
             let marks = vec!["?"; filter.kinds.len()].join(",");
-            conds.push(Box::leak(
-                format!("f.kind IN ({marks})").into_boxed_str(),
-            ));
+            conds.push(format!("f.kind IN ({marks})"));
             args.extend(filter.kinds.iter().map(|k| Value::Integer(*k)));
         }
         let q = filter.query.trim();
         if !q.is_empty() {
-            conds.push("f.relative_path LIKE ? ESCAPE '\\'");
+            conds.push("f.relative_path LIKE ? ESCAPE '\\'".to_string());
             args.push(Value::Text(format!("%{}%", escape_like(q))));
         }
         if !filter.include_ignored {
-            conds.push("f.ignored = 0");
+            conds.push("f.ignored = 0".to_string());
         }
         if let Some(root_id) = filter.root_id {
-            conds.push("f.task_id IN (SELECT task_id FROM index_tasks WHERE root_id = ?)");
+            conds.push(
+                "f.task_id IN (SELECT task_id FROM index_tasks WHERE root_id = ?)".to_string(),
+            );
             args.push(Value::Integer(root_id));
         }
         let where_sql = if conds.is_empty() {

@@ -294,6 +294,21 @@ type PrefetchedViewer = (i64, u32, u32, Vec<u8>, (u32, u32));
 /// 展开树后台返回的子目录行：`(节点路径, [(名字, 路径, 张数)])`。
 type DirectChildrenRow = (String, Vec<(String, std::path::PathBuf, u32)>);
 
+/// 索引管理变更的统一后置副作用（收口缓存清理、目录树/列表重载、快照刷新与自动重扫）。
+#[derive(Default)]
+struct IndexMutationEffect {
+    reload_tree: bool,
+    reload_photos: bool,
+    clear_texture_cache: bool,
+    dirty_sidebar_groups: bool,
+    dirty_mgmt_snapshot: bool,
+    invalidate_storage: bool,
+    reload_now: bool,
+    rescan_paths: Vec<std::path::PathBuf>,
+    toast: Option<(String, f64)>,
+    notice: Option<String>,
+}
+
 pub struct OpenPicasaApp {
     lib: Library,
     /// 应用容器的路径（诊断/自检用；也保证「谁能写哪儿」在 UI 层只有这一份引用）
@@ -535,7 +550,7 @@ pub struct OpenPicasaApp {
     /// 最近一次看到「没有运行中的索引任务」的时刻（用于空档容忍）。
     index_run_stopped_at: Option<std::time::Instant>,
     /// §4.8 启动增量校验的执行器（首屏之后才建，跑完置 `None`）
-    verify: Option<picasa_core::verify::VerifyRunner>,
+    verify: Option<picasa_core::verify::VerifyHandle>,
     /// 启动校验是否已跑完（跑完就不再尝试重建，避免每帧重试）
     verify_done: bool,
     /// 启动校验的进度文案（状态栏 tooltip 显示；空 = 没在跑）
@@ -552,7 +567,9 @@ pub struct OpenPicasaApp {
     mgmt: picasa_core::MgmtSnapshot,
     /// 离线判定探针（注入到快照构建里，测试可替换；生产用真文件系统）
     offline_probe: picasa_core::OfflineProbe,
-    /// `mgmt` 的下一次刷新时刻（节流到 [`MGMT_REFRESH_MS`]）
+    /// 正在异步删除索引的根目录路径集合（收到 `CoreEvent::IndexCleared` 后才正式收尾与刷新快照）。
+    pending_purge_roots: Vec<String>,
+    /// 索引管理：下一次刷新 `mgmt` 快照的时刻（节流，避免每帧查库）。
     mgmt_next_refresh: std::time::Instant,
     /// 缩略图占用统计（**后台线程算**，UI 只读缓存）。
     ///
@@ -608,6 +625,16 @@ pub struct OpenPicasaApp {
     /// M7.2：缓存直读根列表，消除每帧侧栏绘制时的 DB 锁查询。
     cached_direct_roots: Vec<String>,
     direct_roots_dirty: bool,
+    /// M8：缓存侧栏「时间」年份与「已收藏」计数，消除每帧全表 DB 扫描。
+    sidebar_timeline_years: Vec<(i32, i64)>,
+    sidebar_fav_count: u64,
+    /// M8：方格/瀑布流视图布局缓存与增量尾部追加状态。
+    hig_layout: hig_library::HigTileLayoutCache,
+    /// M8：检查器选中照片元数据缓存（按 `(photo_id, inspector_rev)` 命中）。
+    inspector_cache: Option<hig_library::InspectorCache>,
+    inspector_rev: u64,
+    /// M8：尺寸回填/重载修订号，用于通知瀑布流布局缓存失效。
+    dims_revision: u64,
     /// M7.2：增量日期跨度状态（避免 `photo_date_span` 每补一页扫 27 万张）。
     view_date_lo: i64,
     view_date_hi: i64,
@@ -616,6 +643,8 @@ pub struct OpenPicasaApp {
     /// M7.2：滚动状态跟踪（滚动期内暂缓后台补页，保证丝滑帧率）。
     last_scroll_y: f32,
     last_scroll_at: Option<std::time::Instant>,
+    /// M8：最近滚动方向（`true` = 向下，`false` = 向上），用于方向性预取排序。
+    scroll_dir_down: bool,
     /// 缩略图失败项数量（角标 + 菜单文案）。
     ///
     /// **必须缓存**：取它的 `library_thumb_stats()` 是全表扫描，25.9 万张时要几十毫秒，
@@ -840,8 +869,8 @@ impl OpenPicasaApp {
                 // 截图/验收用：`OPENPICASA_INDEX_TAB=folders` 直接落到某一标签。
                 if let Ok(tab) = std::env::var("OPENPICASA_INDEX_TAB") {
                     mgr.tab = match tab.as_str() {
-                        // 两个页面：来源 / 维护（docs/32）。旧的环境变量取值保留兼容。
-                        "tasks" | "folders" => picasa_core::MgmtTab::Sources,
+                        "tasks" => picasa_core::MgmtTab::Tasks,
+                        "folders" | "sources" => picasa_core::MgmtTab::Sources,
                         _ => picasa_core::MgmtTab::Maintenance,
                     };
                 }
@@ -850,6 +879,7 @@ impl OpenPicasaApp {
             import_task: None,
             mgmt: picasa_core::MgmtSnapshot::default(),
             offline_probe: picasa_core::default_offline_probe(),
+            pending_purge_roots: Vec::new(),
             mgmt_next_refresh: std::time::Instant::now(),
             thumb_storage: None,
             thumb_rx: None,
@@ -865,12 +895,19 @@ impl OpenPicasaApp {
             sidebar_groups_dirty: true,
             cached_direct_roots: Vec::new(),
             direct_roots_dirty: true,
+            sidebar_timeline_years: Vec::new(),
+            sidebar_fav_count: 0,
+            hig_layout: hig_library::HigTileLayoutCache::default(),
+            inspector_cache: None,
+            inspector_rev: 0,
+            dims_revision: 0,
             view_date_lo: i64::MAX,
             view_date_hi: i64::MIN,
             view_date_scanned: 0,
             view_date_first_id: 0,
             last_scroll_y: 0.0,
             last_scroll_at: None,
+            scroll_dir_down: true,
             index_run_started: None,
             index_run_stopped_at: None,
             verify: None,
@@ -1365,30 +1402,41 @@ impl OpenPicasaApp {
                 // 没有活跃根（全关或全离线）：本轮无事可做，不再反复尝试
                 self.verify_done = true;
             } else {
-                self.verify = Some(picasa_core::verify::VerifyRunner::new(plan));
+                let runner = picasa_core::verify::VerifyRunner::new(plan);
+                self.verify = Some(picasa_core::verify::spawn_verify(
+                    Arc::clone(&self.lib.db),
+                    runner,
+                ));
             }
         }
 
-        let Some(runner) = self.verify.as_mut() else {
+        let Some(handle) = self.verify.as_ref() else {
             return;
         };
-        // 校验是逐目录推进的分帧任务，静态界面不会自己重绘；只要还有 runner
-        // 在跑就持续唤醒下一帧（IDX-13 的 UI 触发场景尤其需要，不能只靠启动时一次）。
-        ctx.request_repaint_after(std::time::Duration::from_millis(120));
-        let tick = {
-            let Ok(db) = self.lib.db() else {
-                return;
-            };
-            runner.tick(&db)
-        };
-        self.verify_text = runner.progress().text();
+        // 后台线程在做目录遍历与 stat，UI 线程只做非阻塞收消息。
+        let mut finished: Option<Vec<std::path::PathBuf>> = None;
+        let mut disconnected = false;
+        loop {
+            match handle.try_recv() {
+                Ok(picasa_core::verify::VerifyMsg::Progress(text)) => {
+                    self.verify_text = text;
+                }
+                Ok(picasa_core::verify::VerifyMsg::Done { changed }) => {
+                    finished = Some(changed);
+                    break;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    disconnected = true;
+                    break;
+                }
+            }
+        }
 
-        if tick == picasa_core::verify::VerifyTick::Finished {
-            let changed = runner.take_changed();
+        if let Some(changed) = finished {
             let n = changed.len();
-            for (_folder_id, path) in changed {
-                self.index
-                    .enqueue_refresh(std::path::Path::new(path.as_str()));
+            for path in changed {
+                self.index.enqueue_refresh(&path);
             }
             if n > 0 {
                 tracing::info!(dirs = n, "启动校验发现变化，已排队重新扫描");
@@ -1398,6 +1446,13 @@ impl OpenPicasaApp {
             self.verify_done = true;
             self.verify_text.clear();
             ctx.request_repaint();
+        } else if disconnected {
+            self.verify = None;
+            self.verify_done = true;
+            self.verify_text.clear();
+            ctx.request_repaint();
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(120));
         }
     }
 
@@ -1412,7 +1467,7 @@ impl OpenPicasaApp {
     ///
     /// 缩略图已经按 EXIF 方向摆正，所以补进来的是**显示尺寸**，方向记 1。
     fn note_thumb_dims(&mut self, photo_id: i64, w: u32, h: u32) {
-        if w == 0 || h == 0 {
+        if w == 0 || h == 0 || !self.lib.has_photo_id(photo_id) {
             return;
         }
         let Some(row) = self.lib.photos.iter_mut().find(|p| p.id == photo_id) else {
@@ -1424,6 +1479,7 @@ impl OpenPicasaApp {
         row.width = Some(w as i64);
         row.height = Some(h as i64);
         row.orientation = Some(1);
+        self.dims_revision = self.dims_revision.wrapping_add(1);
     }
 
     /// 把「本帧视口里有哪些照片、离屏多远」告诉纹理账本（`07` §6.1 PERF-08）。
@@ -1525,7 +1581,11 @@ impl OpenPicasaApp {
                 .collect::<Vec<_>>(),
         );
         if !plan.is_empty() {
-            self.verify = Some(picasa_core::verify::VerifyRunner::new_forced_full(plan));
+            let runner = picasa_core::verify::VerifyRunner::new_forced_full(plan);
+            self.verify = Some(picasa_core::verify::spawn_verify(
+                Arc::clone(&self.lib.db),
+                runner,
+            ));
             self.verify_done = false;
             self.full_verify.note_started(watch_active);
             self.full_verify.note_batch(batch.len());
@@ -2136,6 +2196,17 @@ impl OpenPicasaApp {
             }
             self.sidebar_import_groups = groups;
             self.index_mgr.io.hidden_sources = hidden;
+            self.sidebar_timeline_years = db.timeline_years().unwrap_or_default();
+            self.sidebar_fav_count = db
+                .count_photos_filtered(
+                    None,
+                    &picasa_db::PhotoFilter {
+                        starred_only: true,
+                        ..Default::default()
+                    },
+                )
+                .unwrap_or(0);
+            self.inspector_rev = self.inspector_rev.wrapping_add(1);
             self.sidebar_groups_dirty = false;
         }
     }
@@ -2153,7 +2224,9 @@ impl OpenPicasaApp {
             match rx.try_recv() {
                 Ok((ok, _failed)) => {
                     self.exif_rx = None;
-                    if ok == 0 {
+                    if ok > 0 {
+                        self.inspector_rev = self.inspector_rev.wrapping_add(1);
+                    } else {
                         self.m4_exif_pending = false; // 全库回填完成
                     }
                 }
@@ -2319,10 +2392,127 @@ impl OpenPicasaApp {
             *matched = to.exists();
         }
         self.lib.add_root(&to);
-        if let Err(e) = self.lib.reload_tree() {
-            tracing::warn!(error = %e, "重新匹配后刷新目录树失败");
+        self.apply_index_effect(IndexMutationEffect {
+            reload_tree: true,
+            dirty_sidebar_groups: true,
+            dirty_mgmt_snapshot: true,
+            rescan_paths: vec![to],
+            toast: Some(("✓ 已重新匹配并开始扫描图库根目录".into(), 3.0)),
+            ..Default::default()
+        });
+    }
+
+    /// 跨根失败重试：按照片实际所属根目录分组后分别提交 `enqueue_rebuild_failed`，
+    /// 避免把其它根的失败照片误归属到 `scan_roots().first()`。
+    fn enqueue_failed_grouped_by_root(&self, ids: Vec<i64>) {
+        if ids.is_empty() {
+            return;
         }
-        self.lib.toast = Some(("✓ 已重新匹配图库根目录".into(), 3.0));
+        let roots = self.lib.scan_roots();
+        let fallback = roots.first().cloned();
+        let mut by_root: std::collections::BTreeMap<std::path::PathBuf, Vec<i64>> =
+            std::collections::BTreeMap::new();
+        if let Ok(db) = self.lib.db() {
+            let root_keys: Vec<(String, std::path::PathBuf)> = roots
+                .iter()
+                .map(|r| {
+                    let s = picasa_core::paths::compare_key(&r.to_string_lossy());
+                    (s, r.clone())
+                })
+                .collect();
+            for chunk in ids.chunks(500) {
+                if let Ok(rows) = db.photos_by_ids(chunk) {
+                    for row in rows {
+                        let fk = picasa_core::paths::compare_key(&row.folder_path);
+                        let owner = root_keys
+                            .iter()
+                            .filter(|(rk, _)| {
+                                fk == *rk
+                                    || (fk.starts_with(rk.as_str())
+                                        && fk.as_bytes().get(rk.len()) == Some(&b'/'))
+                            })
+                            .max_by_key(|(rk, _)| rk.len())
+                            .map(|(_, pb)| pb.clone())
+                            .or_else(|| fallback.clone());
+                        if let Some(root) = owner {
+                            by_root.entry(root).or_default().push(row.id);
+                        }
+                    }
+                }
+            }
+        } else if let Some(root) = fallback {
+            by_root.insert(root, ids);
+        }
+        for (root, group_ids) in by_root {
+            self.index.enqueue_rebuild_failed(group_ids, &root);
+        }
+    }
+
+    /// 跨批次连续运行计时器（M5-IA-02，供 M8 底栏复用）。
+    pub(crate) fn running_elapsed_secs(&mut self, running_now: bool) -> Option<u64> {
+        match self.index_run_started {
+            Some(t) if running_now => {
+                self.index_run_stopped_at = None;
+                Some(t.elapsed().as_secs())
+            }
+            Some(t) => {
+                let since = *self
+                    .index_run_stopped_at
+                    .get_or_insert_with(std::time::Instant::now);
+                if since.elapsed() >= INDEX_RUN_GAP {
+                    self.index_run_started = None;
+                    self.index_run_stopped_at = None;
+                    None
+                } else {
+                    Some(t.elapsed().as_secs())
+                }
+            }
+            None if running_now => {
+                self.index_run_started = Some(std::time::Instant::now());
+                self.index_run_stopped_at = None;
+                Some(0)
+            }
+            None => None,
+        }
+    }
+
+    /// 统一应用索引变更的后置副作用（避免各 handler 漏清缓存 / 漏刷快照 / 漏重扫）。
+    fn apply_index_effect(&mut self, eff: IndexMutationEffect) {
+        if eff.reload_tree
+            && let Err(e) = self.lib.reload_tree()
+        {
+            tracing::warn!(error = %e, "索引变更后刷新目录树失败");
+        }
+        if eff.reload_photos
+            && let Err(e) = self.lib.reload_photos()
+        {
+            tracing::warn!(error = %e, "索引变更后刷新照片失败");
+        }
+        if eff.clear_texture_cache {
+            self.cache.clear();
+        }
+        if eff.dirty_sidebar_groups {
+            self.sidebar_groups_dirty = true;
+            self.direct_roots_dirty = true;
+        }
+        if eff.invalidate_storage {
+            self.invalidate_thumb_storage();
+        }
+        if eff.reload_now {
+            self.reload_now = true;
+        }
+        if eff.dirty_mgmt_snapshot {
+            self.mgmt_next_refresh = std::time::Instant::now();
+        }
+        for p in eff.rescan_paths {
+            self.index.enqueue_refresh(&p);
+        }
+        if let Some(msg) = eff.notice {
+            self.index_mgr.set_notice(msg);
+        }
+        if let Some((text, secs)) = eff.toast {
+            self.lib.toast = Some((text, secs));
+        }
     }
 
     /// 重试某一类失败项（**按 id 点名**，§4.3 的边界要求：不走整目录重建）。
@@ -2354,9 +2544,7 @@ impl OpenPicasaApp {
             return;
         }
         let n = ids.len();
-        if let Some(root) = self.lib.scan_roots().first().cloned() {
-            self.index.enqueue_rebuild_failed(ids, &root);
-        }
+        self.enqueue_failed_grouped_by_root(ids);
         self.lib.toast = Some((format!("已重新入队 {n} 张失败照片"), 3.0));
         self.mgmt_next_refresh = std::time::Instant::now();
     }
@@ -2397,9 +2585,7 @@ impl OpenPicasaApp {
         if let Ok(db) = self.lib.db() {
             let _ = db.reset_failed_thumbs_by_ids(&ids);
         }
-        if let Some(root) = self.lib.scan_roots().first().cloned() {
-            self.index.enqueue_rebuild_failed(ids, &root);
-        }
+        self.enqueue_failed_grouped_by_root(ids);
         self.lib.toast = Some((format!("已重新入队 {n} 张（{}）", kind.label()), 3.0));
         self.mgmt_next_refresh = std::time::Instant::now();
     }
@@ -2559,7 +2745,11 @@ impl OpenPicasaApp {
         if plan.is_empty() {
             return;
         }
-        self.verify = Some(picasa_core::verify::VerifyRunner::new_forced_full(plan));
+        let runner = picasa_core::verify::VerifyRunner::new_forced_full(plan);
+        self.verify = Some(picasa_core::verify::spawn_verify(
+            Arc::clone(&self.lib.db),
+            runner,
+        ));
         self.verify_done = false;
         self.lib.toast = Some((
             format!("已对 {path} 开始强制重扫（跳过快筛，文件级核对）"),
@@ -2580,11 +2770,17 @@ impl OpenPicasaApp {
         // 因此这里不再手工 reset（归零 thumb_state 反而会让重建期间满屏灰格）。
         let name = short_dir_name(&root);
         self.index.enqueue_rebuild(std::slice::from_ref(&path));
+        // 重建完成后缩略图会更新，通过统一 effect 清理纹理缓存与失效存储统计。
         let msg = format!("已开始全量重建「{name}」（旧缩略图保留直到替换）");
-        self.lib.toast = Some((msg.clone(), 3.5));
-        self.index_mgr.set_notice(msg);
+        self.apply_index_effect(IndexMutationEffect {
+            clear_texture_cache: true,
+            invalidate_storage: true,
+            dirty_mgmt_snapshot: true,
+            notice: Some(msg.clone()),
+            toast: Some((msg, 3.5)),
+            ..Default::default()
+        });
         self.progress.force_sync(&self.board);
-        self.mgmt_next_refresh = std::time::Instant::now();
     }
 
     /// 关闭根目录 = 标 closed + 取消该根下在跑的索引任务（M7-IDX-P0-2）。
@@ -2670,13 +2866,30 @@ impl OpenPicasaApp {
             self.lib.toast = Some(("已有删除任务在跑，请稍候".into(), 3.0));
             return;
         }
-        self.finish_root_purge(&root);
+        // 两阶段收尾：先从实时面板撤下该根任务行并提示「正在删除…」，
+        // 等后台真正提交 DB 并广播 CoreEvent::IndexCleared 后再执行 finish_root_purge 与快照刷新，
+        // 彻底避免异步删除还没落库就被同帧 refresh_mgmt 闪回。
+        self.board.forget(&root);
+        if !self.pending_purge_roots.contains(&root) {
+            self.pending_purge_roots.push(root.clone());
+        }
+        let msg = format!("正在删除「{}」的索引…", short_dir_name(&root));
+        self.lib.toast = Some((msg.clone(), 3.0));
+        self.index_mgr.set_notice(msg);
     }
 
     /// M7 IDX-04：侧栏「从图库移除」确认后执行——与索引管理页删除索引同一条路径。
     fn purge_root_from_sidebar(&mut self, root: &str) {
         match self.index.purge_index_for_path(root) {
-            Some(true) => self.finish_root_purge(root),
+            Some(true) => {
+                self.board.forget(root);
+                if !self.pending_purge_roots.iter().any(|r| r == root) {
+                    self.pending_purge_roots.push(root.to_string());
+                }
+                let msg = format!("正在删除「{}」的索引…", short_dir_name(root));
+                self.lib.toast = Some((msg.clone(), 3.0));
+                self.index_mgr.set_notice(msg);
+            }
             Some(false) => self.lib.toast = Some(("已有删除任务在跑，请稍候".into(), 3.0)),
             None => {
                 self.lib.toast = Some(("该索引已经不存在".into(), 3.0));
@@ -2696,6 +2909,7 @@ impl OpenPicasaApp {
         self.sidebar_groups_dirty = true;
         // 已上传的缩略图纹理必须清掉（m10218「界面上和该索引相关的预览图片」）。
         self.cache.clear();
+        self.invalidate_thumb_storage();
         self.reload_now = true;
         self.mgmt_next_refresh = std::time::Instant::now();
         self.viewer = None;
@@ -2709,13 +2923,26 @@ impl OpenPicasaApp {
     fn restore_exclusion(&mut self, id: i64) {
         match self.lib.restore_exclusion(id) {
             Ok(Some(p)) => {
-                self.lib.toast = Some((format!("已恢复 {p}"), 2.5));
-                self.reload_now = true;
+                self.sync_watchers();
+                let msg = format!("已恢复 {p}，正在重新扫描…");
+                self.apply_index_effect(IndexMutationEffect {
+                    reload_now: true,
+                    dirty_mgmt_snapshot: true,
+                    rescan_paths: vec![std::path::PathBuf::from(&p)],
+                    notice: Some(msg.clone()),
+                    toast: Some((msg, 2.5)),
+                    ..Default::default()
+                });
             }
-            Ok(None) => {}
-            Err(e) => self.lib.toast = Some((format!("恢复失败：{e}"), 3.0)),
+            Ok(None) => self.mgmt_next_refresh = std::time::Instant::now(),
+            Err(e) => {
+                self.apply_index_effect(IndexMutationEffect {
+                    dirty_mgmt_snapshot: true,
+                    toast: Some((format!("恢复失败：{e}"), 3.0)),
+                    ..Default::default()
+                });
+            }
         }
-        self.mgmt_next_refresh = std::time::Instant::now();
     }
 
     /// 清理全部「路径已不存在」的排除项（§4.1 第三行）。
@@ -2745,11 +2972,14 @@ impl OpenPicasaApp {
             },
             Err(e) => (format!("清理失败：{e}"), false),
         };
-        if ok {
-            self.reload_now = true;
-        }
-        self.lib.toast = Some((msg, 3.0));
-        self.mgmt_next_refresh = std::time::Instant::now();
+        self.apply_index_effect(IndexMutationEffect {
+            clear_texture_cache: ok,
+            invalidate_storage: ok,
+            reload_now: ok,
+            dirty_mgmt_snapshot: true,
+            toast: Some((msg, 3.0)),
+            ..Default::default()
+        });
     }
 
     fn vacuum(&mut self) {
@@ -2953,31 +3183,29 @@ impl OpenPicasaApp {
     /// **每次都是全量同步**（不是增量）：`WatchManager::sync` 自己是幂等的，
     /// 让它去判断「哪些要装、哪些要卸」，比在这里维护一份对照表可靠。
     fn sync_watchers(&mut self) {
-        let configs = {
-            let Ok(db) = self.lib.db() else {
-                return;
-            };
-            match picasa_core::watch_mgr::load_configs(&db) {
-                Ok(c) => c,
-                Err(e) => {
-                    tracing::warn!(error = %e, "读监视配置失败，本轮不装监视");
-                    return;
-                }
-            }
-        };
-        let Ok(db) = self.lib.db() else {
+        let Ok(db) = self.lib.db.try_lock() else {
             return;
         };
-        if let Err(e) = self.watch.sync(&db, &configs) {
+        let configs = match picasa_core::watch_mgr::load_configs(&db) {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!(error = %e, "读监视配置失败，本轮不装监视");
+                return;
+            }
+        };
+        let changed = self.watch.sync_async(&db, &configs).unwrap_or_else(|e| {
             tracing::warn!(error = %e, "同步监视器失败");
+            false
+        });
+        drop(db);
+        if changed {
+            tracing::info!(
+                active = self.watch.active_count(),
+                degraded = self.watch.degraded_count(),
+                roots = self.watch.states().len(),
+                "监视器已同步"
+            );
         }
-        let states = self.watch.states();
-        tracing::info!(
-            active = self.watch.active_count(),
-            degraded = self.watch.degraded_count(),
-            roots = states.len(),
-            "监视器已同步"
-        );
     }
 
     /// 每帧推进微缩图集（`07-A` §A-2.2）。
@@ -3338,8 +3566,20 @@ impl OpenPicasaApp {
                 // 终态事件（扫描跑完 / 索引被删）必须**立刻落屏**，不等 150 ms 节流：
                 // 这是用户判断"到底索引成没成"的那一眼，晚一帧他就去点别的了。
                 ev @ (CoreEvent::ScanFinished { .. } | CoreEvent::IndexCleared { .. }) => {
+                    let is_cleared = matches!(ev, CoreEvent::IndexCleared { .. });
                     if self.lib.apply_event(ev) {
                         need_reload = true;
+                    }
+                    if is_cleared {
+                        let purged = std::mem::take(&mut self.pending_purge_roots);
+                        if !purged.is_empty() {
+                            for root in purged {
+                                self.finish_root_purge(&root);
+                            }
+                        } else {
+                            self.cache.clear();
+                            self.invalidate_thumb_storage();
+                        }
                     }
                     self.reload_now = true;
                     self.tray_rows_dirty = true;
@@ -3348,10 +3588,6 @@ impl OpenPicasaApp {
                     // M4：扫描完成后由**后台线程**继续回填 EXIF（不占 UI 帧预算）。
                     self.m4_exif_pending = true;
                     self.sidebar_groups_dirty = true;
-                    // 索引被清空/改写过，管理面板必须**立刻**重算快照。
-                    // 不置这一位就得等 `MGMT_REFRESH_MS`(1s) 的定时刷新，而 egui
-                    // 是事件驱动的——鼠标不动根本没有下一帧，面板会一直停在删除前
-                    // 的数字上（实机反馈「删除索引后，索引列表没有更新」）。
                     self.mgmt_next_refresh = std::time::Instant::now();
                     ctx.request_repaint();
                 }
@@ -3385,8 +3621,8 @@ impl OpenPicasaApp {
                 other => {
                     if self.lib.apply_event(other) {
                         need_reload = true;
+                        self.tray_rows_dirty = true;
                     }
-                    self.tray_rows_dirty = true;
                 }
             }
         }
@@ -3450,6 +3686,8 @@ impl OpenPicasaApp {
         if let Err(e) = self.lib.reload_photos() {
             tracing::warn!(error = %e, "刷新照片列表失败");
         }
+        self.dims_revision = self.dims_revision.wrapping_add(1);
+        self.inspector_rev = self.inspector_rev.wrapping_add(1);
         self.refresh_view_header();
     }
 
@@ -3641,6 +3879,8 @@ impl OpenPicasaApp {
         let on = !all;
         match self.lib.batch_set_starred(on) {
             Ok(n) if n > 0 => {
+                self.sidebar_groups_dirty = true;
+                self.inspector_rev = self.inspector_rev.wrapping_add(1);
                 self.lib.toast = Some((
                     format!("{} {n} 张", if on { "已收藏" } else { "已取消收藏" }),
                     2.0,
@@ -5421,6 +5661,9 @@ impl OpenPicasaApp {
                     if let Some((id, starred)) = cur {
                         if let Err(e) = self.lib.batch_set_starred_ids(vec![id], !starred) {
                             tracing::warn!(error = %e, "查看器收藏切换失败");
+                        } else {
+                            self.sidebar_groups_dirty = true;
+                            self.inspector_rev = self.inspector_rev.wrapping_add(1);
                         }
                     }
                 }
@@ -5875,6 +6118,9 @@ impl OpenPicasaApp {
                                     ok += 1;
                                 }
                             }
+                            if ok > 0 {
+                                self.inspector_rev = self.inspector_rev.wrapping_add(1);
+                            }
                             self.lib.toast = Some((format!("已保存 {ok} 张说明"), 2.0));
                             self.caption_editor = None; // 直接关闭，绕开 open 的借用
                         }
@@ -5973,6 +6219,7 @@ impl OpenPicasaApp {
                 // 保证重开时三态正确（AC-02）；左栏分组也一并失效重取。
                 self.tag_tri_cache = None;
                 self.sidebar_groups_dirty = true;
+                self.inspector_rev = self.inspector_rev.wrapping_add(1);
             }
             if let Some(m) = toast_msg {
                 self.lib.toast = Some((m, 2.0));
@@ -6386,6 +6633,7 @@ impl OpenPicasaApp {
                                         self.lib.toast =
                                             Some((format!("已为 {k} 张打上「{name}」"), 2.0));
                                         self.sidebar_groups_dirty = true;
+                                        self.inspector_rev = self.inspector_rev.wrapping_add(1);
                                         self.new_item = None;
                                     }
                                     Err(e) => {
@@ -7229,12 +7477,22 @@ impl OpenPicasaApp {
             });
             match outcome {
                 Ok((photos, thumbs)) => {
-                    self.lib.toast = Some((
-                        format!("已移除导入的索引：{photos} 张照片、{thumbs} 张缩略图（原图未动）"),
-                        4.0,
-                    ));
-                    self.sidebar_groups_dirty = true;
-                    self.mgmt_next_refresh = std::time::Instant::now();
+                    self.apply_index_effect(IndexMutationEffect {
+                        reload_tree: true,
+                        reload_photos: true,
+                        clear_texture_cache: true,
+                        invalidate_storage: true,
+                        dirty_sidebar_groups: true,
+                        reload_now: true,
+                        dirty_mgmt_snapshot: true,
+                        toast: Some((
+                            format!(
+                                "已移除导入的索引：{photos} 张照片、{thumbs} 张缩略图（原图未动）"
+                            ),
+                            4.0,
+                        )),
+                        ..Default::default()
+                    });
                 }
                 Err(e) => {
                     self.lib.toast = Some((format!("移除导入的索引失败：{e}"), 5.0));
@@ -7436,6 +7694,9 @@ impl OpenPicasaApp {
             let id = p.id;
             if let Err(e) = self.lib.batch_set_starred_ids(vec![id], on) {
                 tracing::warn!(error = %e, "列表收藏切换失败");
+            } else {
+                self.sidebar_groups_dirty = true;
+                self.inspector_rev = self.inspector_rev.wrapping_add(1);
             }
         }
         if let Some(index) = lo.info {
@@ -8255,6 +8516,14 @@ impl OpenPicasaApp {
         if now - self.last_autosave < 2.0 {
             return;
         }
+        // 滚动期内暂缓偏好 JSON 写盘，避免主线程 IO 抖动。
+        if self
+            .last_scroll_at
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(300))
+        {
+            ctx.request_repaint_after(Duration::from_millis(300));
+            return;
+        }
         self.last_autosave = now;
         if self.lib.prefs_dirty() {
             self.lib.save_prefs();
@@ -8390,7 +8659,7 @@ impl eframe::App for OpenPicasaApp {
         self.leave_direct_mode();
 
         // M3：监视器同步（幂等，只在根集合真的变了时才装/卸）
-        if self.frames.is_multiple_of(120) {
+        if self.frames == 10 || (self.frames > 0 && self.frames.is_multiple_of(600)) {
             self.sync_watchers();
         }
         self.tick_watchers();
@@ -8424,6 +8693,8 @@ impl eframe::App for OpenPicasaApp {
                     } else if let Err(e) = self.lib.reload_photos() {
                         tracing::warn!(error = %e, "导入后刷新照片失败");
                     }
+                    self.invalidate_thumb_storage();
+                    self.mgmt_next_refresh = std::time::Instant::now();
                 }
                 if eff.sidebar_groups_dirty {
                     self.sidebar_groups_dirty = true;

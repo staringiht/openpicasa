@@ -27,7 +27,11 @@
 //! 所以监视器丢事件只影响时效，不影响正确性——这也是 R-M3-7 要求
 //! 「降级可见」而不是「降级即失败」的原因。
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use picasa_db::{Db, FolderFingerprint};
@@ -118,6 +122,8 @@ pub struct VerifyRunner {
     next: usize,
     /// 库内已知目录路径（用来发现外部新建的目录）
     known: HashSet<String>,
+    /// 预加载的 `dir_mtime` 表（避免 L1 阶段 N+1 查库）
+    dir_mtimes: HashMap<i64, i64>,
     /// 已累积但还没提交的「校验过」标记
     verified_pending: Vec<i64>,
     progress: VerifyProgress,
@@ -160,6 +166,7 @@ impl VerifyRunner {
             dirs: Vec::new(),
             next: 0,
             known: HashSet::new(),
+            dir_mtimes: HashMap::new(),
             verified_pending: Vec::new(),
             progress: VerifyProgress::default(),
             changed: Vec::new(),
@@ -311,6 +318,7 @@ impl VerifyRunner {
         };
         let mut dirs = Vec::new();
         let mut known = HashSet::new();
+        let mut dir_mtimes = HashMap::new();
         for root in &self.plan.roots {
             let want = root.to_string_lossy().to_string();
             let Some(rid) = all_roots.iter().find(|r| r.path == want).map(|r| r.id) else {
@@ -322,9 +330,13 @@ impl VerifyRunner {
             if let Ok(paths) = db.folder_paths_of_root(rid) {
                 known.extend(paths);
             }
+            if let Ok(mt) = db.folder_dir_mtimes(rid) {
+                dir_mtimes.extend(mt);
+            }
         }
         self.dirs = dirs;
         self.known = known;
+        self.dir_mtimes = dir_mtimes;
     }
 
     /// L1：只 `stat` 目录，比 `dir_mtime`。
@@ -349,7 +361,7 @@ impl VerifyRunner {
         self.l1_dirs += 1;
         self.progress.dirs_checked += 1;
 
-        let stored = db.folder_dir_mtime(fp.folder_id).unwrap_or(None);
+        let stored = self.dir_mtimes.get(&fp.folder_id).copied();
         match stored {
             Some(stored) if stored == dir_mtime_ns => {
                 // 快筛通过：目录没变。**不碰文件**，但仍要记 last_verified_at——
@@ -434,6 +446,161 @@ impl VerifyRunner {
         let ids = std::mem::take(&mut self.verified_pending);
         let _ = db.mark_verified_many(&ids);
     }
+}
+
+/// 后台校验线程推送给 UI 的消息。
+#[derive(Debug)]
+pub enum VerifyMsg {
+    Progress(String),
+    Done { changed: Vec<PathBuf> },
+}
+
+/// 后台校验句柄：`Drop` 时置位 `cancel`，UI 线程只做非阻塞 `try_recv()`。
+pub struct VerifyHandle {
+    rx: Receiver<VerifyMsg>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl VerifyHandle {
+    pub fn try_recv(&self) -> Result<VerifyMsg, TryRecvError> {
+        self.rx.try_recv()
+    }
+}
+
+impl Drop for VerifyHandle {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// 在后台线程 `"op-verify"` 中执行校验：文件系统 `stat`/`read_dir` 完全在锁外进行，
+/// 仅在启动加载和批量提交 `mark_verified_many` / `set_folder_dir_mtime` 时短锁访问 `Db`。
+pub fn spawn_verify(db: Arc<Mutex<Db>>, mut runner: VerifyRunner) -> VerifyHandle {
+    let (tx, rx) = channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel_bg = Arc::clone(&cancel);
+
+    let tx_bg = tx.clone();
+    let spawned = std::thread::Builder::new()
+        .name("op-verify".into())
+        .spawn(move || {
+            let sleep_cancelable = |ms: u64| -> bool {
+                let mut left = ms;
+                while left > 0 {
+                    if cancel_bg.load(Ordering::Relaxed) {
+                        return false;
+                    }
+                    let step = left.min(50);
+                    std::thread::sleep(Duration::from_millis(step));
+                    left -= step;
+                }
+                !cancel_bg.load(Ordering::Relaxed)
+            };
+
+            if !sleep_cancelable(runner.plan.delay_ms) {
+                return;
+            }
+            if !runner.loaded {
+                if let Ok(guard) = db.lock() {
+                    runner.load(&guard);
+                } else {
+                    return;
+                }
+                runner.loaded = true;
+            }
+
+            let mut dir_mtime_updates: Vec<(i64, i64)> = Vec::new();
+            let flush_updates = |runner: &mut VerifyRunner, updates: &mut Vec<(i64, i64)>| {
+                if runner.verified_pending.is_empty() && updates.is_empty() {
+                    return;
+                }
+                if let Ok(guard) = db.lock() {
+                    runner.flush(&guard);
+                    for (fid, mtime) in updates.drain(..) {
+                        let _ = guard.set_folder_dir_mtime(fid, Some(mtime));
+                    }
+                }
+            };
+
+            let interval_ms = runner.plan.dir_interval_ms;
+            let total = runner.dirs.len();
+            for idx in 0..total {
+                if cancel_bg.load(Ordering::Relaxed) {
+                    return;
+                }
+                let fp = runner.dirs[idx].clone();
+                if runner.force_full {
+                    let path = PathBuf::from(&fp.path);
+                    if let Some((count, size, mtime_max, subdirs)) =
+                        stat_dir(&path, &mut runner.file_stats)
+                    {
+                        runner.progress.dirs_checked += 1;
+                        runner.l2_dirs += 1;
+                        let mut new_here = 0usize;
+                        for sub in &subdirs {
+                            let key = sub.to_string_lossy().to_string();
+                            if !runner.known.contains(&key) {
+                                runner.new_dirs.push(sub.clone());
+                                new_here += 1;
+                            }
+                        }
+                        let mtime_differs = fp.mtime_max.abs_diff(mtime_max)
+                            > MTIME_TOLERANCE_S.saturating_mul(1_000_000_000);
+                        let differs =
+                            count != fp.photo_count || size != fp.size_sum || mtime_differs;
+                        if differs || new_here > 0 {
+                            runner.changed.push((fp.folder_id, fp.path.clone()));
+                            runner.progress.changed_files += count.abs_diff(fp.photo_count);
+                            runner.progress.new_dirs += new_here as u64;
+                        } else if let Ok(Some(dir_mtime)) = stat_dir_mtime_ns_result(&path) {
+                            dir_mtime_updates.push((fp.folder_id, dir_mtime));
+                        }
+                        runner.verified_pending.push(fp.folder_id);
+                    }
+                } else if let Some(dir_mtime_ns) = stat_dir_mtime_ns(Path::new(&fp.path)) {
+                    runner.dir_stats += 1;
+                    runner.l1_dirs += 1;
+                    runner.progress.dirs_checked += 1;
+                    match runner.dir_mtimes.get(&fp.folder_id).copied() {
+                        Some(stored) if stored == dir_mtime_ns => {
+                            runner.verified_pending.push(fp.folder_id);
+                        }
+                        _ => {
+                            runner.changed.push((fp.folder_id, fp.path.clone()));
+                        }
+                    }
+                }
+
+                if runner.verified_pending.len() >= 32 || dir_mtime_updates.len() >= 32 {
+                    flush_updates(&mut runner, &mut dir_mtime_updates);
+                }
+                if (idx + 1) % 8 == 0 || idx + 1 == total {
+                    let _ = tx_bg.send(VerifyMsg::Progress(runner.progress().text()));
+                }
+                if interval_ms > 0 && idx + 1 < total && !sleep_cancelable(interval_ms) {
+                    return;
+                }
+            }
+
+            flush_updates(&mut runner, &mut dir_mtime_updates);
+            runner.phase = VerifyPhase::Done;
+            runner.progress.done = true;
+            let changed = runner
+                .take_changed()
+                .into_iter()
+                .map(|(_, p)| PathBuf::from(p))
+                .collect();
+            let _ = tx_bg.send(VerifyMsg::Done { changed });
+        });
+
+    if let Err(e) = spawned {
+        tracing::warn!(error = %e, "启动后台校验线程失败");
+        let _ = tx.send(VerifyMsg::Done {
+            changed: Vec::new(),
+        });
+    }
+
+    VerifyHandle { rx, cancel }
 }
 
 // ---------------------------------------------------------------- L2 周期调度
@@ -638,7 +805,6 @@ fn stat_dir(path: &Path, file_stats: &mut u64) -> Option<(u64, u64, u64, Vec<Pat
     Some((count, size, mtime_max, subdirs))
 }
 
-use std::collections::HashSet;
 
 #[cfg(test)]
 mod tests {

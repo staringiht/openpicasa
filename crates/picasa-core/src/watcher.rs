@@ -501,6 +501,8 @@ pub(crate) fn event_is_change(kind: &notify::EventKind) -> bool {
 pub struct WatchHandle {
     /// `Active` 时持有 OS 句柄；`Polling` / `Off` 时为 `None`
     _watcher: Option<RecommendedWatcher>,
+    /// 后台初始化中的 OS watcher（外置盘 `watch()` 可能阻塞数十秒，不能在 UI 线程做）
+    pending_init: Option<std::sync::mpsc::Receiver<(Option<RecommendedWatcher>, WatchState)>>,
     /// 事件缓冲（满了丢最旧，丢掉的计数会变成 `Overflow`）
     queue: std::sync::Arc<BoundedQueue>,
     pub state: WatchState,
@@ -517,6 +519,7 @@ impl WatchHandle {
             // （`07` §2.2 WATCH-08：轮询复用 L1，不做文件级 stat）。
             return Some(Self {
                 _watcher: None,
+                pending_init: None,
                 queue,
                 state,
                 root: root.to_path_buf(),
@@ -557,6 +560,7 @@ impl WatchHandle {
             // 装不上 → `BackendError`，**不静默**
             return Some(Self {
                 _watcher: None,
+                pending_init: None,
                 queue,
                 state: WatchState::Polling {
                     interval_s: 600,
@@ -567,10 +571,98 @@ impl WatchHandle {
         }
         Some(Self {
             _watcher: Some(watcher),
+            pending_init: None,
             queue,
             state,
             root: root.to_path_buf(),
         })
+    }
+
+    /// 异步安装：`watch()` 放到后台线程 `op-watch-init`，不阻塞 UI。
+    pub fn install_async(root: &Path, state: WatchState, chan_cap: usize) -> Self {
+        let queue = BoundedQueue::new(chan_cap);
+        let mk = |queue, state, rx| Self {
+            _watcher: None,
+            pending_init: rx,
+            queue,
+            state,
+            root: root.to_path_buf(),
+        };
+        if !state.is_active() {
+            return mk(queue, state, None);
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let root_buf = root.to_path_buf();
+        let q = queue.clone();
+        let ok_state = state.clone();
+        let spawned = std::thread::Builder::new()
+            .name("op-watch-init".into())
+            .spawn(move || {
+                let fail = |e: String| {
+                    (
+                        None,
+                        WatchState::Polling {
+                            interval_s: 600,
+                            reason: PollReason::BackendError(e),
+                        },
+                    )
+                };
+                let mut watcher =
+                    match notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+                        let Ok(ev) = res else { return };
+                        if !event_is_change(&ev.kind) {
+                            return;
+                        }
+                        for p in ev.paths {
+                            let dir = if p.is_dir() {
+                                p
+                            } else {
+                                p.parent().map(|d| d.to_path_buf()).unwrap_or(p)
+                            };
+                            q.push(dir);
+                        }
+                    }) {
+                        Ok(w) => w,
+                        Err(e) => {
+                            let _ = tx.send(fail(e.to_string()));
+                            return;
+                        }
+                    };
+                if let Err(e) = watcher.watch(&root_buf, RecursiveMode::Recursive) {
+                    tracing::warn!(root = %root_buf.display(), error = %e, "无法监视该目录");
+                    let _ = tx.send(fail(e.to_string()));
+                    return;
+                }
+                tracing::info!(root = %root_buf.display(), state = %ok_state.label(), "监视已安装");
+                let _ = tx.send((Some(watcher), ok_state));
+            });
+        match spawned {
+            Ok(_) => mk(queue, state, Some(rx)),
+            Err(e) => mk(
+                queue,
+                WatchState::Polling {
+                    interval_s: 600,
+                    reason: PollReason::BackendError(e.to_string()),
+                },
+                None,
+            ),
+        }
+    }
+
+    /// 非阻塞回收异步安装结果。
+    pub fn poll_init(&mut self) {
+        let Some(rx) = self.pending_init.as_ref() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok((w, s)) => {
+                self._watcher = w;
+                self.state = s;
+                self.pending_init = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.pending_init = None,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        }
     }
 
     /// 取一批已到达的原始事件（非阻塞）。

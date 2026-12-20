@@ -28,13 +28,11 @@ use std::path::PathBuf;
 /// ① 持锁查询：取一批待回填照片的 (id, 绝对路径)。调用方拿到结果后**立刻放锁**。
 pub fn collect_pending(db: &Db, limit: usize) -> Result<Vec<(i64, PathBuf)>> {
     let ids = db.photos_pending_exif(limit)?;
-    let mut out = Vec::with_capacity(ids.len());
-    for id in ids {
-        if let Ok(Some(row)) = db.photo(id) {
-            out.push((id, row.abs_path()));
-        }
+    if ids.is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(out)
+    let rows = db.photos_by_ids(&ids)?;
+    Ok(rows.into_iter().map(|row| (row.id, row.abs_path())).collect())
 }
 
 /// ② 完全无锁：逐张 `probe()` 只读原图。返回 (待写回项, 失败数)。
@@ -42,6 +40,19 @@ pub fn probe_paths(pending: Vec<(i64, PathBuf)>) -> (Vec<(i64, PhotoExif)>, usiz
     let mut items = Vec::with_capacity(pending.len());
     let mut failed = 0;
     for (id, path) in pending {
+        // 跳过云端占位文件（dataless），避免触发 iCloud/OneDrive 拉取超时阻塞回填。
+        if !picasa_imaging::has_local_content(&path) {
+            failed += 1;
+            items.push((
+                id,
+                PhotoExif {
+                    status: 2,
+                    error: Some(picasa_imaging::CLOUD_ONLY_REASON.to_string()),
+                    ..Default::default()
+                },
+            ));
+            continue;
+        }
         let e = match picasa_imaging::probe(&path) {
             Ok(p) => {
                 let s = p.summary;

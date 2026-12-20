@@ -32,14 +32,14 @@ pub(crate) fn snapshot_photo(
     name_key: &str,
     photo_id: i64,
 ) -> Result<()> {
-    let starred: i64 = conn
+    let (starred, rating, flag): (i64, i64, i64) = conn
         .query_row(
-            "SELECT COALESCE(starred, 0) FROM photos WHERE id = ?1",
+            "SELECT COALESCE(starred, 0), COALESCE(rating, 0), COALESCE(flag, 0) FROM photos WHERE id = ?1",
             params![photo_id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?
-        .unwrap_or(0);
+        .unwrap_or((0, 0, 0));
     let caption: String = conn
         .query_row(
             "SELECT text FROM captions WHERE photo_id = ?1",
@@ -51,9 +51,9 @@ pub(crate) fn snapshot_photo(
 
     conn.execute(
         "INSERT OR REPLACE INTO photo_identities
-             (folder_path, name_key, starred, caption)
-         VALUES (?1, ?2, ?3, ?4)",
-        params![folder_path, name_key, starred, caption],
+             (folder_path, name_key, starred, caption, rating, flag)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![folder_path, name_key, starred, caption, rating, flag],
     )?;
     conn.execute(
         "DELETE FROM photo_identity_tags WHERE folder_path = ?1 AND name_key = ?2",
@@ -92,8 +92,9 @@ fn snapshot_scope(conn: &Connection, cond: &str, params: &[&dyn rusqlite::ToSql]
     conn.execute(
         &format!(
             "INSERT OR REPLACE INTO photo_identities
-                 (folder_path, name_key, starred, caption)
-             SELECT f.path, p.name_key, COALESCE(p.starred, 0), COALESCE(c.text, '')
+                 (folder_path, name_key, starred, caption, rating, flag)
+             SELECT f.path, p.name_key, COALESCE(p.starred, 0), COALESCE(c.text, ''),
+                    COALESCE(p.rating, 0), COALESCE(p.flag, 0)
                FROM photos p
                JOIN folders f ON f.id = p.folder_id
                LEFT JOIN captions c ON c.photo_id = p.id
@@ -156,12 +157,15 @@ pub(crate) fn snapshot_for_folder_ids(conn: &Connection, folder_ids: &[i64]) -> 
     if folder_ids.is_empty() {
         return Ok(());
     }
-    let list = folder_ids
-        .iter()
-        .map(|i| i.to_string())
-        .collect::<Vec<_>>()
-        .join(",");
-    snapshot_scope(conn, &format!("p.folder_id IN ({list})"), &[])
+    for chunk in folder_ids.chunks(500) {
+        let list = chunk
+            .iter()
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        snapshot_scope(conn, &format!("p.folder_id IN ({list})"), &[])?;
+    }
+    Ok(())
 }
 
 /// 快照**整库**所有照片的标记。用于 `clear_index`。
@@ -180,22 +184,26 @@ pub(crate) fn restore_photo(
     name_key: &str,
     photo_id: i64,
 ) -> Result<()> {
-    let row: Option<(i64, String)> = conn
+    let row: Option<(i64, String, i64, i64)> = conn
         .query_row(
-            "SELECT starred, caption FROM photo_identities
+            "SELECT starred, caption, COALESCE(rating, 0), COALESCE(flag, 0) FROM photo_identities
               WHERE folder_path = ?1 AND name_key = ?2",
             params![folder_path, name_key],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()?;
-    let Some((starred, caption)) = row else {
+    let Some((starred, caption, rating, flag)) = row else {
         return Ok(());
     };
 
-    if starred != 0 {
+    if starred != 0 || rating != 0 || flag != 0 {
         conn.execute(
-            "UPDATE photos SET starred = 1 WHERE id = ?1",
-            params![photo_id],
+            "UPDATE photos
+                SET starred = CASE WHEN ?2 != 0 THEN 1 ELSE starred END,
+                    rating  = CASE WHEN ?3 != 0 AND rating = 0 THEN ?3 ELSE rating END,
+                    flag    = CASE WHEN ?4 != 0 THEN 1 ELSE flag END
+              WHERE id = ?1",
+            params![photo_id, starred, rating, flag],
         )?;
     }
     if !caption.is_empty() {

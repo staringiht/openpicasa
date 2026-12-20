@@ -27,7 +27,7 @@ pub struct Migration {
 /// 因为它成文时代码停在 v2；本仓库在 M2.1 收尾时又落了 v3（`eff_taken_at`）与
 /// v4（待补缩略图索引）。**内容按规格做，版本号以下面的 `SCHEMA_VERSION` 为准**，
 /// 已登记进 `docs/06` §12.1 冲突表。
-pub const SCHEMA_VERSION: i64 = 12;
+pub const SCHEMA_VERSION: i64 = 13;
 
 /// v1 · M1 最小集（02 §5.3）。
 ///
@@ -556,6 +556,13 @@ CREATE INDEX IF NOT EXISTS idx_photos_name_id       ON photos(name_key ASC, id A
 CREATE INDEX IF NOT EXISTS idx_photos_format_taken  ON photos(format ASC, eff_taken_at DESC, name_key ASC);
 "#;
 
+/// v13 · M8 P0：身份骨架补齐 `rating` 与 `flag`（v11 新增列），
+/// 确保清空/删除/重建索引时 6 维用户标记（收藏/评分/旗标/说明/标签/相册）零丢失。
+pub const V13: &str = r#"
+ALTER TABLE photo_identities ADD COLUMN rating INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE photo_identities ADD COLUMN flag   INTEGER NOT NULL DEFAULT 0;
+"#;
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,
@@ -616,6 +623,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 12,
         name: "m72_scale_sort_indexes",
         sql: V12,
+    },
+    Migration {
+        version: 13,
+        name: "m8_identity_rating_flag",
+        sql: V13,
     },
 ];
 

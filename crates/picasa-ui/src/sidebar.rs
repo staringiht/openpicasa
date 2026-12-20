@@ -1256,7 +1256,7 @@ fn path_is_same_or_under(q: &str, p: &str) -> bool {
 ///    再接 DB 行。
 ///
 /// 深度按锚点偏移，所以嵌套在任意层级的直读根都能对齐树线。
-fn merge_direct_tree(
+pub(crate) fn merge_direct_tree(
     rows: &[FolderRowView],
     tree: &picasa_core::DirectTreeNode,
 ) -> Vec<FolderRowView> {

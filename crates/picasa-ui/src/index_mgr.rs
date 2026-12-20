@@ -875,6 +875,10 @@ pub fn root_primary_action(
 pub fn root_menu(r: &RootView, running: bool) -> Vec<&'static str> {
     let mut out: Vec<&'static str> = Vec::new();
     if !running && !r.index_removed && !r.offline && !r.closed {
+        if r.failed > 0 {
+            // 有失败项时主按钮让位于「查看失败」，把「刷新」补进 ⋯ 菜单避免入口丢失。
+            out.push("刷新");
+        }
         out.push("重新索引");
         out.push("全量重建…");
     }
@@ -890,6 +894,7 @@ pub fn root_menu(r: &RootView, running: bool) -> Vec<&'static str> {
 /// 不在本函数里映射，由调用方显式派发。
 pub fn root_menu_action(label: &str, root_id: i64) -> Option<MgrAction> {
     Some(match label {
+        "刷新" => MgrAction::RefreshRoot(root_id),
         "重新索引" => MgrAction::ReindexRoot(root_id),
         "全量重建…" => MgrAction::RequestRebuild(root_id),
         "关闭" => MgrAction::CloseRoot(root_id),
@@ -1089,7 +1094,9 @@ pub fn show(
                     tab = MgmtTab::Maintenance;
                 }
                 if tool_button(ui, theme, "导出索引…", Some(Icon::Share), false) {
-                    actions.push(MgrAction::ExportIndex { with_thumbs: true });
+                    actions.push(MgrAction::ExportIndex {
+                        with_thumbs: state.io.export_with_thumbs,
+                    });
                     tab = MgmtTab::Maintenance;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1201,6 +1208,7 @@ pub fn show(
                         &state.verify_text,
                         now,
                         &mut focus,
+                        &mut tab,
                         &mut actions,
                     ),
                     MgmtTab::Maintenance => maintenance_page(
@@ -2296,12 +2304,13 @@ fn sources_page(
     verify_text: &str,
     now: i64,
     focus: &mut Focus,
+    tab: &mut MgmtTab,
     actions: &mut Vec<MgrAction>,
 ) {
     // M7.2：顶部实时总进度卡片（有运行中任务或校验/强制重扫时显式展示）。
     let running_tasks: Vec<&TaskView> = snap.tasks.iter().filter(|t| t.running).collect();
     if !running_tasks.is_empty() || !verify_text.trim().is_empty() {
-        live_progress_banner(ui, theme, &running_tasks, verify_text, actions);
+        live_progress_banner(ui, theme, &running_tasks, verify_text, tab, actions);
         ui.add_space(12.0);
     }
     // 失败明细只画在「活动」页（`docs/33` §2）；来源页只留表，不再重复一套
@@ -2310,7 +2319,10 @@ fn sources_page(
         Focus::Root(id) => Some(id),
         _ => None,
     };
-    folders_table(ui, theme, snap, now, focus_root, actions);
+    if folders_table(ui, theme, snap, now, focus_root, tab, actions) {
+        // 一次性焦点：滚动并高亮一帧后立刻清零，避免每帧死锁滚动位置。
+        *focus = Focus::None;
+    }
     // 任务历史已独立成「任务」页（IDX-06）：来源页只回答「照片从哪来」。
 }
 
@@ -2320,6 +2332,7 @@ fn live_progress_banner(
     theme: &Theme,
     running_tasks: &[&TaskView],
     verify_text: &str,
+    tab: &mut MgmtTab,
     actions: &mut Vec<MgrAction>,
 ) {
     let fill = egui::Color32::from_rgba_unmultiplied(
@@ -2345,20 +2358,38 @@ fn live_progress_banner(
             }
             let summary = if !running_tasks.is_empty() {
                 let first = running_tasks[0];
+                let first_name = std::path::Path::new(&first.scope)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&first.scope);
                 let fail_part = if sum_failed > 0 {
                     format!(" · 失败 {}", group_thousands(sum_failed))
                 } else {
                     String::new()
                 };
-                format!(
-                    "正在索引（{} 个任务）· {} · 已处理 {} / {} 张{} · 已用 {}",
-                    running_tasks.len(),
-                    first.stage,
-                    group_thousands(sum_done),
-                    group_thousands(sum_total),
-                    fail_part,
-                    first.elapsed_text
-                )
+                if running_tasks.len() > 1 {
+                    format!(
+                        "{} 个任务进行中 · 当前：{}（{}）· 已处理 {} / {} 张{} · 已用 {}",
+                        running_tasks.len(),
+                        first_name,
+                        first.stage,
+                        group_thousands(sum_done),
+                        group_thousands(sum_total),
+                        fail_part,
+                        first.elapsed_text
+                    )
+                } else {
+                    format!(
+                        "正在索引：{}（{}）· 已处理 {} / {} 张{} · 已用 {}",
+                        first_name,
+                        first.stage,
+                        group_thousands(sum_done),
+                        group_thousands(sum_total),
+                        fail_part,
+                        first.elapsed_text
+                    )
+                }
             } else {
                 format!("正在校验：{verify_text}")
             };
@@ -2387,6 +2418,12 @@ fn live_progress_banner(
                             && link_button(ui, theme, "取消", theme.danger, 11.5)
                         {
                             actions.push(MgrAction::CancelRoot(rid));
+                        }
+                        if running_tasks.len() > 1 {
+                            ui.add_space(10.0);
+                            if link_button(ui, theme, "查看活动 →", theme.accent_ink, 11.5) {
+                                *tab = MgmtTab::Tasks;
+                            }
                         }
                     });
                 }
@@ -2485,14 +2522,17 @@ fn page_section(ui: &mut Ui, theme: &Theme, title: &str, desc: &str) {
     ui.add_space(8.0);
 }
 
+/// 返回 `true` 表示本帧已命中并滚动到了 `focus` 指定的根行（调用方负责清零一次性焦点）。
 fn folders_table(
     ui: &mut Ui,
     theme: &Theme,
     snap: &MgmtSnapshot,
     now: i64,
     focus: Option<i64>,
+    tab: &mut MgmtTab,
     actions: &mut Vec<MgrAction>,
-) {
+) -> bool {
+    let mut consumed_focus = false;
     if snap.roots.is_empty() {
         // 原型空态：96 圆角图标块 + 17 号标题 + 说明 + 两枚 32 高按钮 + 提示。
         ui.add_space(40.0);
@@ -2545,6 +2585,7 @@ fn folders_table(
                     ui.add_space(8.0);
                     if tool_button_h(ui, theme, "导入索引…", Some(crate::icons::Icon::Import), false, 32.0) {
                         actions.push(MgrAction::PickImportFile);
+                        *tab = MgmtTab::Maintenance;
                     }
                 },
             );
@@ -2559,7 +2600,7 @@ fn folders_table(
             );
         });
         ui.add_space(40.0);
-        return;
+        return false;
     }
     // 角标里监视分量的来源说明（R-M3-7：降级必须在页面可见，不能只在 tooltip 里）
     if snap.watch_degraded_roots > 0 {
@@ -2846,15 +2887,8 @@ fn folders_table(
                 |ui| {
                     ui.set_min_width(c_ops);
                     ui.add_space(4.0);
-                    if r.offline && !running {
-                        ui.label(
-                            RichText::new("重连后操作")
-                                .size(10.5)
-                                .color(theme.text_disabled),
-                        );
-                        return;
-                    }
                     // 原型里 ⋯ 是纯文字链：去掉按钮底（折叠菜单沿用卡片配色）。
+                    // 离线根也必须保留 ⋯ 菜单，否则拔掉外接盘后无法删除孤儿索引。
                     ui.scope(|ui| {
                         ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
                         ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
@@ -2934,6 +2968,7 @@ fn folders_table(
                 egui::StrokeKind::Inside,
             );
             ui.scroll_to_rect(row.response.rect, Some(egui::Align::Center));
+            consumed_focus = true;
         }
         // 行间发丝线（原型 `.tbl td` 的 border-bottom，最后一行不画）
         if idx + 1 < snap.roots.len() {
@@ -2945,6 +2980,7 @@ fn folders_table(
             ui.add_space(9.0);
         }
     }
+    consumed_focus
 }
 
 fn exclusions_tab(ui: &mut Ui, theme: &Theme, snap: &MgmtSnapshot, actions: &mut Vec<MgrAction>) {
@@ -3405,11 +3441,19 @@ fn import_export_tab(
     ui.horizontal(|ui| {
         ui.checkbox(&mut io.export_with_thumbs, "包含缩略图（生成索引包）");
     });
-    if tool_button(ui, theme, "导出索引文件…", Some(crate::icons::Icon::Share), true) {
-        actions.push(MgrAction::ExportIndex {
-            with_thumbs: io.export_with_thumbs,
-        });
-    }
+    ui.horizontal(|ui| {
+        if tool_button(ui, theme, "导出索引文件…", Some(crate::icons::Icon::Share), true) {
+            actions.push(MgrAction::ExportIndex {
+                with_thumbs: io.export_with_thumbs,
+            });
+        }
+        if io.state == IoState::Running && io.preview.is_none() {
+            ui.add_space(8.0);
+            if link_button(ui, theme, "取消导出", theme.danger, 11.5) {
+                actions.push(MgrAction::CancelImport);
+            }
+        }
+    });
 
     // M4.3 IDX-06：最近成功备份（跨重启显示、可打开位置、可复核 SHA-256）。
     // 只在导出真正成功后写，失败 / 取消绝不显示成成功。
