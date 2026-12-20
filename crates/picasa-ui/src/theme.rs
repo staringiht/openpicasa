@@ -187,54 +187,54 @@ pub struct Theme {
     pub title_uppercase: bool,
 }
 
-/// 亮色。
+/// 亮色（Apple HIG v0.7.3）。
 pub const LIGHT: ThemeSpec = ThemeSpec {
     dark: false,
-    page: 0xC8C8CC,
-    win: 0xf5f5f5,
-    well: 0xffffff,
-    card: 0xffffff,
-    ink: 0x18181b,
-    muted: 0x71717a,
-    faint: 0xa1a1aa,
-    accent: 0x0485f7,
-    accent_ink: 0x0373d6,
-    accent_soft: 0xe6f1fe,
-    card_chip: 0xf4f4f5,
-    track: 0xebebec,
-    hover: 0xebebec,
-    star: 0xf5b942,
-    danger: 0xe11d48,
-    ok: 0x16a34a,
-    radius_card: 26.0,
-    radius_thumb: 16.0,
-    radius_btn: 10.0,
-    sidebar_ref_w: 228.0,
+    page: 0xE5E5EA,
+    win: 0xF5F5F7,
+    well: 0xFFFFFF,
+    card: 0xFFFFFF,
+    ink: 0x1D1D1F,
+    muted: 0x6E6E73,
+    faint: 0x86868B,
+    accent: 0x0071E3,
+    accent_ink: 0x0077ED,
+    accent_soft: 0xE5F1FC,
+    card_chip: 0xF5F5F7,
+    track: 0xE8E8ED,
+    hover: 0xEAEAEF,
+    star: 0xFF9500,
+    danger: 0xFF3B30,
+    ok: 0x34C759,
+    radius_card: 20.0,
+    radius_thumb: 12.0,
+    radius_btn: 8.0,
+    sidebar_ref_w: 236.0,
 };
 
-/// 暗色。
+/// 暗色（Apple HIG v0.7.3）。
 pub const DARK: ThemeSpec = ThemeSpec {
     dark: true,
-    page: 0x050505,
-    win: 0x151515,
-    well: 0x151515,
-    card: 0x1c1c1c,
-    ink: 0xf2f2f2,
-    muted: 0x9a9a9a,
-    faint: 0x7c7c7c,
-    accent: 0x00dfe1,
-    accent_ink: 0x00dfe1,
-    accent_soft: 0x00000000, // 带 alpha 的柔底单独处理（`#00dfe114`）
-    card_chip: 0x232323,
-    track: 0x1c1c1c,
-    hover: 0x232323,
-    star: 0x00dfe1,
-    danger: 0xfb7185,
-    ok: 0x34d399,
-    radius_card: 22.0,
+    page: 0x000000,
+    win: 0x1C1C1E,
+    well: 0x000000,
+    card: 0x1C1C1E,
+    ink: 0xF5F5F7,
+    muted: 0xA1A1A6,
+    faint: 0x6E6E73,
+    accent: 0x0A84FF,
+    accent_ink: 0x409CFF,
+    accent_soft: 0x00000000, // 带 alpha 的柔底在 from_spec 单独处理
+    card_chip: 0x2C2C2E,
+    track: 0x2C2C2E,
+    hover: 0x2C2C2E,
+    star: 0xFF9F0A,
+    danger: 0xFF453A,
+    ok: 0x30D158,
+    radius_card: 20.0,
     radius_thumb: 10.0,
     radius_btn: 8.0,
-    sidebar_ref_w: 216.0,
+    sidebar_ref_w: 236.0,
 };
 
 /// 一套主题的原始 token（HEX 值），由 [`Theme::for_appearance`] 展开。
@@ -343,19 +343,19 @@ impl Theme {
         // 满亮度的通道值，叠在深底上会变成一条实心高亮青块（M5-V1 顶栏「照片信息」
         // 打开态就是这样露出来的）。
         let accent_soft = if dark {
-            Color32::from_rgba_unmultiplied(0x00, 0xdf, 0xe1, 0x14)
+            Color32::from_rgba_unmultiplied(0x0A, 0x84, 0xFF, 0x24)
         } else {
             rgb(s.accent_soft)
         };
         let hairline = if dark {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 0x14)
+            Color32::from_rgba_unmultiplied(255, 255, 255, 0x1A)
         } else {
-            Color32::from_rgba_premultiplied(0, 0, 0, 0x12)
+            Color32::from_rgba_unmultiplied(0, 0, 0, 0x14)
         };
         let separator = if dark {
-            Color32::from_rgb(0x00, 0x00, 0x00)
+            Color32::from_rgba_unmultiplied(255, 255, 255, 0x1C)
         } else {
-            Color32::from_rgba_premultiplied(0, 0, 0, 0x10)
+            Color32::from_rgba_unmultiplied(60, 60, 67, 0x1E)
         };
         Self {
             appearance: s.appearance(),
@@ -365,17 +365,12 @@ impl Theme {
             well_bg: if dark { rgb(s.card) } else { rgb(s.well) },
             grid_bg: rgb(s.well),
             menu_bg: rgb(s.card),
-            // 原型 S1 `--sidebar:#F4F4F5`（亮）。暗色与窗口同色。
-            sidebar_bg: if dark { rgb(s.win) } else { rgb(s.card_chip) },
-            // 日期分组头底色 = 卡片色。这一层底**只为吸顶时遮住下面的照片**，
-            // 不承担视觉层次（原型 `.ghead` 本就没有底色）；2026-11-27 用户
-            // 明确「不要背景的灰色」，所以亮色也用纯白，不再低 5 灰阶。
+            sidebar_bg: rgb(s.win),
+            // 日期分组头底色 = 内容井底色（只用于吸顶时遮住下面的照片）。
             header_bg: rgb(s.well),
             separator,
             hairline,
             cell_border: if dark {
-                // 白 + alpha 必须走 unmultiplied：`Color32` 存预乘色，把
-                // (255,255,255,0x1f) 直接塞进 premultiplied 会被当成满亮度白。
                 Color32::from_rgba_unmultiplied(255, 255, 255, 0x1f)
             } else {
                 Color32::from_rgba_premultiplied(0, 0, 0, 0x1f)
@@ -384,10 +379,12 @@ impl Theme {
             accent_ink: rgb(s.accent_ink),
             accent_soft,
             star: rgb(s.star),
-            // 原型 `.row.on{background:var(--chip2)}`（亮 #EBEBEC = hover 灰），
-            // 不是白卡片；暗色仍是 #232323。
-            sidebar_selected: rgb(s.hover),
-            row_selected_text: if dark { Color32::WHITE } else { rgb(s.ink) },
+            sidebar_selected: if dark {
+                Color32::from_rgba_unmultiplied(0x0A, 0x84, 0xFF, 0x38)
+            } else {
+                accent_soft
+            },
+            row_selected_text: if dark { Color32::WHITE } else { rgb(s.accent) },
             sidebar_selected_inactive: accent_soft,
             sidebar_hover: rgb(s.hover),
             cell_hover: rgb(s.hover),
@@ -398,34 +395,34 @@ impl Theme {
             text_disabled: rgb(s.faint),
             header_text: if dark { rgb(s.muted) } else { rgb(s.ink) },
             status_text: rgb(s.muted),
-            tree_text: if dark { rgb(0xB8B8B8) } else { rgb(0x3f3f46) },
+            tree_text: if dark { rgb(0xE5E5EA) } else { rgb(0x1D1D1F) },
             viewer_bg: if dark {
-                Color32::from_rgb(0x1A, 0x1A, 0x1A)
+                Color32::BLACK
             } else {
-                Color32::from_rgb(0xEC, 0xEC, 0xEE)
+                rgb(0xF5F5F7)
             },
             viewer_card: if dark {
-                Color32::from_rgb(0x20, 0x20, 0x20)
+                rgb(0x1C1C1E)
             } else {
-                Color32::from_rgb(0xFF, 0xFF, 0xFF)
+                Color32::WHITE
             },
             viewer_chrome_bg: if dark {
-                Color32::from_rgb(0x2B, 0x2B, 0x2B)
+                rgb(0x1C1C1E)
             } else {
-                Color32::from_rgb(0xF7, 0xF7, 0xF8)
+                rgb(0xF5F5F7)
             },
             viewer_chrome: Color32::from_rgb(0x2B, 0x2B, 0x2B),
             viewer_text: Color32::from_rgb(0xE8, 0xE8, 0xE8),
             progress: rgb(s.accent),
             warn: if dark {
-                Color32::from_rgb(0xFB, 0xBF, 0x24)
+                rgb(0xFF9F0A)
             } else {
-                Color32::from_rgb(0xC8, 0x86, 0x1E)
+                rgb(0xFF9500)
             },
             danger: rgb(s.danger),
             ok: rgb(s.ok),
             overlay_bg: rgb(s.card),
-            placeholder_bg: if dark { rgb(0x232323) } else { rgb(0xE4E4E4) },
+            placeholder_bg: if dark { rgb(0x1C1C1E) } else { rgb(0xEAEAEF) },
             header_top: rgb(s.well),
             header_bottom: rgb(s.well),
             header_border: separator,
@@ -437,27 +434,25 @@ impl Theme {
                 Color32::from_rgba_premultiplied(0, 0, 0, 0x14)
             },
             seg_bg: rgb(s.track),
-            seg_active: if dark { rgb(0x2A2A2A) } else { Color32::WHITE },
+            seg_active: if dark { rgb(0x3A3A3C) } else { Color32::WHITE },
             toolbar_icon: if dark {
-                Color32::from_rgb(0xD4, 0xD4, 0xD4)
+                rgb(0xE5E5EA)
             } else {
                 rgb(s.ink)
             },
-            // M7-UI-06：分组标题从 faint 提到 muted——亮色下 faint(#A1A1AA) 对 #F5F5F5
-            // 只有 ≈2.2:1，读起来像被禁用；muted(#71717A) ≈4.9:1，过 WCAG AA 正文线。
             sidebar_section_text: rgb(s.muted),
             seg_active_orange: accent_soft,
             thumb_shadow: egui::Shadow {
-                offset: [0, 1],
-                blur: if dark { 2 } else { 4 },
+                offset: [0, 2],
+                blur: if dark { 4 } else { 8 },
                 spread: 0,
-                color: Color32::from_black_alpha(if dark { 90 } else { 30 }),
+                color: Color32::from_black_alpha(if dark { 70 } else { 18 }),
             },
             radius_card: s.radius_card,
             radius_thumb: s.radius_thumb,
             radius_btn: s.radius_btn,
             ring_inner: if dark {
-                Color32::from_rgb(0x15, 0x15, 0x15)
+                Color32::BLACK
             } else {
                 Color32::WHITE
             },
@@ -477,23 +472,21 @@ impl Theme {
     /// 暗房里一块 8% 青几乎看不出选中，实心青又太扎眼。选定方案 D —— 底色走
     /// 中性的 hover 灰，选中感由**图标变品牌青**承担（见 `topbar_icon_color`）。
     pub fn topbar_icon_fill(&self, hovered: bool, selected: bool) -> Color32 {
-        if selected || hovered {
+        if selected {
+            self.accent_soft
+        } else if hovered {
             self.sidebar_hover
         } else {
             Color32::TRANSPARENT
         }
     }
 
-    /// 顶栏图标按钮的前景色：选中态取品牌强调色（方案 D），禁用态取 disabled。
+    /// 顶栏图标按钮的前景色：选中态取 Apple Blue，禁用态取 disabled。
     pub fn topbar_icon_color(&self, enabled: bool, selected: bool) -> Color32 {
         if !enabled {
             self.text_disabled
         } else if selected {
-            if self.dark {
-                self.selected
-            } else {
-                self.text_primary
-            }
+            self.selected
         } else {
             self.toolbar_icon
         }
@@ -1227,55 +1220,52 @@ mod tests {
         assert_eq!(button_center - traffic_center, 42.0, "按钮离红绿灯 42px");
     }
 
-    /// §5.1：亮色关键 token 必须与说明书表格逐项一致。
+    /// v0.7.3 Apple HIG：亮色关键 token。
     #[test]
     fn m5_r3_light_tokens_match_spec_table() {
         let t = Theme::light();
-        assert_eq!(hex(t.page_bg), "#c8c8cc", "页面背景 --bg-page");
-        assert_eq!(hex(t.chrome_bg), "#f5f5f5", "窗口 --win");
-        assert_eq!(hex(t.grid_bg), "#ffffff", "主内容井是近白卡片");
-        assert_eq!(hex(t.text_primary), "#18181b", "--ink");
-        assert_eq!(hex(t.text_secondary), "#71717a", "--muted");
-        assert_eq!(hex(t.text_disabled), "#a1a1aa", "--faint");
-        assert_eq!(hex(t.selected), "#0485f7", "--accent");
-        assert_eq!(hex(t.accent_ink), "#0373d6", "--accent-ink");
-        assert_eq!(hex(t.accent_soft), "#e6f1fe", "--accent-soft");
-        assert_eq!(hex(t.menu_bg), "#ffffff", "卡片 --card");
-        assert_eq!(hex(t.track_bg), "#ebebec", "滑轨 --track");
-        assert_eq!(hex(t.chip_bg), "#f4f4f5", "芯片 --chip");
-        assert_eq!(hex(t.star), "#f5b942", "亮色收藏星");
-        assert_eq!(hex(t.danger), "#e11d48", "危险");
-        assert_eq!(hex(t.ok), "#16a34a", "成功");
-        assert_eq!(t.radius_card, 26.0, "卡片圆角");
-        assert_eq!(t.radius_thumb, 16.0, "缩略图圆角");
-        assert_eq!(t.radius_btn, 10.0, "按钮圆角");
+        assert_eq!(hex(t.page_bg), "#e5e5ea", "页面背景");
+        assert_eq!(hex(t.chrome_bg), "#f5f5f7", "窗口 --apple-bg-secondary");
+        assert_eq!(hex(t.grid_bg), "#ffffff", "主内容井 --apple-bg-primary");
+        assert_eq!(hex(t.text_primary), "#1d1d1f", "--apple-text-primary");
+        assert_eq!(hex(t.text_secondary), "#6e6e73", "--apple-text-secondary");
+        assert_eq!(hex(t.text_disabled), "#86868b", "--apple-text-tertiary");
+        assert_eq!(hex(t.selected), "#0071e3", "--apple-accent");
+        assert_eq!(hex(t.accent_ink), "#0077ed", "--apple-accent-hover");
+        assert_eq!(hex(t.accent_soft), "#e5f1fc", "强调柔底");
+        assert_eq!(hex(t.menu_bg), "#ffffff", "卡片 --apple-bg-elevated");
+        assert_eq!(hex(t.track_bg), "#e8e8ed", "滑轨 / 分段轨道");
+        assert_eq!(hex(t.chip_bg), "#f5f5f7", "芯片底");
+        assert_eq!(hex(t.star), "#ff9500", "亮色收藏星 --apple-orange");
+        assert_eq!(hex(t.danger), "#ff3b30", "危险 --apple-red");
+        assert_eq!(hex(t.ok), "#34c759", "成功 --apple-green");
+        assert_eq!(t.radius_card, 20.0, "卡片 / Sheet 圆角");
+        assert_eq!(t.radius_thumb, 12.0, "缩略图圆角");
+        assert_eq!(t.radius_btn, 8.0, "按钮 / 胶囊圆角");
         assert_eq!(hex(t.ring_inner), "#ffffff", "选中环内圈");
-        assert_eq!(hex(t.ring_outer), "#0485f7", "选中环外圈");
-        assert_eq!(t.sidebar_ref_w, 228.0, "侧栏参考宽");
+        assert_eq!(hex(t.ring_outer), "#0071e3", "选中环外圈");
+        assert_eq!(t.sidebar_ref_w, 236.0, "侧栏参考宽");
         assert!(!t.dark);
         assert_eq!(t.appearance, Appearance::Light);
     }
 
-    /// §5.2：暗色关键 token 必须与说明书表格逐项一致（不是 egui 系统 Dark 近似）。
+    /// v0.7.3 Apple HIG：暗色关键 token。
     #[test]
     fn m5_r3_dark_tokens_match_spec_table() {
         let t = Theme::dark();
-        assert_eq!(hex(t.page_bg), "#050505", "页面");
-        assert_eq!(hex(t.chrome_bg), "#151515", "窗口");
-        assert_eq!(hex(t.text_primary), "#f2f2f2", "主文字");
-        assert_eq!(hex(t.text_secondary), "#9a9a9a", "次文字");
-        assert_eq!(hex(t.text_disabled), "#7c7c7c", "弱文字");
-        assert_eq!(hex(t.selected), "#00dfe1", "强调");
-        assert_eq!(hex(t.accent_ink), "#00dfe1", "强调文字");
-        // `Color32` 内部是**预乘**色，直接读通道会被 alpha 缩过（0xdf→0x11）；
-        // 断言「叠加到深底上之后的观感」才对得上 `#00dfe114` 这个 8% 柔底。
-        assert_eq!(t.accent_soft.a(), 0x14, "强调柔底 alpha = 8%");
-        // 8% alpha 下预乘只有 8 位精度，反解量化误差可达 ±10，按容差比色相。
+        assert_eq!(hex(t.page_bg), "#000000", "页面纯黑");
+        assert_eq!(hex(t.chrome_bg), "#1c1c1e", "窗口 --apple-bg-secondary");
+        assert_eq!(hex(t.text_primary), "#f5f5f7", "主文字");
+        assert_eq!(hex(t.text_secondary), "#a1a1a6", "次文字");
+        assert_eq!(hex(t.text_disabled), "#6e6e73", "弱文字");
+        assert_eq!(hex(t.selected), "#0a84ff", "强调 --apple-accent dark");
+        assert_eq!(hex(t.accent_ink), "#409cff", "强调文字");
+        assert_eq!(t.accent_soft.a(), 0x24, "强调柔底 alpha = 0x24");
         let un = t.accent_soft.to_srgba_unmultiplied();
         let near = |got: u8, want: u8| (got as i32 - want as i32).abs() <= 12;
         assert!(
-            near(un[0], 0x00) && near(un[1], 0xdf) && near(un[2], 0xe1),
-            "强调柔底色相应为 #00dfe1，反解得 {:?}",
+            near(un[0], 0x0a) && near(un[1], 0x84) && near(un[2], 0xff),
+            "强调柔底色相应为 #0a84ff，反解得 {:?}",
             (un[0], un[1], un[2])
         );
         assert!(
@@ -1283,15 +1273,15 @@ mod tests {
             "柔底必须仍是半透明：预乘后的红通道应接近 0，实际 {}",
             t.accent_soft.r()
         );
-        assert_eq!(hex(t.menu_bg), "#1c1c1c", "卡片");
-        assert_eq!(hex(t.sidebar_hover), "#232323", "悬停");
-        assert_eq!(hex(t.star), "#00dfe1", "暗色收藏星 = 强调色（M5-GR-07）");
-        assert_eq!(t.radius_card, 22.0, "卡片圆角");
+        assert_eq!(hex(t.menu_bg), "#1c1c1e", "卡片");
+        assert_eq!(hex(t.sidebar_hover), "#2c2c2e", "悬停");
+        assert_eq!(hex(t.star), "#ff9f0a", "暗色收藏星 --apple-orange dark");
+        assert_eq!(t.radius_card, 20.0, "卡片圆角");
         assert_eq!(t.radius_thumb, 10.0, "缩略图圆角");
         assert_eq!(t.radius_btn, 8.0, "按钮圆角");
-        assert_eq!(hex(t.ring_inner), "#151515", "选中环内圈");
-        assert_eq!(hex(t.ring_outer), "#00dfe1", "选中环外圈");
-        assert_eq!(t.sidebar_ref_w, 216.0, "侧栏参考宽");
+        assert_eq!(hex(t.ring_inner), "#000000", "选中环内圈");
+        assert_eq!(hex(t.ring_outer), "#0a84ff", "选中环外圈");
+        assert_eq!(t.sidebar_ref_w, 236.0, "侧栏参考宽");
         assert!(t.dark);
         assert!(t.title_uppercase, "暗色标题可用小号大写");
         assert_eq!(t.appearance, Appearance::Dark);
@@ -1585,21 +1575,20 @@ mod m5_theme_metrics_tests {
 
     #[test]
     fn topbar_selected_icon_uses_neutral_fill_and_brand_color() {
-        // 方案 D：底色永远走中性 hover 灰（原型 `.ib.on` 的 `--hover`），
-        // 选中感由图标变品牌青承担；暗色绝不用强调色铺底。
+        // Apple HIG v0.7.3：悬停用中性 hover 灰，选中用 Apple Blue 柔底 + Apple Blue 图标。
         let light = Theme::for_appearance(Appearance::Light);
         let dark = Theme::for_appearance(Appearance::Dark);
         assert_eq!(light.topbar_icon_fill(false, false), Color32::TRANSPARENT);
         assert_eq!(light.topbar_icon_fill(true, false), light.sidebar_hover);
-        assert_eq!(light.topbar_icon_fill(false, true), light.sidebar_hover);
-        assert_eq!(dark.topbar_icon_fill(false, true), dark.sidebar_hover);
+        assert_eq!(light.topbar_icon_fill(false, true), light.accent_soft);
+        assert_eq!(dark.topbar_icon_fill(false, true), dark.accent_soft);
         assert_ne!(
             dark.topbar_icon_fill(false, true),
             dark.selected,
-            "选中底不能是强调色本身"
+            "选中底不能是实心强调色本身"
         );
         assert_eq!(dark.topbar_icon_color(true, true), dark.selected);
-        assert_eq!(light.topbar_icon_color(true, true), light.text_primary);
+        assert_eq!(light.topbar_icon_color(true, true), light.selected);
         assert_ne!(dark.topbar_icon_color(true, false), dark.selected);
         assert_eq!(dark.topbar_icon_color(false, true), dark.text_disabled);
     }

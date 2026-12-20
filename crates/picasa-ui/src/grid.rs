@@ -42,7 +42,9 @@ use crate::theme::{Metrics, Theme};
 /// 32 × 8 = 256 是实测折中：每张要「解 T0 JPEG → 缩到 32² → set_partial」，
 /// 单张约 0.1 ms，8 张 ≈ 0.8 ms，在 16.7 ms 的帧预算里可以接受；
 /// 一次装 32 张就会吃掉 3 ms 以上，开始在弱机上掉帧。
-const ATLAS_UPLOADS_PER_FRAME: usize = 8;
+/// M7.2 Step 4：鸟瞰图集（32×32）单帧上传上限提升至 24，配合批量 `IN (...)` 查询，
+/// 让 20 万张缩小时的首屏填充速度提升 3 倍，单帧仍控制在 ~2 ms 内。
+const ATLAS_UPLOADS_PER_FRAME: usize = 24;
 
 /// masonry 模式下 `cell_px` 的实际下限。滑块仍显示 22～512，但瀑布流把列宽/行高
 /// 钳到 ≥ 64：低于这个值一张图不足几像素，且几千列会让每帧的布局与绘制都失控。
@@ -82,10 +84,15 @@ pub struct GridLayout {
     masonry: Vec<egui::Vec2>,
     /// masonry 模式下每个索引的 rect 起点（x, y）。与 `masonry` 尺寸一一对应。
     masonry_pos: Vec<egui::Vec2>,
-    /// masonry 视口裁剪桶：每 `MASONRY_BUCKET` 个索引记录主轴坐标（V=y / H=x）
-    /// 的 `(min, max)`。贪心放置的坐标**不随索引单调**，不能直接二分；
+    /// masonry 视口裁剪桶：每 `MASONRY_BUCKET` 个索引记录主轴坐标（V=y）
+    /// 的 `(min_y, max_bottom)`。贪心放置的坐标**不随索引单调**，不能直接二分；
     /// 用桶把线性扫描限制在命中的少数桶里，保持虚拟化成立。
     masonry_buckets: Vec<(f32, f32)>,
+    /// M7.2：纵向瀑布流各列当前底部 y，用于尾部追加时 O(新增量) 增量放置，
+    /// 彻底消除 20 万张分页补齐时的 O(N²) 全量重建。
+    masonry_col_y: Vec<f32>,
+    /// M7.2：纵向瀑布流当前列宽（供增量放置复用）。
+    masonry_col_w: f32,
 }
 
 /// 瀑布流的宽高比（宽 / 高）。
@@ -259,6 +266,8 @@ impl GridLayout {
             masonry: Vec::new(),
             masonry_pos: Vec::new(),
             masonry_buckets: Vec::new(),
+            masonry_col_y: Vec::new(),
+            masonry_col_w: 0.0,
         }
     }
 
@@ -276,52 +285,43 @@ impl GridLayout {
         let mut sizes = Vec::with_capacity(photos.len());
         let mut positions = Vec::with_capacity(photos.len());
 
-        let (total_w, total_h) = match ViewMode::MasonryV {
-            ViewMode::MasonryV => {
-                let width = viewport_w;
-                let usable = (width - 2.0 * pad).max(cell);
-                let cols = (((usable + gap) / (cell + gap)).floor() as usize).max(1);
-                let col_w = ((usable - gap * (cols as f32 - 1.0)) / cols as f32).max(cell * 0.5);
-                let mut col_y = vec![pad; cols];
-                for row in photos {
-                    let ratio = masonry_ratio(row);
-                    let h = (col_w / ratio).clamp(cell * 0.3, col_w * 4.0) + Metrics::FILENAME_H; // 文件名行跟在图下方，占位防重叠
-                    // 最矮列贪心放置
-                    let (ci, y) = col_y
-                        .iter()
-                        .enumerate()
-                        .min_by(|a, b| a.1.total_cmp(b.1).then(a.0.cmp(&b.0)))
-                        .map(|(i, y)| (i, *y))
-                        .unwrap_or((0, pad));
-                    let x = pad + ci as f32 * (col_w + gap);
-                    positions.push(egui::vec2(x, y));
-                    sizes.push(egui::vec2(col_w, h));
-                    col_y[ci] = y + h + gap;
-                }
-                let bottom = col_y.iter().copied().fold(pad, f32::max);
-                (width, bottom + pad)
+        let width = viewport_w;
+        let usable = (width - 2.0 * pad).max(cell);
+        let cols = (((usable + gap) / (cell + gap)).floor() as usize).max(1);
+        let col_w = ((usable - gap * (cols as f32 - 1.0)) / cols as f32).max(cell * 0.5);
+        let mut col_y = vec![pad; cols];
+        let mut buckets: Vec<(f32, f32)> =
+            Vec::with_capacity(photos.len().div_ceil(MASONRY_BUCKET));
+        for (idx, row) in photos.iter().enumerate() {
+            let ratio = masonry_ratio(row);
+            let h = (col_w / ratio).clamp(cell * 0.3, col_w * 4.0) + Metrics::FILENAME_H; // 文件名行跟在图下方，占位防重叠
+            // 最矮列贪心放置
+            let (ci, y) = col_y
+                .iter()
+                .enumerate()
+                .min_by(|a, b| a.1.total_cmp(b.1).then(a.0.cmp(&b.0)))
+                .map(|(i, y)| (i, *y))
+                .unwrap_or((0, pad));
+            let x = pad + ci as f32 * (col_w + gap);
+            positions.push(egui::vec2(x, y));
+            sizes.push(egui::vec2(col_w, h));
+            let bottom_y = y + h;
+            col_y[ci] = bottom_y + gap;
+            if idx % MASONRY_BUCKET == 0 {
+                buckets.push((y, bottom_y));
+            } else if let Some(b) = buckets.last_mut() {
+                b.0 = b.0.min(y);
+                b.1 = b.1.max(bottom_y);
             }
-            ViewMode::Grid | ViewMode::List => unreachable!("build_masonry 只处理瀑布流模式"),
-        };
-
-        // 视口裁剪桶：按主轴（y）记录每 128 个索引的 (min, max)。
-        let vertical = true;
-        let mut buckets: Vec<(f32, f32)> = Vec::new();
-        for chunk in positions.chunks(MASONRY_BUCKET) {
-            let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
-            for p in chunk {
-                let v = if vertical { p.y } else { p.x };
-                lo = lo.min(v);
-                hi = hi.max(v);
-            }
-            buckets.push((lo, hi));
         }
+        let bottom = col_y.iter().copied().fold(pad, f32::max);
+        let (total_w, total_h) = (width, bottom + pad);
 
         Self {
             cell,
             img_slot_h: cell,
             cell_h: cell,
-            cols: 1,
+            cols,
             groups: vec![Group {
                 title: String::new(),
                 y: 0.0,
@@ -336,6 +336,54 @@ impl GridLayout {
             masonry: sizes,
             masonry_pos: positions,
             masonry_buckets: buckets,
+            masonry_col_y: col_y,
+            masonry_col_w: col_w,
+        }
+    }
+
+    /// M7.2：纵向瀑布流**尾部增量追加**（分页补齐专用）。
+    ///
+    /// 前缀照片的贪心坐标不会因为尾部新增而改变，直接从 `masonry_col_y`
+    /// 继续放置 `photos[from..]`，把 20 万张分页加载从 O(N²) 降为 O(N)。
+    fn extend_masonry(&mut self, photos: &[PhotoRow], from: usize) {
+        if self.masonry_col_y.is_empty() || from >= photos.len() {
+            return;
+        }
+        let gap = Metrics::CELL_GAP;
+        let pad = Metrics::GRID_PAD;
+        let col_w = self.masonry_col_w;
+        let cell = self.cell;
+        let add = photos.len() - from;
+        self.masonry.reserve(add);
+        self.masonry_pos.reserve(add);
+
+        for (offset, row) in photos[from..].iter().enumerate() {
+            let idx = from + offset;
+            let ratio = masonry_ratio(row);
+            let h = (col_w / ratio).clamp(cell * 0.3, col_w * 4.0) + Metrics::FILENAME_H;
+            let (ci, y) = self
+                .masonry_col_y
+                .iter()
+                .enumerate()
+                .min_by(|a, b| a.1.total_cmp(b.1).then(a.0.cmp(&b.0)))
+                .map(|(i, y)| (i, *y))
+                .unwrap_or((0, pad));
+            let x = pad + ci as f32 * (col_w + gap);
+            self.masonry_pos.push(egui::vec2(x, y));
+            self.masonry.push(egui::vec2(col_w, h));
+            let bottom_y = y + h;
+            self.masonry_col_y[ci] = bottom_y + gap;
+            if idx % MASONRY_BUCKET == 0 {
+                self.masonry_buckets.push((y, bottom_y));
+            } else if let Some(b) = self.masonry_buckets.last_mut() {
+                b.0 = b.0.min(y);
+                b.1 = b.1.max(bottom_y);
+            }
+        }
+        let bottom = self.masonry_col_y.iter().copied().fold(pad, f32::max);
+        self.total_h = bottom + pad;
+        if let Some(g) = self.groups.first_mut() {
+            g.count = photos.len();
         }
     }
 
@@ -737,6 +785,8 @@ impl GridCache {
                 masonry: Vec::new(),
                 masonry_pos: Vec::new(),
                 masonry_buckets: Vec::new(),
+                masonry_col_y: Vec::new(),
+                masonry_col_w: 0.0,
             },
             key: LayoutKey {
                 width_bits: 0,
@@ -788,19 +838,22 @@ impl GridCache {
         let show_filename = show_filename && mode == ViewMode::Grid;
         // masonry 坐标依赖宽高：把「可见宽高是否为空」折成签名。
         // 增量回填一张图（None → Some）就换签名 → 全量重排一次（回填是低频事件）。
+        // M7.2：用 FNV-1a 混洗前 1024 张的宽高状态（旧 `(acc << 2) | v` 只保留最后 32 张）。
         let dims_sig = if mode == ViewMode::Grid {
             0
         } else {
-            photos
-                .iter()
-                .take(MASONRY_BUCKET * 8)
-                .map(|p| match (p.width.is_some(), p.height.is_some()) {
+            let mut h: u64 = 0xcbf29ce484222325;
+            for p in photos.iter().take(MASONRY_BUCKET * 8) {
+                let v = match (p.width.is_some(), p.height.is_some()) {
                     (true, true) => 3u64,
                     (true, false) => 2,
                     (false, true) => 1,
                     (false, false) => 0,
-                })
-                .fold(0u64, |acc, v| (acc << 2) | v)
+                };
+                h ^= v;
+                h = h.wrapping_mul(0x100000001b3);
+            }
+            h
         };
         let key = LayoutKey {
             width_bits: width.to_bits(),
@@ -820,16 +873,22 @@ impl GridCache {
                 return &self.layout;
             }
             // ② 前缀不变、尾部变长 → 增量追加（分页补齐）。
-            //    仅方格模式支持增量：masonry 是贪心放置，中途插入会级联改坐标。
-            let prefix_same = mode == ViewMode::Grid
+            //    M7.2：方格与纵向瀑布流均支持 O(新增量) 尾部增量追加，
+            //    避免 20 万张瀑布流在分页补齐期间退化成 O(N²) 全量重建。
+            let prefix_same = (mode == ViewMode::Grid || mode == ViewMode::MasonryV)
                 && key.width_bits == self.key.width_bits
                 && key.cell_px_bits == self.key.cell_px_bits
                 && key.headers == self.key.headers
                 && key.show_filename == self.key.show_filename
+                && key.dims_sig == self.key.dims_sig
                 && key.first_id == self.key.first_id
                 && photos.len() > self.built;
             if prefix_same {
-                self.layout.extend(photos, self.built);
+                if mode == ViewMode::Grid {
+                    self.layout.extend(photos, self.built);
+                } else {
+                    self.layout.extend_masonry(photos, self.built);
+                }
                 self.built = photos.len();
                 self.key = key;
                 return &self.layout;
@@ -1177,7 +1236,11 @@ pub fn show(
         grid.indexing_at = Some(std::time::Instant::now());
         grid.indexing_sig = sig;
     }
-    let indexing_folders = grid.indexing.clone();
+    let indexing_folders = if grid.indexing.is_empty() {
+        std::collections::HashSet::new()
+    } else {
+        grid.indexing.clone()
+    };
 
     let layout = grid.get_with_filename(
         photos,
@@ -2221,17 +2284,16 @@ fn pump_atlas_from_db(
     rows: &[&PhotoRow],
 ) -> usize {
     use crate::atlas::SLOT_PX;
-    let mut done = 0;
+    let mut batch_ids: Vec<i64> = Vec::with_capacity(ATLAS_UPLOADS_PER_FRAME);
     for row in rows {
-        if done >= ATLAS_UPLOADS_PER_FRAME {
+        if batch_ids.len() >= ATLAS_UPLOADS_PER_FRAME {
             break;
         }
         if atlas.contains(row.id) {
             continue;
         }
         // 还没生成过缩略图：交给后台服务去生成（`request` 自带去重），
-        // 下一帧这里就能从库里读到。早先直接 `continue` 掉，等于
-        // 「没生成过的照片在 ≤48 px 档永远灰着」——大图路径没有这个洞。
+        // 下一帧这里就能从库里读到。
         if row.thumb_state == 0 {
             service.request(ThumbJob {
                 photo_id: row.id,
@@ -2240,12 +2302,26 @@ fn pump_atlas_from_db(
             });
             continue;
         }
-        // `CloudOnly(4)` 也要试：原图在云上，但库里可能有缩略图
-        // （导入的索引包就是这样）。只管「有没有 BLOB」，不管状态标记。
+        // `CloudOnly(4)` 也要试：原图在云上，但库里可能有缩略图。
         if row.thumb_state != 1 && row.thumb_state != ThumbState::CloudOnly as i64 {
             continue;
         }
-        let Ok(Some(buf)) = db.get_thumb(row.id, 0) else {
+        batch_ids.push(row.id);
+    }
+    if batch_ids.is_empty() {
+        return 0;
+    }
+    let Ok(blobs) = db.get_thumbs_batch(&batch_ids, 0) else {
+        return 0;
+    };
+    let mut done = 0;
+    let start = std::time::Instant::now();
+    for id in batch_ids {
+        // M7.2：鸟瞰模式单帧解码墙钟上限 3 ms，防止大图解码拉长帧时间。
+        if done > 0 && start.elapsed() >= std::time::Duration::from_millis(3) {
+            break;
+        }
+        let Some(buf) = blobs.get(&id) else {
             continue;
         };
         // 解 T0 → 缩到 SLOT_PX²
@@ -2258,7 +2334,7 @@ fn pump_atlas_from_db(
             image::imageops::FilterType::Triangle,
         );
         let rgba = small.to_rgba8();
-        if atlas.insert(ctx, row.id, rgba.as_raw()).is_some() {
+        if atlas.insert(ctx, id, rgba.as_raw()).is_some() {
             done += 1;
         }
     }
@@ -2754,7 +2830,7 @@ mod prototype_spec_tests {
         let light = crate::theme::Theme::for_appearance(picasa_core::Appearance::Light);
         assert_eq!(light.header_bg.r(), 255, "亮色日期栏与卡片同为纯白");
         let dark = crate::theme::Theme::for_appearance(picasa_core::Appearance::Dark);
-        assert_eq!(dark.header_bg.r(), 21, "暗色日期栏与内井同色 #151515");
+        assert_eq!(dark.header_bg.r(), 0, "暗色日期栏与纯黑画布同色 #000000");
     }
 
     use super::*;
@@ -4042,9 +4118,9 @@ mod tests {
     fn m5_r3_themed_thumb_radius_differs_by_theme() {
         let light = crate::theme::Theme::light();
         let dark = crate::theme::Theme::dark();
-        assert_eq!(themed_thumb_radius(&light, 96.0), 16.0);
+        assert_eq!(themed_thumb_radius(&light, 96.0), 12.0);
         assert_eq!(themed_thumb_radius(&dark, 96.0), 10.0);
-        assert_eq!(themed_thumb_radius(&light, 512.0), 16.0);
+        assert_eq!(themed_thumb_radius(&light, 512.0), 12.0);
         assert_eq!(themed_thumb_radius(&dark, 512.0), 10.0);
         for theme in [light, dark] {
             assert!(themed_thumb_radius(&theme, 22.0) < 4.0, "22px 不能像胶囊");

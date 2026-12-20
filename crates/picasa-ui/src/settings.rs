@@ -79,14 +79,41 @@ pub fn show(
     let mut action = None;
     // `window_open` 只是「本帧的举起状态」：关闭必须写回 `*open`，否则下一帧又画出来。
     let mut window_open = *open;
-    // M7-UI-03：无标题条卡片，与索引管理、主界面同一套圆角/内边距/字号。
+    // M7.2 P2-7：去掉 `fixed_size([780.0, 0.0])` 避免高度 0 裁切与窄窗溢出；
+    // 补齐半透明遮罩与 Esc 关闭。
+    let screen = ctx.content_rect();
+    let max_w = (screen.width() - 48.0).clamp(320.0, 780.0);
+    egui::Area::new(egui::Id::unique("m5-settings-scrim"))
+        .order(egui::Order::Middle)
+        .fixed_pos(screen.min)
+        .show(ctx, |ui| {
+            ui.painter().rect_filled(
+                screen,
+                0.0,
+                egui::Color32::from_black_alpha(if theme.dark { 140 } else { 85 }),
+            );
+        });
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        window_open = false;
+    }
+    let sheet_bg = if theme.dark {
+        egui::Color32::from_rgb(0x1C, 0x1C, 0x1E)
+    } else {
+        egui::Color32::from_rgb(0xF2, 0xF2, 0xF7)
+    };
     let frame = egui::Frame::window(&ctx.style_of(if theme.dark {
         egui::Theme::Dark
     } else {
         egui::Theme::Light
     }))
-    .fill(theme.menu_bg)
+    .fill(sheet_bg)
     .stroke(egui::Stroke::new(1.0, theme.hairline))
+    .shadow(egui::epaint::Shadow {
+        offset: [0, 12],
+        blur: 32,
+        spread: 0,
+        color: egui::Color32::from_black_alpha(if theme.dark { 140 } else { 42 }),
+    })
     .corner_radius(theme.radius_card)
     .inner_margin(egui::Margin::same(24));
     egui::Window::new(SETTINGS_TITLE)
@@ -95,8 +122,8 @@ pub fn show(
         .frame(frame)
         .collapsible(false)
         .resizable(false)
-        .default_width(780.0)
-        .fixed_size([780.0, 0.0])
+        .default_width(720.0_f32.min(max_w))
+        .max_width(max_w)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ctx, |ui| {
             // 原型 S4 `.m-head`：15/600 标题 + 11.5 副题 + 28 圆形关闭。
@@ -135,80 +162,92 @@ pub fn show(
 
             // ---- 外观 ----
             setsec(ui, theme, "外观");
-            setrow(
-                ui,
-                theme,
-                "主题",
-                "跟随系统时，亮暗切换会立即生效",
-                |ui| {
-                    let mut pick = None;
-                    if let Some(i) = sseg(
-                        ui,
-                        theme,
-                        &[
-                            (APPEARANCE_SYSTEM_LABEL, appearance == Appearance::System),
-                            (APPEARANCE_LIGHT_LABEL, appearance == Appearance::Light),
-                            (APPEARANCE_DARK_LABEL, appearance == Appearance::Dark),
-                        ],
-                    ) {
-                        pick = Some(match i {
-                            0 => Appearance::System,
-                            1 => Appearance::Light,
-                            _ => Appearance::Dark,
-                        });
-                    }
-                    if let Some(value) = pick {
-                        action = Some(SettingsAction::SetAppearance(value));
-                    }
-                },
-            );
-            setrow(
-                ui,
-                theme,
-                "查看器滚轮",
-                "触控板或鼠标滚轮在查看器里的行为",
-                |ui| {
-                    if let Some(i) = sseg(
-                        ui,
-                        theme,
-                        &[("缩放", !viewer_scroll_page), ("翻页", viewer_scroll_page)],
-                    ) {
-                        action = Some(SettingsAction::SetViewerScrollPage(i == 1));
-                    }
-                },
-            );
+            inset_group(ui, theme, |ui| {
+                setrow_ex(
+                    ui,
+                    theme,
+                    "主题",
+                    "跟随系统时，亮暗切换会立即生效",
+                    true,
+                    |ui| {
+                        let mut pick = None;
+                        if let Some(i) = sseg(
+                            ui,
+                            theme,
+                            &[
+                                (APPEARANCE_SYSTEM_LABEL, appearance == Appearance::System),
+                                (APPEARANCE_LIGHT_LABEL, appearance == Appearance::Light),
+                                (APPEARANCE_DARK_LABEL, appearance == Appearance::Dark),
+                            ],
+                        ) {
+                            pick = Some(match i {
+                                0 => Appearance::System,
+                                1 => Appearance::Light,
+                                _ => Appearance::Dark,
+                            });
+                        }
+                        if let Some(value) = pick {
+                            action = Some(SettingsAction::SetAppearance(value));
+                        }
+                    },
+                );
+                setrow_ex(
+                    ui,
+                    theme,
+                    "查看器滚轮",
+                    "触控板或鼠标滚轮在查看器里的行为",
+                    false,
+                    |ui| {
+                        if let Some(i) = sseg(
+                            ui,
+                            theme,
+                            &[("缩放", !viewer_scroll_page), ("翻页", viewer_scroll_page)],
+                        ) {
+                            action = Some(SettingsAction::SetViewerScrollPage(i == 1));
+                        }
+                    },
+                );
+            });
 
             // ---- 图库 ----
             setsec(ui, theme, "图库");
-            setrow(
-                ui,
-                theme,
-                "关注文件夹",
-                "新增来源会立即开始后台索引；原照片不会被修改",
-                |ui| {
-                    if tool_button(ui, theme, ADD_FOLDER_LABEL, true) {
-                        action = Some(SettingsAction::AddFolder);
-                    }
-                },
-            );
+            inset_group(ui, theme, |ui| {
+                setrow_ex(
+                    ui,
+                    theme,
+                    "关注文件夹",
+                    "新增来源会立即开始后台索引；原照片不会被修改",
+                    false,
+                    |ui| {
+                        if tool_button(ui, theme, ADD_FOLDER_LABEL, true) {
+                            action = Some(SettingsAction::AddFolder);
+                        }
+                    },
+                );
+            });
 
             // ---- 索引 ----
             setsec(ui, theme, "索引");
-            setrow(
-                ui,
-                theme,
-                "索引管理",
-                "任务、关注文件夹、排除项、存储与诊断、导入 / 导出",
-                |ui| {
-                    if tool_button(ui, theme, OPEN_INDEX_MANAGER_LABEL, false) {
-                        action = Some(SettingsAction::OpenIndexManager);
-                    }
-                },
-            );
+            inset_group(ui, theme, |ui| {
+                setrow_ex(
+                    ui,
+                    theme,
+                    "索引管理",
+                    "来源与进度、失败项排查、排除规则、存储诊断与导入导出",
+                    false,
+                    |ui| {
+                        if tool_button(ui, theme, OPEN_INDEX_MANAGER_LABEL, false) {
+                            action = Some(SettingsAction::OpenIndexManager);
+                        }
+                    },
+                );
+            });
 
             // ---- 关于 ----
             setsec(ui, theme, "关于");
-            setrow(ui, theme, "版本", VERSION_LINE, |_ui| {});
+            inset_group(ui, theme, |ui| {
+                setrow_ex(ui, theme, "版本", VERSION_LINE, false, |_ui| {});
+            });
             ui.add_space(2.0);
         });
     // M7：关闭是**写回**，不是本帧局部变量——上一版忘了写回，按钮点了没反应。
@@ -218,30 +257,49 @@ pub fn show(
     action
 }
 
-/// 版本行（原型 S4「关于」段；版本号是编译期常量，不撒谎）。
+/// 版本行（版本号是编译期常量，不撒谎）。
 const VERSION_LINE: &str = concat!(
     env!("CARGO_PKG_VERSION"),
-    "（发布候选）· 本地优先的照片索引与查看器"
+    " · 本地优先的照片索引与查看器"
 );
 
-/// 分组小标题（原型 `.setsec`：10.5/600、muted、字距 0.6）。
+/// Apple Inset Grouped 分组容器（12 圆角 + 极细边框）。
+fn inset_group(ui: &mut egui::Ui, theme: &Theme, body: impl FnOnce(&mut egui::Ui)) {
+    let card_bg = if theme.dark {
+        egui::Color32::from_rgb(0x2C, 0x2C, 0x2E)
+    } else {
+        egui::Color32::WHITE
+    };
+    egui::Frame::new()
+        .fill(card_bg)
+        .stroke(egui::Stroke::new(1.0, theme.hairline))
+        .corner_radius(egui::CornerRadius::same(12))
+        .inner_margin(egui::Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            body(ui);
+        });
+}
+
+/// 分组小标题（11/600、muted）。
 fn setsec(ui: &mut egui::Ui, theme: &Theme, title: &str) {
     ui.add_space(10.0);
     ui.label(
         RichText::new(title)
-            .size(10.5)
+            .size(11.0)
             .strong()
             .color(theme.text_secondary),
     );
-    ui.add_space(2.0);
+    ui.add_space(4.0);
 }
 
-/// 一行设置：左侧 12.5/600 标签 + 10.5 muted 说明，右侧控件，行底一条发丝线。
-fn setrow(
+/// 一行设置：左侧 12.5/600 标签 + 10.5 muted 说明，右侧控件；非末行绘制分隔线。
+fn setrow_ex(
     ui: &mut egui::Ui,
     theme: &Theme,
     title: &str,
     desc: &str,
+    draw_divider: bool,
     ctl: impl FnOnce(&mut egui::Ui),
 ) {
     ui.horizontal(|ui| {
@@ -258,14 +316,16 @@ fn setrow(
             ctl(ui);
         });
     });
-    ui.add_space(7.0);
-    let bottom = ui.cursor().top();
-    ui.painter().hline(
-        ui.max_rect().x_range(),
-        bottom,
-        egui::Stroke::new(1.0, theme.hairline.gamma_multiply(0.6)),
-    );
-    ui.add_space(7.0);
+    if draw_divider {
+        ui.add_space(8.0);
+        let bottom = ui.cursor().top();
+        ui.painter().hline(
+            ui.max_rect().x_range(),
+            bottom,
+            egui::Stroke::new(1.0, theme.separator),
+        );
+        ui.add_space(8.0);
+    }
 }
 
 /// 分段控件（原型 `.sseg`）：chip 底 + 选中 24 高白底圆角 6。返回新选中的下标。
@@ -293,7 +353,7 @@ fn sseg(ui: &mut egui::Ui, theme: &Theme, items: &[(&str, bool)]) -> Option<usiz
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
     egui::Frame::new()
-        .fill(theme.chip_bg)
+        .fill(theme.track_bg)
         .corner_radius(egui::CornerRadius::same(8))
         .inner_margin(egui::Margin::same(2))
         .show(ui, |ui| {
@@ -311,9 +371,14 @@ fn sseg(ui: &mut egui::Ui, theme: &Theme, items: &[(&str, bool)]) -> Option<usiz
                         egui::Button::new(text)
                             .frame(*on)
                             .fill(if *on {
-                                theme.menu_bg
+                                theme.seg_active
                             } else {
                                 egui::Color32::TRANSPARENT
+                            })
+                            .stroke(if *on {
+                                egui::Stroke::new(1.0, theme.hairline)
+                            } else {
+                                egui::Stroke::NONE
                             })
                             .corner_radius(egui::CornerRadius::same(6))
                             .min_size(egui::vec2(0.0, 24.0)),
@@ -329,12 +394,14 @@ fn sseg(ui: &mut egui::Ui, theme: &Theme, items: &[(&str, bool)]) -> Option<usiz
     picked
 }
 
-/// 工具行按钮（与索引管理同款）：30 高、8 圆角、12px；`primary` = 强调底白字。
+/// Apple HIG 胶囊按钮：30 高、15 圆角；`primary` = Apple Blue 底白字。
 fn tool_button(ui: &mut egui::Ui, theme: &Theme, label: &str, primary: bool) -> bool {
     let (fill, fg) = if primary {
         (theme.selected, egui::Color32::WHITE)
+    } else if theme.dark {
+        (egui::Color32::from_rgb(0x3A, 0x3A, 0x3C), theme.text_primary)
     } else {
-        (theme.chip_bg, theme.text_primary)
+        (egui::Color32::WHITE, theme.text_primary)
     };
     ui.add(
         egui::Button::new(RichText::new(label).size(12.0).color(fg))
@@ -344,7 +411,7 @@ fn tool_button(ui: &mut egui::Ui, theme: &Theme, label: &str, primary: bool) -> 
             } else {
                 egui::Stroke::new(1.0, theme.hairline)
             })
-            .corner_radius(egui::CornerRadius::same(8))
+            .corner_radius(egui::CornerRadius::same(15))
             .min_size(egui::vec2(0.0, 30.0)),
     )
     .clicked()

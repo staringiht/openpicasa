@@ -256,6 +256,14 @@ pub fn show(
     // M4.1 v1.7：用户裁决「按钮样式回退到 M4」——玻璃整套（模糊底图/折射/
     // 色散/水波纹）移除，顶栏恢复 M4 的纯色底。
     painter.rect_filled(rect, 0.0, theme.toolbar_bg);
+    // Apple HIG v0.7.3：顶栏底缘 1px 半透明分隔线。
+    painter.line_segment(
+        [
+            pos2(rect.left(), rect.bottom() - 0.5),
+            pos2(rect.right(), rect.bottom() - 0.5),
+        ],
+        egui::Stroke::new(1.0, theme.separator),
+    );
     // 用户 2026-11-25：取消顶栏底边的灰色发丝线。
     // 顶栏与内容井之间已经由「窗底色 vs 白井」的明度差分开，再加一道线显得脏；
     // 原型 `.toolbar` 虽然有 `border-bottom`，但产品里内容井是浮起的圆角卡片，
@@ -317,12 +325,17 @@ pub fn show(
     }
 
     // ---- 第二行：图标 + 文字按钮（原型 `.tb2 .tbtn`，高 30，字号 12）----
+    // M7.2 P0-1：窄窗（< 1040px）自动收起文字标签，保留图标与 Tooltip，防止左右碰撞。
+    let compact = rect.width() < 1040.0;
     let btn_font = FontId::new(12.0, egui::FontFamily::Proportional);
-    let btn_pad = 9.0;
+    let btn_pad = if compact { 7.0 } else { 9.0 };
     let btn_icon = 15.0;
     let btn_h = 30.0;
     let btn_gap = 2.0;
     let button_w = |label: &str| -> f32 {
+        if compact {
+            return btn_icon + btn_pad * 2.0;
+        }
         let text_w = painter
             .layout_no_wrap(label.to_owned(), btn_font.clone(), Color32::PLACEHOLDER)
             .size()
@@ -379,10 +392,17 @@ pub fn show(
     out.sort_button = Some(sort_r);
 
     // ---- 左组按钮 ----
-    let left_btns: &[(Rect, Icon, &str, Option<TopbarAction>)] = &[
+    let edit_tip = if obj.has_selection {
+        "编辑"
+    } else {
+        "编辑（请先选择照片）"
+    };
+    let left_btns: &[(Rect, Icon, &str, bool, &str, Option<TopbarAction>)] = &[
         (
             side_r,
             Icon::SidebarToggle,
+            "侧栏",
+            true,
             "侧栏",
             Some(TopbarAction::ToggleSidebar),
         ),
@@ -390,44 +410,78 @@ pub fn show(
             import_r,
             Icon::Import,
             "导入",
+            true,
+            "添加照片文件夹",
             Some(TopbarAction::AddFolder),
         ),
         (
             slide_r,
             Icon::Slideshow,
             "幻灯片",
+            true,
+            "幻灯片",
             Some(TopbarAction::Slideshow),
         ),
-        (edit_r, Icon::Edit, "编辑", Some(TopbarAction::Edit)),
+        (
+            edit_r,
+            Icon::Edit,
+            "编辑",
+            obj.has_selection,
+            edit_tip,
+            Some(TopbarAction::Edit),
+        ),
     ];
-    for (r, icon, label, action) in left_btns {
-        if text_icon_btn(
-            ui, &painter, *r, *icon, label, theme, true, false, label, &btn_font,
-        )
-        .clicked()
+    for (r, icon, label, enabled, tip, action) in left_btns {
+        let clicked = if *label == "导入" {
+            tinted_cta_btn(
+                ui, &painter, *r, *icon, label, theme, tip, &btn_font, compact,
+            )
+            .clicked()
+        } else {
+            text_icon_btn_ex(
+                ui, &painter, *r, *icon, label, theme, *enabled, false, tip, &btn_font, compact,
+            )
+            .clicked()
+        };
+        if clicked
             && let Some(action) = action
         {
             out.actions.push(action.clone());
         }
     }
 
-    // ---- 对象按钮（双态：收藏 / 托盘）----
-    let fav_tip = if obj.all_favorite && obj.has_selection {
+    // ---- 对象按钮（双态：收藏 / 托盘；M7.2 P0-1：未选中照片时置为禁用态）----
+    let fav_tip = if !obj.has_selection {
+        "收藏（请先选择照片）"
+    } else if obj.all_favorite {
         "取消收藏"
     } else {
         "收藏"
     };
-    let tray_tip = if obj.all_in_tray && obj.has_selection {
+    let cap_tip = if obj.has_selection {
+        "说明"
+    } else {
+        "说明（请先选择照片）"
+    };
+    let tag_tip = if obj.has_selection {
+        "标签"
+    } else {
+        "标签（请先选择照片）"
+    };
+    let tray_tip = if !obj.has_selection {
+        "照片托盘 · ⌘H（请先选择照片）"
+    } else if obj.all_in_tray {
         "移出照片托盘"
     } else {
         "照片托盘 · ⌘H"
     };
-    let obj_btns: &[(Rect, Icon, &str, TopbarAction, bool, &str)] = &[
+    let obj_btns: &[(Rect, Icon, &str, TopbarAction, bool, bool, &str)] = &[
         (
             fav_r,
             Icon::Heart,
             "收藏",
             TopbarAction::Favorite,
+            obj.has_selection,
             obj.all_favorite && obj.has_selection,
             fav_tip,
         ),
@@ -436,22 +490,32 @@ pub fn show(
             Icon::Caption,
             "说明",
             TopbarAction::Caption,
+            obj.has_selection,
             false,
-            "说明",
+            cap_tip,
         ),
-        (tag_r, Icon::Tag, "标签", TopbarAction::Tag, false, "标签"),
+        (
+            tag_r,
+            Icon::Tag,
+            "标签",
+            TopbarAction::Tag,
+            obj.has_selection,
+            false,
+            tag_tip,
+        ),
         (
             tray_r,
             Icon::Tray,
             "照片托盘",
             TopbarAction::Tray,
+            obj.has_selection,
             obj.all_in_tray && obj.has_selection,
             tray_tip,
         ),
     ];
-    for (r, icon, label, action, selected, tip) in obj_btns {
-        if text_icon_btn(
-            ui, &painter, *r, *icon, label, theme, true, *selected, tip, &btn_font,
+    for (r, icon, label, action, enabled, selected, tip) in obj_btns {
+        if text_icon_btn_ex(
+            ui, &painter, *r, *icon, label, theme, *enabled, *selected, tip, &btn_font, compact,
         )
         .clicked()
         {
@@ -463,7 +527,7 @@ pub fn show(
     draw_layout_pill(ui, &painter, layout_rect, theme, view_mode, &mut out);
 
     // ---- 排序 / 筛选 / 更多 ----
-    let sort_resp = text_icon_btn(
+    let sort_resp = text_icon_btn_ex(
         ui,
         &painter,
         sort_r,
@@ -493,12 +557,13 @@ pub fn show(
             SortKey::Format => "排序：类型",
         },
         &btn_font,
+        compact,
     );
     if sort_resp.clicked() {
         out.actions.push(TopbarAction::ToggleSortMenu);
     }
 
-    let f_resp = text_icon_btn(
+    let f_resp = text_icon_btn_ex(
         ui,
         &painter,
         filter_r,
@@ -509,12 +574,13 @@ pub fn show(
         filter_active,
         "筛选（日期 / 类型 / 尺寸 / 标签）",
         &btn_font,
+        compact,
     );
     if f_resp.clicked() {
         out.actions.push(TopbarAction::ToggleFilterMenu);
     }
 
-    if text_icon_btn(
+    if text_icon_btn_ex(
         ui,
         &painter,
         more_r,
@@ -525,6 +591,7 @@ pub fn show(
         false,
         "更多",
         &btn_font,
+        compact,
     )
     .clicked()
     {
@@ -566,8 +633,17 @@ fn draw_breadcrumb(
     let cy = area.center().y;
     // 主标题的**基线**，副标题要贴同一条线（galley 底边含 descent，不能拿来对齐）。
     let mut baseline = cy + font.size * crate::theme::BASELINE_RATIO_ASCENT;
-    let n = breadcrumb.len();
-    for (i, (name, folder_id)) in breadcrumb.iter().enumerate() {
+    // M7.2 P0-2：根段与左侧固定标题「图库」去重，避免出现「图库 图库 0 张」。
+    let dedup_crumb: &[(String, Option<i64>)] = if breadcrumb
+        .first()
+        .is_some_and(|(name, id)| id.is_none() && name == "图库")
+    {
+        &breadcrumb[1..]
+    } else {
+        breadcrumb
+    };
+    let n = dedup_crumb.len();
+    for (i, (name, folder_id)) in dedup_crumb.iter().enumerate() {
         let current = i + 1 == n;
         let remaining = area.right() - x;
         if remaining < 12.0 {
@@ -780,7 +856,7 @@ fn icon_btn_ex(
 ///
 /// 与 [`icon_btn_ex`] 的区别只在于文字：图标靠左，文字紧随其后，整块 rect 都可点。
 #[allow(clippy::too_many_arguments)]
-fn text_icon_btn(
+fn text_icon_btn_ex(
     ui: &mut Ui,
     painter: &egui::Painter,
     rect: Rect,
@@ -791,6 +867,7 @@ fn text_icon_btn(
     selected: bool,
     tooltip: &str,
     font: &egui::FontId,
+    icon_only: bool,
 ) -> Response {
     let sense = if enabled {
         Sense::click()
@@ -806,31 +883,101 @@ fn text_icon_btn(
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let color = theme.topbar_icon_color(enabled, selected);
-    let icon_rect = Rect::from_center_size(
-        pos2(rect.left() + 9.0 + 7.5, rect.center().y),
-        vec2(15.0, 15.0),
-    );
+    let icon_rect = if icon_only {
+        Rect::from_center_size(rect.center(), vec2(15.0, 15.0))
+    } else {
+        Rect::from_center_size(
+            pos2(rect.left() + 9.0 + 7.5, rect.center().y),
+            vec2(15.0, 15.0),
+        )
+    };
     icons::draw(
         painter,
         icon,
         icon_rect,
         if selected {
             color
-        } else {
+        } else if enabled {
             theme.text_secondary
+        } else {
+            theme.text_disabled
         },
         1.5,
     );
-    painter.text(
-        pos2(icon_rect.right() + 5.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        label,
-        font.clone(),
-        color,
-    );
-    if enabled {
-        resp.clone().on_hover_text(tooltip);
+    if !icon_only {
+        painter.text(
+            pos2(icon_rect.right() + 5.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            font.clone(),
+            color,
+        );
     }
+    // 禁用态同样显示悬停提示，解释为什么不可点。
+    resp.clone().on_hover_text(tooltip);
+    resp
+}
+
+/// Apple HIG Tinted Pill CTA（用于「导入」主动作）。
+#[allow(clippy::too_many_arguments)]
+fn tinted_cta_btn(
+    ui: &mut Ui,
+    painter: &egui::Painter,
+    rect: Rect,
+    icon: Icon,
+    label: &str,
+    theme: &Theme,
+    tooltip: &str,
+    font: &egui::FontId,
+    icon_only: bool,
+) -> Response {
+    let resp = ui.interact(
+        rect,
+        ui.scope_id().with(("topbar-cta", label)),
+        Sense::click(),
+    );
+    let hovered = resp.hovered();
+    let accent = theme.selected;
+    let fill = if hovered {
+        Color32::from_rgba_unmultiplied(
+            accent.r(),
+            accent.g(),
+            accent.b(),
+            if theme.dark { 58 } else { 42 },
+        )
+    } else {
+        theme.accent_soft
+    };
+    let border = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 36);
+    painter.rect_filled(rect, theme.radius_btn, fill);
+    painter.rect_stroke(
+        rect,
+        theme.radius_btn,
+        egui::Stroke::new(1.0, border),
+        egui::StrokeKind::Inside,
+    );
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let icon_rect = if icon_only {
+        Rect::from_center_size(rect.center(), vec2(15.0, 15.0))
+    } else {
+        Rect::from_center_size(
+            pos2(rect.left() + 9.0 + 7.5, rect.center().y),
+            vec2(15.0, 15.0),
+        )
+    };
+    icons::draw(painter, icon, icon_rect, accent, 1.5);
+    if !icon_only {
+        painter.text(
+            pos2(icon_rect.right() + 5.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            font.clone(),
+            accent,
+        );
+    }
+    resp.clone().on_hover_text(tooltip);
     resp
 }
 
@@ -866,9 +1013,22 @@ fn draw_layout_pill(
         );
         let active = *mode == current;
         if active {
-            // 原型 `.pill button.on`：白片 / 暗色芯片片，radius 7。
+            // Apple HIG 分段控件选中片：radius 7 + 极细内描边。
             let chip = Rect::from_center_size(piece.center(), vec2(w - 2.0, rect.height() - 4.0));
             painter.rect_filled(chip, 7.0, theme.seg_active);
+            painter.rect_stroke(
+                chip,
+                7.0,
+                egui::Stroke::new(
+                    1.0,
+                    if theme.dark {
+                        Color32::from_white_alpha(22)
+                    } else {
+                        Color32::from_black_alpha(16)
+                    },
+                ),
+                egui::StrokeKind::Inside,
+            );
         }
         let resp = ui.interact(piece, ui.scope_id().with(("layout", label)), Sense::click());
         let color = if active {
@@ -899,8 +1059,32 @@ fn draw_search(
     search_in_current: bool,
     out: &mut TopbarOutput,
 ) {
-    // 原型 `.searchbox`：芯片底、圆角 8，无描边。
-    painter.rect_filled(rect, 8.0, theme.chip_bg);
+    // Apple HIG 搜索框：未聚焦用 track_bg，聚焦切换为 menu_bg 并绘制 Apple Blue 焦点环。
+    let id = egui::Id::unique("topbar-search");
+    let focused = ui.ctx().memory(|m| m.has_focus(id));
+    if focused {
+        let halo_color = Color32::from_rgba_unmultiplied(
+            theme.selected.r(),
+            theme.selected.g(),
+            theme.selected.b(),
+            50,
+        );
+        painter.rect_stroke(
+            rect.expand(1.5),
+            9.5,
+            egui::Stroke::new(2.0, halo_color),
+            egui::StrokeKind::Inside,
+        );
+        painter.rect_filled(rect, 8.0, theme.menu_bg);
+        painter.rect_stroke(
+            rect,
+            8.0,
+            egui::Stroke::new(1.5, theme.selected),
+            egui::StrokeKind::Inside,
+        );
+    } else {
+        painter.rect_filled(rect, 8.0, theme.track_bg);
+    }
     // 原型 `.searchbox` 只有「放大镜 + 占位文字」；范围切换（当前 / 全库）是产品
     // 功能，改成「有输入或聚焦时」才出现在右端，空态与原型一致。
     let show_scope = !search.is_empty();
@@ -952,7 +1136,6 @@ fn draw_search(
             rect.bottom() - 3.0,
         ),
     );
-    let id = egui::Id::unique("topbar-search");
     let mut buf = search.clone();
     let resp = ui.put(
         edit_rect,

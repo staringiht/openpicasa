@@ -130,6 +130,8 @@ pub enum SidebarAction {
     /// M4：新建标签 / 相册
     NewTag,
     NewAlbum,
+    /// M7.2 P1-6：侧栏「文件夹」组头右侧 `+` 快捷添加目录。
+    NewFolder,
     /// M4.2 `M42-UI-05`：相册行右键（相册名、屏幕位置），供改名/删除/加入照片。
     AlbumContext(String, Pos2),
     /// IDX-21 ⑤：导入来源节点右键（来源 id、屏幕位置）→ 移除 / 仅隐藏。
@@ -242,6 +244,14 @@ pub fn show(
             ui.painter()
                 .rect_filled(ui.max_rect(), 0.0, theme.sidebar_bg);
 
+            let right_x = ui.max_rect().right() - 0.5;
+            ui.painter().line_segment(
+                [
+                    pos2(right_x, ui.max_rect().top()),
+                    pos2(right_x, ui.max_rect().bottom()),
+                ],
+                Stroke::new(1.0, theme.separator),
+            );
             // 原型 `.head58`：库名 + 张数胶囊（不随分组列表滚动）。
             let (head, _) =
                 ui.allocate_exact_size(egui::vec2(ui.available_width(), 58.0), Sense::hover());
@@ -272,7 +282,7 @@ pub fn show(
                 egui::pos2(head.left() + 14.0 + name_w + 8.0, head.center().y - 8.0),
                 egui::vec2(pill_w, 16.0),
             );
-            hp.rect_filled(pill, 8.0, theme.chip_bg);
+            hp.rect_filled(pill, 8.0, theme.track_bg);
             hp.text(
                 pill.center(),
                 egui::Align2::CENTER_CENTER,
@@ -363,11 +373,13 @@ pub fn show(
                             ),
                             "相册" => album_group(ui, &mut *ctx, &mut actions),
                             "文件夹" => {
-                                section_title(
+                                section_title_with_add(
                                     ui,
                                     ctx.theme,
                                     "文件夹",
                                     ctx.folders_collapsed,
+                                    SidebarAction::NewFolder,
+                                    "添加照片文件夹",
                                     &mut actions,
                                 );
                                 if !ctx.folders_collapsed {
@@ -438,6 +450,83 @@ fn section_title(
         1.2,
     );
     if resp.clicked() {
+        actions.push(SidebarAction::ToggleSection(title.to_string()));
+    }
+}
+
+/// M7.2 P1-6：带右侧「＋」按钮的分组头（用于「文件夹」快捷添加目录）。
+fn section_title_with_add(
+    ui: &mut Ui,
+    theme: &Theme,
+    title: &str,
+    collapsed: bool,
+    add_action: SidebarAction,
+    add_tip: &str,
+    actions: &mut Vec<SidebarAction>,
+) {
+    let (rect, resp) = ui.allocate_exact_size(
+        vec2(ui.available_width(), Metrics::sidebar_section_h(theme.dark)),
+        Sense::hover(),
+    );
+    let add_rect = Rect::from_center_size(
+        pos2(rect.right() - 16.0, rect.center().y),
+        vec2(18.0, 18.0),
+    );
+    let toggle_rect = Rect::from_min_max(rect.min, pos2(add_rect.left() - 2.0, rect.bottom()));
+    let toggle_resp = ui.interact(
+        toggle_rect,
+        ui.scope_id().with(("sec-toggle", title)),
+        Sense::click(),
+    );
+    let add_resp = ui.interact(
+        add_rect,
+        ui.scope_id().with(("sec-add", title)),
+        Sense::click(),
+    );
+    let painter = ui.painter_at(rect);
+    let color = theme.sidebar_section_text;
+    painter.text(
+        pos2(rect.left() + 14.0 + 12.0 + 6.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        title,
+        crate::theme::semibold(10.5),
+        color,
+    );
+    let chev = Rect::from_center_size(
+        pos2(rect.left() + 14.0 + 6.0, rect.center().y),
+        vec2(9.0, 9.0),
+    );
+    icons::draw(
+        &painter,
+        if collapsed {
+            Icon::ChevronRight
+        } else {
+            Icon::ChevronDown
+        },
+        chev,
+        color.gamma_multiply(0.8),
+        1.2,
+    );
+    if add_resp.hovered() {
+        painter.rect_filled(add_rect, 4.0, theme.sidebar_hover);
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    icons::draw(
+        &painter,
+        Icon::Plus,
+        Rect::from_center_size(add_rect.center(), vec2(11.0, 11.0)),
+        if add_resp.hovered() {
+            theme.text_primary
+        } else {
+            color
+        },
+        1.4,
+    );
+    let _ = add_resp.clone().on_hover_text(add_tip);
+    let _ = resp;
+    if add_resp.clicked() {
+        actions.push(add_action);
+    } else if toggle_resp.clicked() {
         actions.push(SidebarAction::ToggleSection(title.to_string()));
     }
 }
@@ -610,12 +699,13 @@ fn rows(
         }
         let selected = is_tag && active == Some(name.as_str());
         let hovered = row_resp.hovered();
-        // 原型 `.row.on{background:var(--chip2)}` / `.row:hover{background:var(--hover)}`：
-        // 整行通条、**直角**、不内缩。
+        let pill = r.shrink2(vec2(8.0, 1.0));
         if selected {
-            ui.painter_at(r).rect_filled(r, 0.0, theme.sidebar_selected);
+            ui.painter_at(r)
+                .rect_filled(pill, theme.radius_btn, theme.sidebar_selected);
         } else if hovered {
-            ui.painter_at(r).rect_filled(r, 0.0, theme.sidebar_hover);
+            ui.painter_at(r)
+                .rect_filled(pill, theme.radius_btn, theme.sidebar_hover);
         }
         let p = ui.painter_at(r);
         // 名称最长占「整行宽 - 左侧缩进 - 右侧计数位（约 34px）」，按字符截断，
@@ -986,11 +1076,17 @@ fn fav_row(
     let row_h = Metrics::sidebar_row_h(theme.dark);
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
     let painter = ui.painter_at(rect);
-    // 内容区留 6px 左右边距，让选中胶囊不顶满整行（截图样式）
-    let pill = rect;
-    let icon_color = theme.toolbar_icon;
+    // Apple HIG 内缩圆角选中/悬停胶囊（水平内缩 8px，圆角 radius_btn）。
+    let pill = rect.shrink2(vec2(8.0, 1.0));
+    let icon_color = if active {
+        theme.row_selected_text
+    } else if icon == Icon::Star && enabled {
+        theme.star
+    } else {
+        theme.text_secondary
+    };
     if active {
-        painter.rect_filled(pill, 0.0, theme.sidebar_selected);
+        painter.rect_filled(pill, theme.radius_btn, theme.sidebar_selected);
     } else if resp.hovered() && enabled {
         painter.rect_filled(pill, theme.radius_btn, theme.sidebar_hover);
     }
@@ -1275,7 +1371,7 @@ fn imported_index(
         }
         let painter = ui.painter_at(rect);
         if resp.hovered() {
-            painter.rect_filled(rect, 0.0, t.sidebar_hover);
+            painter.rect_filled(rect.shrink2(vec2(8.0, 1.0)), t.radius_btn, t.sidebar_hover);
         }
         let icon_color = if g.offline {
             t.toolbar_icon.gamma_multiply(0.45)
@@ -1490,13 +1586,13 @@ fn render_tree_rows(
                     ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
                 let painter = ui.painter_at(rect);
 
-                // 内容胶囊（与 fav_row 同款留边）
-                let pill = rect;
+                // 内容胶囊（Apple HIG 内缩圆角）
+                let pill = rect.shrink2(vec2(8.0, 1.0));
                 let indent = 8.0 + row.depth as f32 * Metrics::SIDEBAR_INDENT;
                 if active {
-                    painter.rect_filled(pill, 0.0, t.sidebar_selected);
+                    painter.rect_filled(pill, t.radius_btn, t.sidebar_selected);
                 } else if resp.hovered() {
-                    painter.rect_filled(pill, 0.0, t.sidebar_hover);
+                    painter.rect_filled(pill, t.radius_btn, t.sidebar_hover);
                 }
 
                 // A 样式树线：每个祖先层级一条细竖线，当前行用一段短横线接到折叠箭头/图标槽。
@@ -1569,6 +1665,8 @@ fn render_tree_rows(
                 let imported = marks.is_imported();
                 let icon_color = if imported && marks.offline {
                     t.toolbar_icon.gamma_multiply(0.45)
+                } else if active {
+                    t.row_selected_text
                 } else {
                     t.toolbar_icon
                 };
@@ -1787,6 +1885,13 @@ fn tray(ui: &mut Ui, lib: &Library, ctx: &mut SidebarCtx<'_>, actions: &mut Vec<
     let (rect, resp) = ui.allocate_exact_size(vec2(width, header_h), Sense::click());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, t.sidebar_bg);
+    painter.line_segment(
+        [
+            pos2(rect.left(), rect.top() + 0.5),
+            pos2(rect.right(), rect.top() + 0.5),
+        ],
+        Stroke::new(1.0, t.separator),
+    );
 
     let icon_rect =
         Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), vec2(13.0, 13.0));

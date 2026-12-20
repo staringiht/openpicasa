@@ -181,10 +181,26 @@ pub fn info_panel_width(body_w: f32, dark: bool) -> f32 {
 }
 
 pub fn layout(rect: Rect, info_open: bool, compare: bool, dark: bool) -> StageLayout {
-    let top = Rect::from_min_size(rect.min, vec2(rect.width(), TOP_H));
+    layout_ex(rect, info_open, compare, dark, true, true, false)
+}
+
+/// M7.2 P1-4：支持按需收起说明条、折叠胶片条（`F`）与纯净看图模式（`Tab`），
+/// 最大限度回收纵向看图空间。
+pub fn layout_ex(
+    rect: Rect,
+    info_open: bool,
+    compare: bool,
+    dark: bool,
+    show_caption: bool,
+    show_filmstrip: bool,
+    clean_mode: bool,
+) -> StageLayout {
+    let top_h = if clean_mode { 0.0 } else { TOP_H };
+    let status_h = if clean_mode { 0.0 } else { STATUS_H };
+    let top = Rect::from_min_size(rect.min, vec2(rect.width(), top_h));
     let status = Rect::from_min_size(
-        pos2(rect.left(), (rect.bottom() - STATUS_H).max(rect.top())),
-        vec2(rect.width(), STATUS_H),
+        pos2(rect.left(), (rect.bottom() - status_h).max(rect.top())),
+        vec2(rect.width(), status_h),
     );
     let body = Rect::from_min_max(
         pos2(rect.left(), top.bottom()),
@@ -192,7 +208,7 @@ pub fn layout(rect: Rect, info_open: bool, compare: bool, dark: bool) -> StageLa
     );
     // 按原型固定宽取（见 [`INFO_W`] / [`INFO_DARK_W`]）；仍是推窄而不是遮挡。
     let info_w = info_panel_width(body.width(), dark);
-    let info_panel = info_open.then(|| {
+    let info_panel = (info_open && !clean_mode).then(|| {
         Rect::from_min_size(
             pos2(body.right() - info_w, body.top()),
             vec2(info_w, body.height()),
@@ -202,8 +218,16 @@ pub fn layout(rect: Rect, info_open: bool, compare: bool, dark: bool) -> StageLa
     let stage = Rect::from_min_max(body.min, pos2(stage_right, body.bottom()));
 
     // 说明书 §4.5 的顺序：主图 → 说明条 → 胶片条 → 底栏（胶片条在最下）。
-    let caption_h = CAPTION_H.min((stage.height() * 0.4).max(0.0));
-    let film_h = FILM_H.min((stage.height() * 0.4).max(0.0));
+    let caption_h = if clean_mode || !show_caption {
+        0.0
+    } else {
+        CAPTION_H.min((stage.height() * 0.4).max(0.0))
+    };
+    let film_h = if clean_mode || !show_filmstrip {
+        0.0
+    } else {
+        FILM_H.min((stage.height() * 0.4).max(0.0))
+    };
     let filmstrip = Rect::from_min_size(
         pos2(stage.left(), stage.bottom() - film_h),
         vec2(stage.width(), film_h),
@@ -546,6 +570,10 @@ pub struct Viewer {
     pub live_size: (usize, usize),
     /// 是否正在播放实况。
     pub live_playing: bool,
+    /// M7.2 P1-4：胶片条是否展开（默认展开，快捷键 `F` 切换）。
+    pub show_filmstrip: bool,
+    /// M7.2 P1-4：纯净看图模式（默认关闭，快捷键 `Tab` 隐藏全部栏）。
+    pub clean_mode: bool,
 }
 
 impl Viewer {
@@ -633,6 +661,8 @@ impl Viewer {
             live_tex: None,
             live_size: (0, 0),
             live_playing: false,
+            show_filmstrip: true,
+            clean_mode: false,
         }
     }
 
@@ -771,6 +801,10 @@ pub enum ViewerAction {
     ToggleSlideshowPause,
     /// M6 P1 S14：退出幻灯片（Esc 或 HUD ✕），回到进入前的网格。
     ExitSlideshow,
+    /// M7.2 P1-4：展开/收起胶片条（`F`）。
+    ToggleFilmstrip,
+    /// M7.2 P1-4：切换纯净看图模式（`Tab`）。
+    ToggleCleanMode,
 }
 
 /// 缩放读数文案（M6 P0-2：**读数不撒谎**）。
@@ -1010,15 +1044,20 @@ pub fn show(
     // Linux 截图里只剩一张照片；这里取消空闲计时，也不再改动光标可见性。
     // M6 P1 S14：幻灯片是**唯一**允许隐藏控件的地方（S14 注释说明了为什么例外）。
     // 暂停时 HUD 常显，播放中由 App 按鼠标静止 2 秒淡出。
-    let chrome_visible = !viewer.slideshow;
+    let chrome_visible = !viewer.slideshow && !viewer.clean_mode;
+    let has_caption = !viewer.caption_text.trim().is_empty() || !viewer.tags.is_empty();
 
     let compare_active = viewer.compare_active(photos.len());
     // 幻灯片里没有信息栏、不做并排：整屏只有一张图。
-    let lay = layout(
+    // M7.2 P1-4：无说明且无标签时自动收起说明条；胶片条/纯净模式按开关收放。
+    let lay = layout_ex(
         rect,
         viewer.info_open && !viewer.slideshow,
         compare_active && !viewer.slideshow,
         theme.dark,
+        has_caption,
+        viewer.show_filmstrip,
+        viewer.clean_mode || viewer.slideshow,
     );
 
     // ---- V1：照片自身的圆角（亮色大圆角 / 暗色小圆角） ----
@@ -1447,17 +1486,21 @@ pub fn show(
         }
 
         draw_topbar(&painter, ui, &lay, viewer, theme, row, &mut action);
-        draw_caption(&painter, &lay, viewer, theme, row);
-        draw_filmstrip(
-            &painter,
-            ui,
-            &lay,
-            viewer,
-            theme,
-            photos,
-            film_thumbs,
-            &mut action,
-        );
+        if lay.caption.height() > 0.0 {
+            draw_caption(&painter, &lay, viewer, theme, row);
+        }
+        if lay.filmstrip.height() > 0.0 {
+            draw_filmstrip(
+                &painter,
+                ui,
+                &lay,
+                viewer,
+                theme,
+                photos,
+                film_thumbs,
+                &mut action,
+            );
+        }
         draw_statusbar(&painter, &lay, viewer, theme, row, photos.len(), fit, bg);
         draw_zoom_pill(&painter, ui, &lay, viewer, theme, &mut action);
         if let Some(panel) = lay.info_panel
@@ -1682,8 +1725,9 @@ fn draw_topbar(
     }
 
     // 文件名：右对齐到信息按钮左侧（原型 `.vname` 11.5px，压不到信息/宽按钮）。
+    // M7.2 P1-4：信息栏打开时右侧已展示完整文件名，顶栏不再重复输出。
     let slot = filename_slot_rect(top);
-    if slot.width() > 24.0 {
+    if !viewer.info_open && slot.width() > 24.0 {
         let name = truncate_to_width(painter, &display_title(row), 11.5, slot.width(), fg);
         painter.text(
             pos2(
@@ -3890,7 +3934,7 @@ mod tests {
         let theme = Theme::for_appearance(Appearance::Light);
         let rect = stage_rect();
         // `show` 默认信息栏是开的：窗格被推窄到 316 宽的信息栏左边，测试必须同一套布局。
-        let pane = layout(rect, true, false, false).main_pane;
+        let pane = layout_ex(rect, true, false, false, false, true, false).main_pane;
         // 和 `show` 用同一套几何：照片 4000×3000 → 适合缩放 → 控件锚在照片左下角。
         let fit = fit_zoom(pane, 4000.0, 3000.0, &Theme::dark());
         let img = Rect::from_center_size(
@@ -3979,15 +4023,15 @@ mod tests {
         }
         assert!((v.zoom - ZOOM_MIN).abs() < 1e-4, "下限 5%：{}", v.zoom);
 
-        // PageDown = 适合：下一帧按可用宽度重算，且不超过 100%
+        // PageDown = 适合：下一帧按可用宽度重算，且不超过 100%（空说明条自动收起）
         v.request_fit();
         run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let lay = layout(stage_rect(), false, false, false);
+        let lay = layout_ex(stage_rect(), true, false, true, false, true, false);
         let fit = fit_zoom(
             lay.main_pane,
             4000.0,
             3000.0,
-            &Theme::for_appearance(Appearance::Light),
+            &Theme::for_appearance(Appearance::Dark),
         );
         assert!(
             (v.zoom - fit).abs() < 1e-4,
@@ -4040,9 +4084,9 @@ mod tests {
         let rows = photos(3);
         let mut v = Viewer::new(0);
 
-        // 帧 1：默认信息栏打开 → 按推窄后的窗格适合
+        // 帧 1：默认信息栏打开 → 按推窄后的窗格适合（空说明条自动收起）
         run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let open = layout(stage_rect(), true, false, true);
+        let open = layout_ex(stage_rect(), true, false, true, false, true, false);
         let fit_open = fit_zoom(
             open.main_pane,
             4000.0,
@@ -4059,7 +4103,7 @@ mod tests {
         // 帧 2：关掉信息栏，窗格变宽 → 仍应「适合」新的更宽窗格
         v.toggle_info();
         run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let closed = layout(stage_rect(), false, false, true);
+        let closed = layout_ex(stage_rect(), false, false, true, false, true, false);
         let fit_closed = fit_zoom(
             closed.main_pane,
             4000.0,

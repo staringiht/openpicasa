@@ -1,7 +1,7 @@
 //! 解码：只读打开文件，**从不以写方式打开**（R-1 的第一道结构性保证）。
 
 use crate::{ImageError, Result, exif, orient};
-use image::{DynamicImage, ImageReader, RgbaImage};
+use image::{ImageReader, RgbaImage};
 use std::path::Path;
 
 /// 只读探测图片像素尺寸（不解全图）。
@@ -85,8 +85,18 @@ pub fn decode_bytes(bytes: &[u8]) -> Result<RgbaImage> {
         _ => {}
     }
     let reader = ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
-    let img: DynamicImage = reader.decode()?;
-    Ok(img.to_rgba8())
+    match reader.decode() {
+        Ok(img) => Ok(img.to_rgba8()),
+        Err(err) => {
+            // M7.2：部分 Adobe Lightroom/Photoshop 导出的合法 JPEG 带非标准 APP/XMP 段或尾字节，
+            // 纯 Rust 的 `zune-jpeg` 会报错拒解；在 macOS 上回退至系统原生 ImageIO 兜底。
+            #[cfg(target_os = "macos")]
+            if let Ok(img) = crate::macos_heif::decode(bytes) {
+                return Ok(img);
+            }
+            Err(err.into())
+        }
+    }
 }
 
 /// HEIC / HEIF / AVIF → RGBA8。

@@ -255,6 +255,9 @@ pub struct Library {
     /// 它是 **O(1) 计数器**，不是对全库做哈希——缓存键因此不必每帧克隆或散列
     /// 全部 id / 路径。只增不减（`wrapping_add`），溢出在实际会话里不可能发生。
     pub photos_rev: u64,
+    /// M7.2：已装入 `photos` 的 id 集合，用于 `extend_photos` O(page) 去重
+    /// （替代旧版每次重建 27 万元素 HashSet 的 O(N²) 开销）。
+    photo_ids: HashSet<i64>,
 
     dirty_prefs: bool,
     path_to_id: HashMap<String, i64>,
@@ -335,6 +338,7 @@ impl Library {
             photos_total: 0,
             photos_complete: true,
             photos_rev: 0,
+            photo_ids: HashSet::new(),
             dirty_prefs: false,
             path_to_id: HashMap::new(),
             tree_dirty: false,
@@ -694,9 +698,8 @@ impl Library {
             // 用户关掉一个关注文件夹后，树里没了、栅格却还在——那正是这条 bug 的形态。
             let total = self.db()?.count_photos_visible(folder_ids.as_deref())? as usize;
             let photos = match self.view {
-                // 「最近更改」按 `mtime_ns` 排序，有 `idx_photos_mtime`，全库 5 万也只要几毫秒；
-                // 且它本身就是「最近 N 条」的语义，不需要分页补齐。
-                View::Recent => self.db()?.recently_changed(200_000)?,
+                // M7.2 Step 2：「最近更改」改为首屏分页（不再硬拉 200_000 条全库）。
+                View::Recent => self.db()?.recently_changed(PAGE_FIRST.min(total.max(1)))?,
                 // 分桶（「有缩略图的往前放」）：两桶各自排序，先整桶有图。
                 // 实测 5.6 万张 0.01 s（两条独立查询），见 `Db::photos_bucketed`。
                 _ if self.thumbs_first => self.db()?.photos_bucketed(
@@ -771,6 +774,7 @@ impl Library {
         };
 
         self.photos = photos;
+        self.photo_ids = self.photos.iter().map(|p| p.id).collect();
         self.photos_total = total;
         self.photos_complete = self.photos.len() >= self.photos_total;
         // 列表整体换了一份：确认框的路径预览缓存必须失效（O(1) 版本号）。
@@ -864,8 +868,7 @@ impl Library {
             self.photos_complete = true;
             return Ok(false);
         }
-        let seen: HashSet<i64> = self.photos.iter().map(|p| p.id).collect();
-        more.retain(|p| !seen.contains(&p.id));
+        more.retain(|p| self.photo_ids.insert(p.id));
         if more.is_empty() {
             // 这一页全是栅格里已经有的 id。继续按 OFFSET 翻只会重复，停在这里。
             self.photos_complete = true;
@@ -935,6 +938,7 @@ impl Library {
     pub fn set_direct_photos(&mut self, rows: Vec<PhotoRow>) {
         self.photos_total = rows.len();
         self.photos = rows;
+        self.photo_ids = self.photos.iter().map(|p| p.id).collect();
         self.photos_complete = true;
         self.photos_rev = self.photos_rev.wrapping_add(1);
         self.selection.clear();
@@ -1935,6 +1939,7 @@ impl Library {
                 self.scan_progress = None;
                 self.scan_summary = None;
                 self.photos.clear();
+                self.photo_ids.clear();
                 self.photos_total = 0;
                 self.photos_complete = true;
                 self.photos_rev = self.photos_rev.wrapping_add(1);
@@ -2254,6 +2259,20 @@ pub fn group_by_day(photos: &[PhotoRow]) -> Vec<(String, usize, usize)> {
             .timestamp_opt(ts, 0)
             .single()
             .map(|dt| dt.date_naive());
+        // M7.2 Step 1：按本地日缓存 [lo, hi) Unix 秒区间，组内只做两次整数比较，
+        // 20 万张不再反复调用 localtime_r。
+        let bounds: Option<(i64, i64)> = day.and_then(|d| {
+            let next = d.succ_opt()?;
+            let lo = Local
+                .from_local_datetime(&d.and_hms_opt(0, 0, 0)?)
+                .earliest()?
+                .timestamp();
+            let hi = Local
+                .from_local_datetime(&next.and_hms_opt(0, 0, 0)?)
+                .earliest()?
+                .timestamp();
+            Some((lo, hi))
+        });
         let title = match day {
             Some(d) => d.format("%Y年%m月%d日").to_string(),
             None => "未知日期".to_string(),
@@ -2264,6 +2283,8 @@ pub fn group_by_day(photos: &[PhotoRow]) -> Vec<(String, usize, usize)> {
             // 时间戳完全相同最常见（连拍、导入同一秒），先走整数快路径，省一次时区换算。
             let same = if other == ts {
                 true
+            } else if let Some((lo, hi)) = bounds {
+                other >= lo && other < hi
             } else {
                 match day {
                     Some(d) => Local
@@ -2289,8 +2310,21 @@ pub fn group_by_day(photos: &[PhotoRow]) -> Vec<(String, usize, usize)> {
 ///
 /// 与 [`group_by_day`] 同一时区口径（`Local`），只是比较粒度放开到年月；
 /// 照片按拍摄时间排序后调用，相邻同月的照片落进同一组。
+///
+/// ## 20 万张性能优化（M7.2 Step 1）
+///
+/// 旧实现每张照片都调一次 `chrono::Local.timestamp_opt`，在 macOS 上会触发
+/// `localtime_r` 时区锁，20 万张单次耗时可达百毫秒级。
+/// 这里只在**换月时**算一次该本地月的精确 Unix 秒区间 `[lo, hi)`（含夏令时），
+/// 组内每张照片只做两次 `i64` 整数比较，20 万张降到亚毫秒级。
 pub fn group_by_month(photos: &[PhotoRow]) -> Vec<(String, usize, usize)> {
     use chrono::{Datelike, Local, TimeZone};
+    let month_bounds = |y: i32, m: u32| -> Option<(i64, i64)> {
+        let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+        let start = Local.with_ymd_and_hms(y, m, 1, 0, 0, 0).earliest()?.timestamp();
+        let end = Local.with_ymd_and_hms(ny, nm, 1, 0, 0, 0).earliest()?.timestamp();
+        Some((start, end))
+    };
     let mut out: Vec<(String, usize, usize)> = Vec::new();
     let mut i = 0;
     while i < photos.len() {
@@ -2299,6 +2333,7 @@ pub fn group_by_month(photos: &[PhotoRow]) -> Vec<(String, usize, usize)> {
             .timestamp_opt(ts, 0)
             .single()
             .map(|dt| (dt.year(), dt.month()));
+        let bounds = ym.and_then(|(y, m)| month_bounds(y, m));
         let title = match ym {
             Some((y, m)) => format!("{y} 年 {m} 月"),
             None => "未知日期".to_string(),
@@ -2308,6 +2343,8 @@ pub fn group_by_month(photos: &[PhotoRow]) -> Vec<(String, usize, usize)> {
             let other = photos[j].effective_taken_at();
             let same = if other == ts {
                 true
+            } else if let Some((lo, hi)) = bounds {
+                other >= lo && other < hi
             } else {
                 match ym {
                     Some((y, m)) => Local

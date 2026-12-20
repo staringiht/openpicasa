@@ -729,6 +729,7 @@ pub fn build_snapshot(d: &db::Db, input: &SnapshotInput<'_>) -> Result<MgmtSnaps
             .max_by_key(|i| i.task_id)
         {
             t.task_id = intent.task_id;
+            t.root_id = intent.root_id;
             t.user_paused = intent.user_paused;
             // 类型以库里那条持久意图为准（`IDX-A-STATE-LABEL`：
             // 首次索引 / 刷新 / 重建 / 恢复 / 回填尺寸 / 校验）。板上没有 kind，
@@ -736,6 +737,22 @@ pub fn build_snapshot(d: &db::Db, input: &SnapshotInput<'_>) -> Result<MgmtSnaps
             if let Some(kind) = db::TaskKind::from_code(intent.kind) {
                 t.kind = kind.label().to_string();
             }
+        }
+        // M7.2：会话级刷新或子目录任务没有持久意图，按最长目录边界前缀反查 root_id，
+        // 让索引管理「来源」页能准确把运行中进度条贴回对应根目录行。
+        if t.root_id.is_none() {
+            t.root_id = roots
+                .iter()
+                .filter(|r| {
+                    let rp = r.path.trim_end_matches('/');
+                    t.scope == r.path
+                        || t.scope == rp
+                        || t.scope
+                            .strip_prefix(rp)
+                            .is_some_and(|rest| rest.starts_with('/'))
+                })
+                .max_by_key(|r| r.path.len())
+                .map(|r| r.id);
         }
     }
     for t in history {
@@ -1487,5 +1504,31 @@ mod tests {
         assert_eq!(format_mmss(65_000), "01:05");
         assert_eq!(format_mmss(3_725_000), "1:02:05");
         assert_eq!(format_mmss(-5), "00:00", "负数不该显示成 -1:-1");
+    }
+
+    #[test]
+    fn live_session_task_without_intent_resolves_root_id_by_prefix() {
+        let d = db::Db::open_in_memory().unwrap();
+        let rid = d.upsert_root("/photos/lib", 0, true).unwrap();
+        let _rid_other = d.upsert_root("/photos/lib2", 0, true).unwrap();
+        let mut t = task_view_blank();
+        t.scope = "/photos/lib/2026".into();
+        t.running = true;
+        let probe = always_online();
+        let watch = HashMap::new();
+        let snap = build_snapshot(
+            &d,
+            &SnapshotInput {
+                seq: 1,
+                live: &[t],
+                paused_by_system: false,
+                offline: &probe,
+                prev_dataset_version: 0,
+                watch: &watch,
+                prev_photo_count: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(snap.tasks[0].root_id, Some(rid));
     }
 }

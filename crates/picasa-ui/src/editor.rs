@@ -64,10 +64,10 @@ fn back_rect(top: Rect) -> Rect {
     )
 }
 
-/// 暗场画布：亮色主题下用 `#141517`，暗色主题再压一档。
+/// 暗场画布：亮色主题下用 `#141517`，暗色主题为纯黑 `#000000` 暗房。
 fn stage_bg(theme: &Theme) -> Color32 {
     if theme.dark {
-        Color32::from_rgb(0x08, 0x08, 0x09)
+        Color32::BLACK
     } else {
         Color32::from_rgb(0x14, 0x15, 0x17)
     }
@@ -78,7 +78,7 @@ const HUD_TEXT: Color32 = Color32::from_rgb(0xE4, 0xE4, 0xE7);
 const HUD_TEXT_DIM: Color32 = Color32::from_rgb(0xA1, 0xA1, 0xAA);
 
 fn hud_bg() -> Color32 {
-    Color32::from_rgba_unmultiplied(0x1C, 0x1C, 0x20, 0xD0)
+    Color32::from_rgba_unmultiplied(0x1C, 0x1C, 0x1E, 0xD8)
 }
 
 fn hud_border() -> Color32 {
@@ -86,7 +86,7 @@ fn hud_border() -> Color32 {
 }
 
 fn hud_accent() -> Color32 {
-    Color32::from_rgb(0x04, 0x85, 0xF7)
+    Color32::from_rgb(0x0A, 0x84, 0xFF)
 }
 
 /// 左栏的三页（原型的分段控件）。

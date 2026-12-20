@@ -182,6 +182,33 @@ impl Db {
         Ok((db, report))
     }
 
+    /// 打开只读独立连接（M7.2：供后台缩略图读取线程无锁并发读 `thumbs` 表）。
+    ///
+    /// WAL 模式下与主线程 / 扫描线程的读写连接零锁竞争；不跑迁移与备份。
+    pub fn open_readonly(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref().to_path_buf();
+        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+            | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(&path, flags)?;
+        conn.execute_batch(
+            "PRAGMA query_only = ON;
+             PRAGMA temp_store = MEMORY;
+             PRAGMA cache_size = -32768;
+             PRAGMA mmap_size = 536870912;
+             PRAGMA busy_timeout = 2000;",
+        )?;
+        Ok(Self {
+            has_eff_col: Self::detect_eff_col(&conn),
+            has_starred_col: Self::detect_starred_col(&conn),
+            has_rating_col: Self::detect_starred_col_named(&conn, "rating"),
+            has_format_col: Self::detect_starred_col_named(&conn, "format"),
+            has_identity: false,
+            conn,
+            path: Some(path),
+            upgrade: None,
+        })
+    }
+
     /// 纯内存库（测试用）。
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
@@ -319,7 +346,8 @@ impl Db {
              PRAGMA foreign_keys = ON;
              PRAGMA temp_store = MEMORY;
              PRAGMA cache_size = -65536;
-             PRAGMA mmap_size = 268435456;
+             PRAGMA mmap_size = 536870912;
+             PRAGMA busy_timeout = 5000;
              PRAGMA wal_autocheckpoint = 4000;",
         )?;
         Ok(())
@@ -642,7 +670,10 @@ impl Db {
         //
         // 补齐其余排序键的索引是 M4 排序功能的事（`08` §3.5 的 `idx_photos_size_id` 等），
         // 本版只承诺「所有照片」与「按日期」这条主路径。
-        let use_keyset = cursor.is_some() && matches!(sort.key, SortKey::TakenAt);
+        // M7.2 Step 3：v12 已补齐 `idx_photos_mtime_name` 与 `idx_photos_size_name` 复合索引，
+        // Keyset 游标覆盖 TakenAt / ModifiedAt / Size 三种整数主排序键，消除 20 万行深翻页 OFFSET。
+        let use_keyset = cursor.is_some()
+            && matches!(sort.key, SortKey::TakenAt | SortKey::ModifiedAt | SortKey::Size);
 
         let mut sql = format!(
             "SELECT {} FROM photos p JOIN folders f ON f.id = p.folder_id",
@@ -2215,6 +2246,46 @@ impl Db {
                 },
             )
             .optional()?)
+    }
+
+    /// M7.2 Step 4：批量读取指定档位缩略图 BLOB，把视口缺失 N 张的 SQLite 往返降为 1 次。
+    pub fn get_thumbs_batch(
+        &self,
+        ids: &[i64],
+        tier: i64,
+    ) -> Result<std::collections::HashMap<i64, ThumbBuf>> {
+        let mut out = std::collections::HashMap::with_capacity(ids.len());
+        if ids.is_empty() {
+            return Ok(out);
+        }
+        let placeholders = std::iter::repeat_n("?", ids.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "SELECT photo_id, w, h, format, data FROM thumbs WHERE tier = ? AND photo_id IN ({placeholders})"
+        );
+        let mut st = self.conn.prepare(&sql)?;
+        let mut bind: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(ids.len() + 1);
+        bind.push(&tier);
+        for id in ids {
+            bind.push(id);
+        }
+        let rows = st.query_map(bind.as_slice(), |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                ThumbBuf {
+                    w: r.get(1)?,
+                    h: r.get(2)?,
+                    format: r.get(3)?,
+                    data: r.get(4)?,
+                },
+            ))
+        })?;
+        for item in rows {
+            let (id, buf) = item?;
+            out.insert(id, buf);
+        }
+        Ok(out)
     }
 
     pub fn set_thumb_state(&self, photo_id: i64, state: ThumbState) -> Result<()> {

@@ -190,6 +190,14 @@ impl IndexProgressUi {
         self.advance(now);
     }
 
+    /// 立即同步最新快照（绕过 250 ms 节流，用于点击索引管理按钮后的同帧反馈）。
+    pub fn force_sync(&mut self, board: &IndexBoard) {
+        if self.rev != board.revision() {
+            self.rev = board.revision();
+            self.snapshot = board.snapshot();
+        }
+    }
+
     /// 弹框出现/收起的状态机（`04` §1.4，P-05）。
     fn advance(&mut self, now: f64) {
         let batch = self.snapshot.batch;

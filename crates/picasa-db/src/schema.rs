@@ -27,7 +27,7 @@ pub struct Migration {
 /// 因为它成文时代码停在 v2；本仓库在 M2.1 收尾时又落了 v3（`eff_taken_at`）与
 /// v4（待补缩略图索引）。**内容按规格做，版本号以下面的 `SCHEMA_VERSION` 为准**，
 /// 已登记进 `docs/06` §12.1 冲突表。
-pub const SCHEMA_VERSION: i64 = 11;
+pub const SCHEMA_VERSION: i64 = 12;
 
 /// v1 · M1 最小集（02 §5.3）。
 ///
@@ -544,6 +544,18 @@ ALTER TABLE photos ADD COLUMN rating INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE photos ADD COLUMN flag   INTEGER NOT NULL DEFAULT 0;
 "#;
 
+/// v12 · M7.2 Step 3：20 万张大规模浏览的全排序键复合索引。
+///
+/// 只增索引、不改表结构（旧库打开秒级平滑升级，完全兼容）。
+/// 所有索引均包含 `name_key ASC` 平局决胜键，与 `SortSpec::order_by` 逐字一致，
+/// 让 `range_keyset` 游标分页覆盖 `ModifiedAt` 与 `Size`，彻底消除深翻页 `OFFSET`。
+pub const V12: &str = r#"
+CREATE INDEX IF NOT EXISTS idx_photos_mtime_name    ON photos(mtime_ns DESC, name_key ASC);
+CREATE INDEX IF NOT EXISTS idx_photos_size_name     ON photos(size_bytes DESC, name_key ASC);
+CREATE INDEX IF NOT EXISTS idx_photos_name_id       ON photos(name_key ASC, id ASC);
+CREATE INDEX IF NOT EXISTS idx_photos_format_taken  ON photos(format ASC, eff_taken_at DESC, name_key ASC);
+"#;
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,
@@ -599,6 +611,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 11,
         name: "m6_rating_flag",
         sql: V11,
+    },
+    Migration {
+        version: 12,
+        name: "m72_scale_sort_indexes",
+        sql: V12,
     },
 ];
 

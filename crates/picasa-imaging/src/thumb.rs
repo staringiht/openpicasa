@@ -128,7 +128,18 @@ fn decode_oriented_for_thumb(bytes: &[u8], max_edge: u32) -> Result<RgbaImage> {
             return Ok(crate::orient::apply_orientation(small, orientation));
         }
     }
-    decode::decode_oriented_bytes(bytes)
+    match decode::decode_oriented_bytes(bytes) {
+        Ok(img) => Ok(img),
+        Err(err) => {
+            // M7.2：缩略图路径同样用 macOS ImageIO 兜底合法但挑剔的 JPEG。
+            #[cfg(target_os = "macos")]
+            if let Ok(small) = crate::macos_heif::decode_thumbnail(bytes, max_edge) {
+                let orientation = crate::exif::orientation_from_bytes(bytes).unwrap_or(1);
+                return Ok(crate::orient::apply_orientation(small, orientation));
+            }
+            Err(err)
+        }
+    }
 }
 
 /// T0 档的便捷入口。

@@ -848,7 +848,7 @@ fn draw_row(
     let cb = Rect::from_center_size(c.sel.center(), vec2(cb_size, cb_size));
     if is_sel {
         painter.rect_filled(cb, 4.0, theme.selected);
-        let s = Stroke::new(1.6, Color32::from_rgb(0x07, 0x13, 0x15));
+        let s = Stroke::new(1.6, Color32::WHITE);
         painter.line_segment([pos2(cb.left() + 3.5, cb.center().y + 0.2), pos2(cb.left() + 6.4, cb.center().y + 3.0)], s);
         painter.line_segment([pos2(cb.left() + 6.4, cb.center().y + 3.0), pos2(cb.right() - 3.2, cb.center().y - 2.6)], s);
     } else {

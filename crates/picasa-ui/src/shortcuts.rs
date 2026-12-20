@@ -48,6 +48,12 @@ pub enum KeyAction {
     SetRating(i64),
     /// `P`：切换旗标（S15）。与评分同一作用域规则。
     ToggleFlag,
+    /// M7.2 P1-4：`F` 查看器内折叠/展开胶片条。
+    ToggleFilmstrip,
+    /// M7.2 P1-4：`Tab` 查看器内切换纯净看图模式。
+    ToggleCleanMode,
+    /// M7.2 P2-8：`?` 全局打开/关闭快捷键速查表。
+    ToggleShortcutsHelp,
 }
 
 /// 收集本帧的按键。`in_viewer` 决定用哪一套映射。
@@ -119,6 +125,9 @@ pub fn collect_ex(ctx: &Context, in_viewer: bool, input_focus_prev: bool) -> Vec
                 out.push(KeyAction::TierSmall);
             }
             // `⌘F`：展开顶栏搜索框并聚焦（M3.1 既有快捷键，§7 版式下仍适用）
+            if shift && i.key_pressed(Key::Slash) {
+                out.push(KeyAction::ToggleShortcutsHelp);
+            }
             if cmd && i.key_pressed(Key::F) {
                 out.push(KeyAction::FocusSearch);
             }
@@ -204,6 +213,12 @@ pub fn collect_ex(ctx: &Context, in_viewer: bool, input_focus_prev: bool) -> Vec
             if i.key_pressed(Key::I) {
                 out.push(KeyAction::ToggleInfo);
             }
+            if i.key_pressed(Key::F) {
+                out.push(KeyAction::ToggleFilmstrip);
+            }
+            if i.key_pressed(Key::Tab) {
+                out.push(KeyAction::ToggleCleanMode);
+            }
             if cmd && i.key_pressed(Key::Enter) {
                 out.push(KeyAction::Reveal);
             }
@@ -212,6 +227,9 @@ pub fn collect_ex(ctx: &Context, in_viewer: bool, input_focus_prev: bool) -> Vec
             // 这一支原先**漏了**——`apply_viewer_key` 里有处理，但收集阶段没往
             // `out` 里塞，于是查看器按 Delete 毫无反应（能力形同不存在）。
             // 焦点在输入框时 `collect` 在函数开头就整体返回空，所以这里不需要再判。
+            if shift && i.key_pressed(Key::Slash) {
+                out.push(KeyAction::ToggleShortcutsHelp);
+            }
             if i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace) {
                 out.push(KeyAction::Delete);
             }
@@ -220,6 +238,133 @@ pub fn collect_ex(ctx: &Context, in_viewer: bool, input_focus_prev: bool) -> Vec
     });
 
     out
+}
+
+/// M7.2 P2-8：只读快捷键速查表弹窗（按 `?` 切换，`Esc` 关闭）。
+pub fn show_help_modal(ctx: &Context, theme: &crate::theme::Theme, open: &mut bool) {
+    use eframe::egui::{self, Align2, RichText, Stroke};
+    if !*open {
+        return;
+    }
+    if ctx.input(|i| i.key_pressed(Key::Escape)) {
+        *open = false;
+        return;
+    }
+    let screen = ctx.content_rect();
+    let max_w = (screen.width() - 48.0).clamp(320.0, 680.0);
+    egui::Area::new(egui::Id::unique("m72-shortcuts-scrim"))
+        .order(egui::Order::Middle)
+        .fixed_pos(screen.min)
+        .show(ctx, |ui| {
+            ui.painter().rect_filled(
+                screen,
+                0.0,
+                egui::Color32::from_black_alpha(if theme.dark { 140 } else { 85 }),
+            );
+        });
+    let frame = egui::Frame::window(&ctx.style_of(if theme.dark {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    }))
+    .fill(theme.menu_bg)
+    .stroke(Stroke::new(1.0, theme.hairline))
+    .corner_radius(theme.radius_card)
+    .inner_margin(egui::Margin::same(24));
+    let mut window_open = *open;
+    egui::Window::new("快捷键速查")
+        .id(egui::Id::unique("m72-shortcuts-help"))
+        .title_bar(false)
+        .frame(frame)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(640.0_f32.min(max_w))
+        .max_width(max_w)
+        .anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("快捷键速查")
+                            .size(15.0)
+                            .strong()
+                            .color(theme.text_primary),
+                    );
+                    ui.label(
+                        RichText::new("全局按 ? 切换，按 Esc 关闭。")
+                            .size(11.5)
+                            .color(theme.text_secondary),
+                    );
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                    let (cell, resp) =
+                        ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
+                    if resp.hovered() {
+                        ui.painter()
+                            .circle_filled(cell.center(), 14.0, theme.chip_bg);
+                    }
+                    crate::icons::draw(
+                        ui.painter(),
+                        crate::icons::Icon::Close,
+                        cell,
+                        theme.text_secondary,
+                        1.6,
+                    );
+                    if resp.clicked() {
+                        window_open = false;
+                    }
+                });
+            });
+            ui.add_space(12.0);
+            let row = |ui: &mut egui::Ui, label: &str, keys: &str| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(label).size(12.0).color(theme.text_primary));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(keys)
+                                .size(11.0)
+                                .monospace()
+                                .color(theme.text_secondary),
+                        );
+                    });
+                });
+                ui.add_space(2.0);
+            };
+            ui.columns(2, |cols| {
+                cols[0].label(
+                    RichText::new("图库浏览与整理")
+                        .size(11.0)
+                        .strong()
+                        .color(theme.text_secondary),
+                );
+                cols[0].add_space(4.0);
+                row(&mut cols[0], "打开查看器", "Enter");
+                row(&mut cols[0], "评分 / 清除", "0–5");
+                row(&mut cols[0], "切换旗标", "P");
+                row(&mut cols[0], "全选 / 取消 / 反选", "⌘A / ⌘D / ⌘I");
+                row(&mut cols[0], "包含子文件夹", "⌘⇧R");
+                row(&mut cols[0], "缩略图缩放 / 复位", "⌘+ / ⌘− / ⌘0");
+                row(&mut cols[0], "聚焦搜索 / 设置", "⌘F / ⌘,");
+
+                cols[1].label(
+                    RichText::new("查看器与全局")
+                        .size(11.0)
+                        .strong()
+                        .color(theme.text_secondary),
+                );
+                cols[1].add_space(4.0);
+                row(&mut cols[1], "上一张 / 下一张", "← / →");
+                row(&mut cols[1], "展开 / 收起信息栏", "I");
+                row(&mut cols[1], "展开 / 收起胶片条", "F");
+                row(&mut cols[1], "纯净看图模式", "Tab");
+                row(&mut cols[1], "并排比较 / 实况", "C / L");
+                row(&mut cols[1], "切换背景 / 100%", "Space / 1");
+                row(&mut cols[1], "打开本速查表", "?");
+            });
+        });
+    if !window_open {
+        *open = false;
+    }
 }
 
 #[cfg(test)]

@@ -79,6 +79,8 @@ pub enum MgrAction {
     RequestRebuild(i64),
     /// 全量重建确认框点「确认」后发出的真正重建动作（带稳定 root id）。
     RebuildRoot(i64),
+    /// M7.2：取消某个根目录下的会话级运行任务（无持久化 task_id 时使用）。
+    CancelRoot(i64),
     CloseRoot(i64),
     ReopenRoot(i64),
     RevealRoot(i64),
@@ -655,6 +657,19 @@ pub struct IndexMgrUi {
     pub frame_stats: bool,
     /// M4 导入 / 导出标签状态
     pub io: IoUi,
+    /// M7.2：当前后台校验 / 强制重扫文案（空 = 未运行），由 App 同步。
+    pub verify_text: String,
+    /// M7.2：索引管理窗内的即时操作反馈条（自动 4 秒消失）。
+    pub notice: Option<(String, std::time::Instant)>,
+}
+
+impl IndexMgrUi {
+    pub fn set_notice(&mut self, msg: impl Into<String>) {
+        self.notice = Some((
+            msg.into(),
+            std::time::Instant::now() + std::time::Duration::from_secs(4),
+        ));
+    }
 }
 
 impl IndexMgrUi {
@@ -995,6 +1010,12 @@ pub fn show(
     }))
     .fill(theme.menu_bg)
     .stroke(egui::Stroke::new(1.0, theme.hairline))
+    .shadow(egui::epaint::Shadow {
+        offset: [0, 12],
+        blur: 32,
+        spread: 0,
+        color: Color32::from_black_alpha(if theme.dark { 140 } else { 42 }),
+    })
     .corner_radius(theme.radius_card)
     .inner_margin(egui::Margin::same(24));
     let center = ctx.content_rect().center() - egui::vec2(500.0, 332.0);
@@ -1088,6 +1109,55 @@ pub fn show(
                     }
                 });
             }
+            // M7.2：卡内即时操作反馈条（点击刷新 / 重新索引 / 全量重建等立刻可见）。
+            if let Some((msg, until)) = state.notice.clone() {
+                if std::time::Instant::now() >= until {
+                    state.notice = None;
+                } else {
+                    ui.add_space(8.0);
+                    let fill = egui::Color32::from_rgba_unmultiplied(
+                        theme.selected.r(),
+                        theme.selected.g(),
+                        theme.selected.b(),
+                        if theme.dark { 36 } else { 22 },
+                    );
+                    egui::Frame::new()
+                        .fill(fill)
+                        .stroke(egui::Stroke::new(
+                            1.0,
+                            theme.selected.gamma_multiply(0.35),
+                        ))
+                        .corner_radius(egui::CornerRadius::same(8))
+                        .inner_margin(egui::Margin::symmetric(10, 6))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let (dot, _) = ui.allocate_exact_size(
+                                    egui::vec2(8.0, 8.0),
+                                    egui::Sense::hover(),
+                                );
+                                ui.painter()
+                                    .circle_filled(dot.center(), 3.5, theme.selected);
+                                ui.label(
+                                    RichText::new(msg).size(11.5).color(theme.text_primary),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if link_button(
+                                            ui,
+                                            theme,
+                                            "知道了",
+                                            theme.text_secondary,
+                                            10.5,
+                                        ) {
+                                            state.notice = None;
+                                        }
+                                    },
+                                );
+                            });
+                        });
+                }
+            }
             ui.add_space(14.0);
             let r = ui.available_rect_before_wrap();
             ui.painter().hline(
@@ -1128,6 +1198,7 @@ pub fn show(
                         ui,
                         theme,
                         snap,
+                        &state.verify_text,
                         now,
                         &mut focus,
                         &mut actions,
@@ -1257,12 +1328,7 @@ fn action_button_h(
     let (bg, fg, border) = if !enabled {
         (theme.chip_bg, theme.text_disabled, theme.hairline)
     } else if primary {
-        let on_accent = if theme.dark {
-            theme.grid_bg
-        } else {
-            Color32::WHITE
-        };
-        (theme.selected, on_accent, theme.selected)
+        (theme.selected, Color32::WHITE, theme.selected)
     } else if hovered {
         (theme.cell_hover, theme.text_primary, theme.hairline)
     } else {
@@ -1272,9 +1338,14 @@ fn action_button_h(
             theme.hairline,
         )
     };
-    ui.painter().rect_filled(rect, 8.0, bg);
-    ui.painter()
-        .rect_stroke(rect, 8.0, egui::Stroke::new(1.0, border), egui::StrokeKind::Inside);
+    let radius = (h * 0.5).min(15.0);
+    ui.painter().rect_filled(rect, radius, bg);
+    ui.painter().rect_stroke(
+        rect,
+        radius,
+        egui::Stroke::new(1.0, border),
+        egui::StrokeKind::Inside,
+    );
     let mut x = rect.left() + 12.0;
     if let Some(ic) = icon {
         crate::icons::draw(
@@ -1315,16 +1386,8 @@ fn tab_switch(ui: &mut Ui, theme: &Theme, current: &mut MgmtTab) {
         .collect();
     let total: f32 = widths.iter().sum::<f32>() + 4.0 + 2.0 * (items.len() as f32 - 1.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(total, 30.0), egui::Sense::hover());
-    let track = if theme.dark {
-        theme.grid_bg
-    } else {
-        theme.track_bg
-    };
-    let selected_bg = if theme.dark {
-        theme.chip_bg
-    } else {
-        theme.menu_bg
-    };
+    let track = theme.track_bg;
+    let selected_bg = theme.seg_active;
     ui.painter().rect_filled(rect, 9.0, track);
     let mut x = rect.left() + 2.0;
     for ((label, tab), w) in items.iter().zip(widths.iter()) {
@@ -2230,10 +2293,17 @@ fn sources_page(
     ui: &mut Ui,
     theme: &Theme,
     snap: &MgmtSnapshot,
+    verify_text: &str,
     now: i64,
     focus: &mut Focus,
     actions: &mut Vec<MgrAction>,
 ) {
+    // M7.2：顶部实时总进度卡片（有运行中任务或校验/强制重扫时显式展示）。
+    let running_tasks: Vec<&TaskView> = snap.tasks.iter().filter(|t| t.running).collect();
+    if !running_tasks.is_empty() || !verify_text.trim().is_empty() {
+        live_progress_banner(ui, theme, &running_tasks, verify_text, actions);
+        ui.add_space(12.0);
+    }
     // 失败明细只画在「活动」页（`docs/33` §2）；来源页只留表，不再重复一套
     // 失败卡片与它的两套交互。入口在工具行下方的一行提示与行内「查看失败」。
     let focus_root = match *focus {
@@ -2242,6 +2312,128 @@ fn sources_page(
     };
     folders_table(ui, theme, snap, now, focus_root, actions);
     // 任务历史已独立成「任务」页（IDX-06）：来源页只回答「照片从哪来」。
+}
+
+/// M7.2：来源页顶部的全局实时索引进度卡片（无 ETA）。
+fn live_progress_banner(
+    ui: &mut Ui,
+    theme: &Theme,
+    running_tasks: &[&TaskView],
+    verify_text: &str,
+    actions: &mut Vec<MgrAction>,
+) {
+    let fill = egui::Color32::from_rgba_unmultiplied(
+        theme.selected.r(),
+        theme.selected.g(),
+        theme.selected.b(),
+        if theme.dark { 24 } else { 14 },
+    );
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0, theme.selected.gamma_multiply(0.3)))
+        .corner_radius(egui::CornerRadius::same(10))
+        .inner_margin(egui::Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            let mut sum_done: u64 = 0;
+            let mut sum_total: u64 = 0;
+            let mut sum_failed: u64 = 0;
+            for t in running_tasks {
+                let proc_n = t.completed.saturating_add(t.failed);
+                sum_done = sum_done.saturating_add(proc_n);
+                sum_total = sum_total.saturating_add(t.discovered.max(proc_n));
+                sum_failed = sum_failed.saturating_add(t.failed);
+            }
+            let summary = if !running_tasks.is_empty() {
+                let first = running_tasks[0];
+                let fail_part = if sum_failed > 0 {
+                    format!(" · 失败 {}", group_thousands(sum_failed))
+                } else {
+                    String::new()
+                };
+                format!(
+                    "正在索引（{} 个任务）· {} · 已处理 {} / {} 张{} · 已用 {}",
+                    running_tasks.len(),
+                    first.stage,
+                    group_thousands(sum_done),
+                    group_thousands(sum_total),
+                    fail_part,
+                    first.elapsed_text
+                )
+            } else {
+                format!("正在校验：{verify_text}")
+            };
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(summary)
+                        .size(12.0)
+                        .strong()
+                        .color(theme.text_primary),
+                );
+                if let Some(first) = running_tasks.first() {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if first.task_id != 0 {
+                            if link_button(ui, theme, "取消", theme.danger, 11.5) {
+                                actions.push(MgrAction::CancelTask(first.task_id));
+                            }
+                            ui.add_space(10.0);
+                            if first.user_paused {
+                                if link_button(ui, theme, "继续", theme.accent_ink, 11.5) {
+                                    actions.push(MgrAction::ResumeTask(first.task_id));
+                                }
+                            } else if link_button(ui, theme, "暂停", theme.warn, 11.5) {
+                                actions.push(MgrAction::PauseTask(first.task_id));
+                            }
+                        } else if let Some(rid) = first.root_id
+                            && link_button(ui, theme, "取消", theme.danger, 11.5)
+                        {
+                            actions.push(MgrAction::CancelRoot(rid));
+                        }
+                    });
+                }
+            });
+            ui.add_space(7.0);
+            let (bar, _) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width().max(120.0), 6.0),
+                egui::Sense::hover(),
+            );
+            draw_progress_bar(ui, theme, bar, sum_done, sum_total, running_tasks.is_empty());
+        });
+}
+
+/// 绘制确定或不确定（脉冲流动）进度条。
+fn draw_progress_bar(
+    ui: &Ui,
+    theme: &Theme,
+    rect: egui::Rect,
+    done: u64,
+    total: u64,
+    force_indeterminate: bool,
+) {
+    let radius = (rect.height() / 2.0).max(2.0);
+    ui.painter().rect_filled(rect, radius, theme.track_bg);
+    if !force_indeterminate && total > 0 {
+        let pct = (done as f32 / total as f32).clamp(0.0, 1.0);
+        if pct > 0.0 {
+            let fill = egui::Rect::from_min_size(
+                rect.min,
+                egui::vec2((rect.width() * pct).max(4.0).min(rect.width()), rect.height()),
+            );
+            ui.painter().rect_filled(fill, radius, theme.selected);
+        }
+    } else {
+        // 发现阶段（total == 0）画往复流动条，避免点击后空条让人误以为卡死。
+        let t = ui.input(|i| i.time) as f32;
+        let seg_w = (rect.width() * 0.28).max(24.0);
+        let travel = (rect.width() - seg_w).max(0.0);
+        let pos = ((t * 1.1).sin() * 0.5 + 0.5) * travel;
+        let fill = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + pos, rect.top()),
+            egui::vec2(seg_w, rect.height()),
+        );
+        ui.painter().rect_filled(fill, radius, theme.selected);
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(50));
+    }
 }
 
 /// 「维护」页：三个自上而下的段落，不再用标签把它们拆开。
@@ -2508,17 +2700,17 @@ fn folders_table(
             );
             ui.add_space(gap);
 
-            // ---- 状态：chip + 监视状态（原型 `.st` / `.sub`）----
+            // ---- 状态：chip + 监视状态（M7.2：「索引中」优先于历史失败）----
             let (chip_label, chip_color) = if r.offline {
                 ("离线".to_string(), theme.text_disabled)
             } else if r.index_removed {
                 ("索引已移除".to_string(), theme.text_disabled)
             } else if r.closed {
                 ("已关闭".to_string(), theme.text_disabled)
-            } else if r.failed > 0 {
-                (format!("{} 张失败", r.failed), theme.warn)
             } else if running {
                 ("索引中".to_string(), theme.accent_ink)
+            } else if r.failed > 0 {
+                (format!("{} 张失败", r.failed), theme.warn)
             } else {
                 ("正常".to_string(), theme.ok)
             };
@@ -2579,14 +2771,28 @@ fn folders_table(
                         ui.horizontal(|ui| {
                             ui.add_space(4.0);
                             ui.label(
-                                RichText::new(group_thousands(processed).to_string())
-                                    .size(11.5)
-                                    .strong()
-                                    .color(theme.text_primary),
+                                RichText::new(format!(
+                                    "{} · {}",
+                                    t.stage,
+                                    group_thousands(processed)
+                                ))
+                                .size(11.5)
+                                .strong()
+                                .color(theme.text_primary),
                             );
+                            let tail = if t.failed > 0 {
+                                format!(
+                                    "/ {} 张 · 失败 {} · {}",
+                                    group_thousands(total),
+                                    group_thousands(t.failed),
+                                    t.elapsed_text
+                                )
+                            } else {
+                                format!("/ {} 张 · 已用 {}", group_thousands(total), t.elapsed_text)
+                            };
                             ui.label(
-                                RichText::new(format!("/ {} 张 · 已用 {}", group_thousands(total), t.elapsed_text))
-                                    .size(11.5)
+                                RichText::new(tail)
+                                    .size(11.0)
                                     .color(theme.text_secondary),
                             );
                         });
@@ -2599,19 +2805,7 @@ fn folders_table(
                             egui::pos2(bar.left() + 4.0, bar.center().y - 2.0),
                             egui::vec2(bar.width() - 8.0, 4.0),
                         );
-                        ui.painter().rect_filled(track, 2.0, theme.track_bg);
-                        let pct = if total == 0 {
-                            0.0
-                        } else {
-                            (processed as f32 / total as f32).clamp(0.0, 1.0)
-                        };
-                        let fill = egui::Rect::from_min_size(
-                            track.min,
-                            egui::vec2(track.width() * pct, track.height()),
-                        );
-                        if pct > 0.0 {
-                            ui.painter().rect_filled(fill, 2.0, theme.selected);
-                        }
+                        draw_progress_bar(ui, theme, track, processed, total, false);
                     } else {
                         ui.horizontal(|ui| {
                             ui.add_space(4.0);
@@ -2707,10 +2901,13 @@ fn folders_table(
                         } else {
                             theme.accent_ink
                         };
-                        if link_button(ui, theme, primary, color, 11.5)
-                            && let Some(a) = root_primary_action(r, running, task_id)
-                        {
-                            actions.push(a);
+                        if link_button(ui, theme, primary, color, 11.5) {
+                            if let Some(a) = root_primary_action(r, running, task_id) {
+                                actions.push(a);
+                            } else if primary == "取消" {
+                                // 会话级刷新任务没有持久 task_id，按 root_id 取消。
+                                actions.push(MgrAction::CancelRoot(r.id));
+                            }
                         }
                     } else {
                         ui.label(

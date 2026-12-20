@@ -107,12 +107,10 @@ pub fn show(
         se: radius.round() as u8,
     };
     painter.rect_filled(rect, corners, bg);
-    // 底栏上缘的 1px 淡线：原型 computed style 的 `border-top` 是 `none`，但逐像素
-    // 比对发现 `div.status` 顶边整行都是 240（255 白底上 → `rgba(0,0,0,.06)`），
-    // 比 `theme.separator`（190 灰）淡得多。按实测画，两种情形都画。
+    // Apple HIG v0.7.3：底栏顶缘 1px 半透明分隔线。
     painter.line_segment(
         [rect.left_top(), rect.right_top()],
-        egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(0, 0, 0, 20)),
+        egui::Stroke::new(1.0, theme.separator),
     );
 
     let font = FontId::new(11.0, egui::FontFamily::Proportional);
@@ -159,14 +157,21 @@ pub fn show(
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(250));
     }
-    let x = rect.left() + 14.0;
+    let mut x = rect.left() + 14.0;
+    let is_live = running_status_text(snap, elapsed_secs).is_some() || io_status_text(io).is_some();
+    if is_live {
+        painter.circle_filled(pos2(x + 3.0, rect.center().y), 3.0, theme.selected);
+        x += 12.0;
+    }
     let room = (slider.left() - 12.0 - x).max(0.0);
-    if let Some(text) = texts.first() {
-        let mut galley = painter.layout_no_wrap(text.clone(), font.clone(), theme.status_text);
+    // M7.2 P0-3：并行任务（索引 / IO / 启动校验）用「 · 」拼接，不再静默丢弃第二条。
+    if !texts.is_empty() {
+        let joined = texts.join(" · ");
+        let mut galley = painter.layout_no_wrap(joined.clone(), font.clone(), theme.status_text);
         // 窄窗口：放不下就截断成「…」，而不是压到滑块上。
         if galley.size().x > room {
-            let keep = ((text.chars().count() as f32) * room / galley.size().x).floor() as usize;
-            let short: String = text.chars().take(keep.max(1)).collect();
+            let keep = ((joined.chars().count() as f32) * room / galley.size().x).floor() as usize;
+            let short: String = joined.chars().take(keep.max(1)).collect();
             galley = painter.layout_no_wrap(format!("{short}…"), font.clone(), theme.status_text);
         }
         painter.galley(
@@ -308,6 +313,12 @@ fn draw_density_toggle(
         let active = *d == current;
         if active {
             painter.rect_filled(chip, (h - pad * 2.0) / 2.0, theme.seg_active);
+            painter.rect_stroke(
+                chip,
+                (h - pad * 2.0) / 2.0,
+                egui::Stroke::new(1.0, theme.hairline),
+                egui::StrokeKind::Inside,
+            );
         }
         let color = if active {
             theme.text_primary
@@ -402,14 +413,28 @@ fn draw_zoom_slider(
         out.zoom_px = Some(value);
         out.zoom_released = true;
     }
-    // 轨道
+    // 轨道（全长底槽 + Apple Blue 已填充进度段）
     painter.rect_filled(rail, egui::CornerRadius::same(255), theme.track_bg);
-    // 把手：12 直径 + 2px 白圈（暗色下白圈是 `--card` 的 #1c1c1c，等比换成卡片色）
     let t = ((value - min) / span).clamp(0.0, 1.0);
     let hx = rail.left() + HANDLE_D / 2.0 + t * (rail.width() - HANDLE_D);
     let hc = pos2(hx, cy);
-    painter.circle_filled(hc, HANDLE_D / 2.0 + 2.0, theme.card_inner_bg());
-    painter.circle_filled(hc, HANDLE_D / 2.0, theme.selected);
+    let active_rail = Rect::from_min_max(rail.left_top(), pos2(hx, rail.bottom()));
+    painter.rect_filled(active_rail, egui::CornerRadius::same(255), theme.selected);
+    // macOS 原生白色圆点把手：微阴影 + 白底 + 1px 细描边
+    painter.circle_filled(
+        hc,
+        HANDLE_D / 2.0 + 1.0,
+        egui::Color32::from_black_alpha(20),
+    );
+    painter.circle_filled(hc, HANDLE_D / 2.0, egui::Color32::WHITE);
+    painter.circle_stroke(
+        hc,
+        HANDLE_D / 2.0,
+        egui::Stroke::new(
+            1.0,
+            egui::Color32::from_black_alpha(if theme.dark { 90 } else { 45 }),
+        ),
+    );
 
     title_rect.union(px_label)
 }

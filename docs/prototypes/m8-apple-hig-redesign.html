@@ -1,0 +1,3042 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenPicasa · Apple HIG 重设计原型</title>
+<style>
+/* =====================================================================
+   Apple Human Interface Guidelines (HIG) Design Tokens & Base Components
+   源自 apple-ui/references/tokens.css，完整支持 Light / Dark 双主题
+   ===================================================================== */
+:root {
+  color-scheme: light dark;
+
+  /* Backgrounds & Surfaces (Light) */
+  --apple-bg-primary: #ffffff;
+  --apple-bg-secondary: #f5f5f7;
+  --apple-bg-tertiary: #fbfbfd;
+  --apple-bg-elevated: #ffffff;
+  --apple-bg-grouped: #f2f2f7;
+
+  /* Translucent Materials */
+  --apple-glass-bg: rgba(255, 255, 255, 0.72);
+  --apple-glass-sidebar: rgba(245, 245, 247, 0.78);
+  --apple-glass-border: rgba(255, 255, 255, 0.55);
+
+  /* Text Hierarchy */
+  --apple-label-primary: #1d1d1f;
+  --apple-label-secondary: rgba(29, 29, 31, 0.68);
+  --apple-label-tertiary: rgba(29, 29, 31, 0.45);
+  --apple-label-quaternary: rgba(29, 29, 31, 0.25);
+
+  /* System Fills & Separators */
+  --apple-fill-primary: rgba(120, 120, 128, 0.2);
+  --apple-fill-secondary: rgba(120, 120, 128, 0.16);
+  --apple-fill-tertiary: rgba(118, 118, 128, 0.12);
+  --apple-fill-quaternary: rgba(116, 116, 128, 0.08);
+  --apple-separator: rgba(60, 60, 67, 0.12);
+  --apple-separator-opaque: #d2d2d7;
+
+  /* Accent & Semantic Colors */
+  --apple-blue: #0071e3;
+  --apple-blue-hover: #0077ed;
+  --apple-blue-tint: rgba(0, 113, 227, 0.12);
+  --apple-green: #34c759;
+  --apple-orange: #ff9500;
+  --apple-red: #ff3b30;
+  --apple-indigo: #5856d6;
+  --apple-purple: #af52de;
+
+  /* Typography */
+  --apple-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+  --apple-font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+
+  /* Concentric Radii */
+  --apple-radius-xs: 6px;
+  --apple-radius-sm: 10px;
+  --apple-radius-md: 14px;
+  --apple-radius-lg: 20px;
+  --apple-radius-xl: 28px;
+  --apple-radius-pill: 9999px;
+
+  /* Ambient Shadows */
+  --apple-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 12px rgba(0, 0, 0, 0.04);
+  --apple-shadow-md: 0 4px 16px rgba(0, 0, 0, 0.06), 0 12px 32px rgba(0, 0, 0, 0.06);
+  --apple-shadow-lg: 0 12px 36px rgba(0, 0, 0, 0.10), 0 2px 8px rgba(0, 0, 0, 0.04);
+
+  /* Motion */
+  --apple-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --apple-ease-standard: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --apple-duration-fast: 180ms;
+  --apple-duration-normal: 260ms;
+
+  /* Prototype Stage */
+  --stage-bg: #e9e9ee;
+  --win-border: rgba(0, 0, 0, 0.12);
+  --scrim: rgba(0, 0, 0, 0.28);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --apple-bg-primary: #000000;
+    --apple-bg-secondary: #1c1c1e;
+    --apple-bg-tertiary: #2c2c2e;
+    --apple-bg-elevated: #1c1c1e;
+    --apple-bg-grouped: #000000;
+
+    --apple-glass-bg: rgba(28, 28, 30, 0.72);
+    --apple-glass-sidebar: rgba(28, 28, 30, 0.78);
+    --apple-glass-border: rgba(255, 255, 255, 0.12);
+
+    --apple-label-primary: #f5f5f7;
+    --apple-label-secondary: rgba(245, 245, 247, 0.68);
+    --apple-label-tertiary: rgba(245, 245, 247, 0.45);
+    --apple-label-quaternary: rgba(245, 245, 247, 0.25);
+
+    --apple-fill-primary: rgba(120, 120, 128, 0.36);
+    --apple-fill-secondary: rgba(120, 120, 128, 0.32);
+    --apple-fill-tertiary: rgba(118, 118, 128, 0.24);
+    --apple-fill-quaternary: rgba(116, 116, 128, 0.18);
+    --apple-separator: rgba(255, 255, 255, 0.12);
+    --apple-separator-opaque: #38383a;
+
+    --apple-blue: #0a84ff;
+    --apple-blue-hover: #409cff;
+    --apple-blue-tint: rgba(10, 132, 255, 0.18);
+    --apple-green: #30d158;
+    --apple-orange: #ff9f0a;
+    --apple-red: #ff453a;
+    --apple-indigo: #5e5ce6;
+    --apple-purple: #bf5af2;
+
+    --apple-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28), 0 4px 12px rgba(0, 0, 0, 0.2);
+    --apple-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.36), 0 2px 8px rgba(0, 0, 0, 0.2);
+    --apple-shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.5), 0 4px 12px rgba(0, 0, 0, 0.3);
+
+    --stage-bg: #0c0c0e;
+    --win-border: rgba(255, 255, 255, 0.14);
+    --scrim: rgba(0, 0, 0, 0.56);
+  }
+}
+
+[data-theme="dark"] {
+  --apple-bg-primary: #000000;
+  --apple-bg-secondary: #1c1c1e;
+  --apple-bg-tertiary: #2c2c2e;
+  --apple-bg-elevated: #1c1c1e;
+  --apple-bg-grouped: #000000;
+
+  --apple-glass-bg: rgba(28, 28, 30, 0.72);
+  --apple-glass-sidebar: rgba(28, 28, 30, 0.78);
+  --apple-glass-border: rgba(255, 255, 255, 0.12);
+
+  --apple-label-primary: #f5f5f7;
+  --apple-label-secondary: rgba(245, 245, 247, 0.68);
+  --apple-label-tertiary: rgba(245, 245, 247, 0.45);
+  --apple-label-quaternary: rgba(245, 245, 247, 0.25);
+
+  --apple-fill-primary: rgba(120, 120, 128, 0.36);
+  --apple-fill-secondary: rgba(120, 120, 128, 0.32);
+  --apple-fill-tertiary: rgba(118, 118, 128, 0.24);
+  --apple-fill-quaternary: rgba(116, 116, 128, 0.18);
+  --apple-separator: rgba(255, 255, 255, 0.12);
+  --apple-separator-opaque: #38383a;
+
+  --apple-blue: #0a84ff;
+  --apple-blue-hover: #409cff;
+  --apple-blue-tint: rgba(10, 132, 255, 0.18);
+  --apple-green: #30d158;
+  --apple-orange: #ff9f0a;
+  --apple-red: #ff453a;
+  --apple-indigo: #5e5ce6;
+  --apple-purple: #bf5af2;
+
+  --apple-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28), 0 4px 12px rgba(0, 0, 0, 0.2);
+  --apple-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.36), 0 2px 8px rgba(0, 0, 0, 0.2);
+  --apple-shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.5), 0 4px 12px rgba(0, 0, 0, 0.3);
+
+  --stage-bg: #0c0c0e;
+  --win-border: rgba(255, 255, 255, 0.14);
+  --scrim: rgba(0, 0, 0, 0.56);
+}
+
+/* =====================================================================
+   Base Rendering & Shared Apple Classes
+   ===================================================================== */
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  font-family: var(--apple-font-sans);
+  color: var(--apple-label-primary);
+  background: var(--stage-bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+button, input { font-family: inherit; }
+
+.tabular-nums { font-variant-numeric: tabular-nums; }
+.hidden { display: none !important; }
+
+/* Unified SF-Symbol-like icons */
+.sym {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sym-sm { width: 13px; height: 13px; stroke-width: 1.6; }
+.sym-lg { width: 18px; height: 18px; stroke-width: 1.55; }
+
+/* Frosted Glass Materials */
+.apple-glass {
+  background: var(--apple-glass-bg);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid var(--apple-glass-border);
+}
+.apple-glass-bar {
+  background: var(--apple-glass-bg);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border-bottom: 1px solid var(--apple-separator);
+}
+
+/* Buttons */
+.apple-btn-primary,
+.apple-btn-tinted,
+.apple-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-weight: 500;
+  font-size: 12.5px;
+  line-height: 1;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--apple-radius-pill);
+  border: 0;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--apple-duration-fast) var(--apple-ease-spring),
+              transform var(--apple-duration-fast) var(--apple-ease-spring),
+              opacity var(--apple-duration-fast) var(--apple-ease-standard);
+}
+.apple-btn-primary { background: var(--apple-blue); color: #fff; }
+.apple-btn-primary:hover:not(:disabled) { background: var(--apple-blue-hover); }
+.apple-btn-tinted { background: var(--apple-blue-tint); color: var(--apple-blue); }
+.apple-btn-tinted:hover:not(:disabled) { background: rgba(0, 113, 227, 0.18); }
+[data-theme="dark"] .apple-btn-tinted:hover:not(:disabled) { background: rgba(10, 132, 255, 0.26); }
+.apple-btn-secondary { background: var(--apple-fill-tertiary); color: var(--apple-label-primary); }
+.apple-btn-secondary:hover:not(:disabled) { background: var(--apple-fill-secondary); }
+.apple-btn-primary:active:not(:disabled),
+.apple-btn-tinted:active:not(:disabled),
+.apple-btn-secondary:active:not(:disabled) { transform: scale(0.98); }
+.apple-btn-primary:disabled,
+.apple-btn-tinted:disabled,
+.apple-btn-secondary:disabled { opacity: 0.42; cursor: not-allowed; }
+
+/* Toolbar icon button */
+.tb-icon-btn {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--apple-label-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  position: relative;
+  transition: background-color var(--apple-duration-fast) var(--apple-ease-spring),
+              color var(--apple-duration-fast) var(--apple-ease-standard),
+              transform var(--apple-duration-fast) var(--apple-ease-spring);
+}
+.tb-icon-btn:hover:not(:disabled) {
+  background: var(--apple-fill-tertiary);
+  color: var(--apple-label-primary);
+}
+.tb-icon-btn.is-active {
+  background: var(--apple-blue-tint);
+  color: var(--apple-blue);
+}
+.tb-icon-btn:active:not(:disabled) { transform: scale(0.96); }
+.tb-icon-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+/* Segmented Control (Concentric: outer 10px, padding 2px, inner 8px) */
+.apple-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: var(--apple-fill-tertiary);
+  border-radius: var(--apple-radius-sm);
+}
+.apple-segmented > button {
+  border: 0;
+  background: transparent;
+  color: var(--apple-label-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  height: 24px;
+  padding: 0 11px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all var(--apple-duration-fast) var(--apple-ease-spring);
+}
+.apple-segmented > button:hover { color: var(--apple-label-primary); }
+.apple-segmented > button.is-active {
+  background: var(--apple-bg-elevated);
+  color: var(--apple-label-primary);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1), 0 1px 1px rgba(0, 0, 0, 0.04);
+}
+[data-theme="dark"] .apple-segmented > button.is-active {
+  background: #3a3a3c;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+/* Search Input */
+.apple-search {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 196px;
+  transition: width var(--apple-duration-normal) var(--apple-ease-spring);
+}
+.apple-search .sym {
+  position: absolute;
+  left: 9px;
+  color: var(--apple-label-tertiary);
+  pointer-events: none;
+}
+.apple-search input {
+  width: 100%;
+  height: 28px;
+  padding: 0 24px 0 29px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: var(--apple-fill-tertiary);
+  color: var(--apple-label-primary);
+  font-size: 12.5px;
+  outline: none;
+  transition: background-color var(--apple-duration-fast) var(--apple-ease-standard),
+              border-color var(--apple-duration-fast) var(--apple-ease-standard),
+              box-shadow var(--apple-duration-fast) var(--apple-ease-standard);
+}
+.apple-search input::placeholder { color: var(--apple-label-tertiary); }
+.apple-search input:focus {
+  background: var(--apple-bg-elevated);
+  border-color: var(--apple-blue);
+  box-shadow: 0 0 0 3px var(--apple-blue-tint);
+}
+.apple-search .clear-btn {
+  position: absolute;
+  right: 6px;
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--apple-fill-primary);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+/* Inset Grouped List */
+.apple-inset-group {
+  background: var(--apple-bg-elevated);
+  border-radius: 12px;
+  border: 1px solid var(--apple-separator);
+  overflow: hidden;
+}
+.ig-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 11px 16px;
+  position: relative;
+}
+.ig-row + .ig-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 0;
+  height: 1px;
+  background: var(--apple-separator);
+}
+.ig-row strong { display: block; font-size: 13px; font-weight: 500; color: var(--apple-label-primary); }
+.ig-row small { display: block; font-size: 11.5px; color: var(--apple-label-secondary); margin-top: 2px; line-height: 1.4; }
+
+/* Semantic Badges */
+.apple-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: var(--apple-radius-pill);
+  background: var(--apple-fill-tertiary);
+  color: var(--apple-label-secondary);
+  white-space: nowrap;
+}
+.apple-badge.blue { background: var(--apple-blue-tint); color: var(--apple-blue); }
+.apple-badge.green { background: rgba(52, 199, 89, 0.14); color: #248a3d; }
+[data-theme="dark"] .apple-badge.green { color: var(--apple-green); }
+.apple-badge.orange { background: rgba(255, 149, 0, 0.14); color: #c93400; }
+[data-theme="dark"] .apple-badge.orange { color: var(--apple-orange); }
+.apple-badge.red { background: rgba(255, 59, 48, 0.14); color: #d70015; }
+[data-theme="dark"] .apple-badge.red { color: var(--apple-red); }
+.apple-badge .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+
+/* =====================================================================
+   原型评审控制条（窗口外部）
+   ===================================================================== */
+.deck-bar {
+  position: sticky;
+  top: 0;
+  z-index: 200;
+  height: 48px;
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: var(--apple-glass-bg);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border-bottom: 1px solid var(--apple-separator);
+}
+.deck-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+.deck-title span.tag {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--apple-label-secondary);
+  background: var(--apple-fill-tertiary);
+  padding: 2px 7px;
+  border-radius: var(--apple-radius-pill);
+  letter-spacing: 0;
+}
+.deck-controls {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Stage Canvas */
+.stage {
+  padding: 22px 20px 36px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+.stage-hint {
+  font-size: 11.5px;
+  color: var(--apple-label-tertiary);
+  letter-spacing: -0.005em;
+}
+
+/* =====================================================================
+   macOS Application Window Shell (Radius 16px)
+   ===================================================================== */
+.mac-win {
+  width: 100%;
+  max-width: 1280px;
+  height: 760px;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--win-border);
+  box-shadow: var(--apple-shadow-lg);
+  background: var(--apple-bg-primary);
+  display: flex;
+  position: relative;
+  transition: max-width var(--apple-duration-normal) var(--apple-ease-spring);
+}
+.mac-win.is-narrow { max-width: 920px; }
+
+/* Traffic lights (macOS desktop concept only) */
+.traffic-lights {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 12px;
+}
+.traffic-lights i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  display: block;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.14);
+}
+.traffic-lights i:nth-child(1) { background: #ff5f57; }
+.traffic-lights i:nth-child(2) { background: #febc2e; }
+.traffic-lights i:nth-child(3) { background: #28c840; }
+
+/* =====================================================================
+   Left Translucent Sidebar (236px)
+   ===================================================================== */
+.sidebar {
+  width: 236px;
+  flex: 0 0 236px;
+  background: var(--apple-glass-sidebar);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border-right: 1px solid var(--apple-separator);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  transition: width var(--apple-duration-normal) var(--apple-ease-spring),
+              flex-basis var(--apple-duration-normal) var(--apple-ease-spring),
+              opacity var(--apple-duration-fast) var(--apple-ease-standard);
+}
+.sidebar.is-collapsed {
+  width: 0;
+  flex-basis: 0;
+  overflow: hidden;
+  border-right-width: 0;
+  opacity: 0;
+}
+.sb-top {
+  height: 52px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 0 0 auto;
+}
+.sb-lib-title {
+  padding: 2px 16px 10px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sb-lib-title strong {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.sb-lib-title span {
+  font-size: 11px;
+  color: var(--apple-label-tertiary);
+}
+.sb-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 0 10px 10px;
+}
+.sb-group { margin-top: 12px; }
+.sb-group:first-child { margin-top: 0; }
+.sb-group-h {
+  height: 24px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--apple-label-tertiary);
+  letter-spacing: -0.005em;
+}
+.sb-plus {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--apple-label-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color var(--apple-duration-fast) var(--apple-ease-spring),
+              color var(--apple-duration-fast) var(--apple-ease-standard);
+}
+.sb-plus:hover { background: var(--apple-fill-tertiary); color: var(--apple-label-primary); }
+
+.sb-item {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--apple-label-primary);
+  font-size: 13px;
+  font-weight: 400;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color var(--apple-duration-fast) var(--apple-ease-spring);
+}
+.sb-item .sym { color: var(--apple-blue); }
+.sb-item .sym.star { color: var(--apple-orange); fill: var(--apple-orange); }
+.sb-item .sym.muted { color: var(--apple-label-secondary); }
+.sb-item:hover { background: var(--apple-fill-quaternary); }
+.sb-item.is-active {
+  background: var(--apple-fill-tertiary);
+  font-weight: 500;
+}
+.sb-item .cnt {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--apple-label-tertiary);
+}
+.sb-item .status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.sb-item .status-dot.ok { background: var(--apple-green); }
+.sb-item .status-dot.sync { background: var(--apple-blue); }
+.sb-cover {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  overflow: hidden;
+  flex: 0 0 auto;
+  border: 0.5px solid var(--apple-separator);
+}
+.sb-cover svg { width: 100%; height: 100%; display: block; }
+
+.sb-footer {
+  flex: 0 0 auto;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--apple-separator);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sb-status-pill {
+  width: 100%;
+  border: 0;
+  background: var(--apple-fill-quaternary);
+  border-radius: 9px;
+  padding: 7px 10px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  text-align: left;
+  color: var(--apple-label-primary);
+  transition: background-color var(--apple-duration-fast) var(--apple-ease-spring);
+}
+.sb-status-pill:hover { background: var(--apple-fill-tertiary); }
+.sb-status-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 500;
+}
+.sb-status-line span.sub {
+  font-weight: 400;
+  color: var(--apple-label-tertiary);
+}
+.mini-bar {
+  width: 100%;
+  height: 3px;
+  border-radius: 99px;
+  background: var(--apple-fill-secondary);
+  overflow: hidden;
+}
+.mini-bar > i {
+  display: block;
+  height: 100%;
+  width: 64%;
+  border-radius: 99px;
+  background: var(--apple-blue);
+  transition: width var(--apple-duration-normal) var(--apple-ease-spring);
+}
+
+/* =====================================================================
+   Main Column: Unified 52px Toolbar + Canvas + 32px Status Bar
+   ===================================================================== */
+.main-col {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--apple-bg-primary);
+  position: relative;
+}
+
+.win-toolbar {
+  height: 52px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  z-index: 20;
+}
+.tb-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.crumb-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.crumb-title {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: var(--apple-label-primary);
+}
+.crumb-link {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--apple-label-secondary);
+  cursor: pointer;
+}
+.crumb-link:hover { background: var(--apple-fill-tertiary); color: var(--apple-label-primary); }
+.crumb-sep { color: var(--apple-label-tertiary); font-size: 12px; }
+.crumb-count {
+  font-size: 12px;
+  color: var(--apple-label-tertiary);
+}
+.tb-center {
+  margin: 0 auto;
+  flex: 0 0 auto;
+}
+.tb-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.tb-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--apple-separator);
+  margin: 0 3px;
+}
+
+/* Narrow window responsive behavior */
+.mac-win.is-narrow .apple-search { width: 136px; }
+.mac-win.is-narrow .hide-narrow { display: none; }
+.mac-win.is-narrow .apple-segmented > button { padding: 0 8px; }
+.mac-win.is-narrow .apple-segmented > button .seg-lbl { display: none; }
+
+/* More popover menu */
+.popover-menu {
+  position: absolute;
+  top: 48px;
+  right: 12px;
+  width: 210px;
+  padding: 6px;
+  border-radius: 12px;
+  box-shadow: var(--apple-shadow-md);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.pop-item {
+  border: 0;
+  background: transparent;
+  color: var(--apple-label-primary);
+  font-size: 12.5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+.pop-item:hover { background: var(--apple-blue); color: #fff; }
+.pop-item:hover span.kbd { color: rgba(255, 255, 255, 0.85); }
+.pop-item span.kbd { font-size: 11px; color: var(--apple-label-tertiary); font-family: var(--apple-font-mono); }
+.pop-div { height: 1px; background: var(--apple-separator); margin: 4px 8px; }
+
+/* Body Split: Content + Right Inspector */
+.win-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  position: relative;
+}
+.canvas-col {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  background: var(--apple-bg-primary);
+}
+
+/* Shared Filter Chip Bar */
+.filter-bar {
+  height: 38px;
+  padding: 0 18px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border-bottom: 1px solid var(--apple-separator);
+  background: var(--apple-bg-tertiary);
+  flex: 0 0 auto;
+  font-size: 12px;
+}
+.filter-chip {
+  height: 24px;
+  padding: 0 4px 0 10px;
+  border-radius: var(--apple-radius-pill);
+  background: var(--apple-blue-tint);
+  color: var(--apple-blue);
+  font-size: 11.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.filter-chip button {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.filter-chip button:hover { background: rgba(0, 113, 227, 0.16); }
+.filter-meta {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--apple-label-tertiary);
+}
+.filter-clear {
+  border: 0;
+  background: transparent;
+  color: var(--apple-blue);
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 3px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.filter-clear:hover { background: var(--apple-blue-tint); }
+
+/* Scrollable Photo Area */
+.canvas-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 0 20px 88px;
+}
+.month-header {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  margin: 0 -20px 10px;
+  padding: 12px 20px 8px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  background: var(--apple-glass-bg);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+}
+.month-header h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--apple-label-primary);
+}
+.month-header span {
+  font-size: 12px;
+  color: var(--apple-label-tertiary);
+}
+
+/* Grid View */
+.photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--cell-px, 168px), 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.photo-tile {
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+  transition: transform var(--apple-duration-fast) var(--apple-ease-spring);
+}
+.photo-tile:active { transform: scale(0.98); }
+.photo-frame {
+  aspect-ratio: 4 / 3;
+  border-radius: 10px;
+  overflow: hidden;
+  position: relative;
+  background: var(--apple-bg-secondary);
+  box-shadow: 0 0 0 0.5px var(--apple-separator);
+  transition: box-shadow var(--apple-duration-fast) var(--apple-ease-spring);
+}
+.photo-frame svg { width: 100%; height: 100%; display: block; }
+.photo-tile.is-selected .photo-frame {
+  box-shadow: 0 0 0 2px var(--apple-bg-primary), 0 0 0 4px var(--apple-blue);
+}
+.photo-tile.is-cursor:not(.is-selected) .photo-frame {
+  box-shadow: 0 0 0 2px var(--apple-bg-primary), 0 0 0 3.5px var(--apple-label-tertiary);
+}
+.tile-check {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.36);
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity var(--apple-duration-fast) var(--apple-ease-standard),
+              background-color var(--apple-duration-fast) var(--apple-ease-standard);
+}
+.photo-tile:hover .tile-check,
+.photo-tile.is-selected .tile-check { opacity: 1; }
+.photo-tile.is-selected .tile-check {
+  background: var(--apple-blue);
+  border-color: var(--apple-blue);
+}
+.tile-badges {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  display: inline-flex;
+  gap: 4px;
+}
+.tile-pill {
+  height: 20px;
+  min-width: 20px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(8px);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.tile-pill.fav .sym { color: var(--apple-orange); fill: var(--apple-orange); }
+.tile-pill.flag .sym { color: #ff6961; fill: #ff6961; }
+.tile-meta {
+  margin-top: 6px;
+  padding: 0 2px;
+}
+.tile-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--apple-label-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tile-sub {
+  margin-top: 1px;
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--apple-label-tertiary);
+}
+.tile-stars { display: inline-flex; gap: 1px; color: var(--apple-orange); }
+
+/* Masonry View */
+.masonry-wrap {
+  column-count: 4;
+  column-gap: 12px;
+  margin-bottom: 18px;
+}
+.mac-win.is-narrow .masonry-wrap { column-count: 3; }
+.masonry-wrap .photo-tile { break-inside: avoid; margin-bottom: 14px; }
+.masonry-wrap .photo-frame { aspect-ratio: auto; }
+
+/* List View */
+.list-head, .list-row {
+  display: grid;
+  grid-template-columns: 28px 54px minmax(180px, 1fr) 72px 136px 76px 96px 38px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+}
+.mac-win.is-narrow .list-head,
+.mac-win.is-narrow .list-row {
+  grid-template-columns: 28px 54px minmax(130px, 1fr) 68px 128px 72px 38px;
+}
+.mac-win.is-narrow .col-dims { display: none; }
+.list-head {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  height: 32px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--apple-label-tertiary);
+  background: var(--apple-glass-bg);
+  backdrop-filter: blur(18px) saturate(180%);
+  border-bottom: 1px solid var(--apple-separator);
+}
+.list-row {
+  height: 54px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background-color var(--apple-duration-fast) var(--apple-ease-standard);
+}
+.list-row.is-compact { height: 40px; }
+.list-row:hover { background: var(--apple-fill-quaternary); }
+.list-row.is-selected { background: var(--apple-blue-tint); }
+.list-thumb {
+  width: 48px;
+  height: 34px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 0.5px solid var(--apple-separator);
+}
+.list-row.is-compact .list-thumb { width: 40px; height: 28px; }
+.list-thumb svg { width: 100%; height: 100%; display: block; }
+.list-name strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.list-name small {
+  display: block;
+  font-size: 10.5px;
+  color: var(--apple-label-tertiary);
+}
+.list-row.is-compact .list-name small { display: none; }
+
+/* Empty search state */
+.empty-msg {
+  padding: 64px 20px;
+  text-align: center;
+  color: var(--apple-label-secondary);
+}
+.empty-msg h4 { margin: 10px 0 4px; font-size: 15px; color: var(--apple-label-primary); }
+.empty-msg p { margin: 0 0 14px; font-size: 12.5px; }
+
+/* Floating Bulk Action Pill */
+.bulk-pill {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%) translateY(14px);
+  padding: 6px 8px 6px 14px;
+  border-radius: var(--apple-radius-pill);
+  box-shadow: var(--apple-shadow-md);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  z-index: 25;
+  opacity: 0;
+  pointer-events: none;
+  white-space: nowrap;
+  transition: opacity var(--apple-duration-fast) var(--apple-ease-spring),
+              transform var(--apple-duration-normal) var(--apple-ease-spring);
+}
+.bulk-pill.is-show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+  pointer-events: auto;
+}
+.bulk-pill .count {
+  font-size: 12px;
+  font-weight: 600;
+  margin-right: 6px;
+  color: var(--apple-label-primary);
+}
+.bulk-pill .count b { color: var(--apple-blue); }
+.bulk-action {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--apple-radius-pill);
+  background: transparent;
+  color: var(--apple-label-primary);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background-color var(--apple-duration-fast) var(--apple-ease-spring);
+}
+.bulk-action:hover { background: var(--apple-fill-tertiary); }
+.bulk-action.danger { color: var(--apple-red); }
+
+/* Right Inspector (280px) */
+.inspector {
+  width: 280px;
+  flex: 0 0 280px;
+  background: var(--apple-bg-secondary);
+  border-left: 1px solid var(--apple-separator);
+  padding: 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: width var(--apple-duration-normal) var(--apple-ease-spring),
+              flex-basis var(--apple-duration-normal) var(--apple-ease-spring),
+              padding var(--apple-duration-normal) var(--apple-ease-spring),
+              opacity var(--apple-duration-fast) var(--apple-ease-standard);
+}
+.inspector.is-hidden {
+  width: 0;
+  flex-basis: 0;
+  padding: 0;
+  border-left-width: 0;
+  overflow: hidden;
+  opacity: 0;
+}
+.insp-preview {
+  aspect-ratio: 4 / 3;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 0.5px solid var(--apple-separator);
+  background: var(--apple-bg-tertiary);
+}
+.insp-preview svg { width: 100%; height: 100%; display: block; }
+.insp-title {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.insp-title strong {
+  font-size: 13px;
+  font-weight: 600;
+  word-break: break-all;
+  letter-spacing: -0.015em;
+}
+.insp-title small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--apple-label-secondary);
+}
+.insp-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.expo-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.expo-cell {
+  background: var(--apple-bg-elevated);
+  border: 1px solid var(--apple-separator);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.expo-cell b { display: block; font-size: 13px; font-weight: 600; letter-spacing: -0.01em; }
+.expo-cell span { display: block; font-size: 10.5px; color: var(--apple-label-tertiary); margin-top: 1px; }
+.insp-kv {
+  margin: 0;
+  padding: 4px 12px;
+}
+.insp-kv-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 0;
+  font-size: 11.5px;
+  border-bottom: 1px solid var(--apple-separator);
+}
+.insp-kv-row:last-child { border-bottom: 0; }
+.insp-kv-row dt { color: var(--apple-label-tertiary); flex: 0 0 auto; }
+.insp-kv-row dd {
+  margin: 0;
+  color: var(--apple-label-primary);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.histo-card {
+  background: var(--apple-bg-elevated);
+  border: 1px solid var(--apple-separator);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.histo-card h4 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--apple-label-tertiary);
+}
+
+/* Bottom 32px Status Bar */
+.win-status {
+  height: 32px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--apple-separator);
+  font-size: 11.5px;
+  color: var(--apple-label-secondary);
+  flex: 0 0 auto;
+}
+.status-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.status-left b { color: var(--apple-label-primary); font-weight: 600; }
+.status-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+.apple-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 112px;
+  height: 3px;
+  border-radius: 99px;
+  background: var(--apple-fill-secondary);
+  outline: none;
+  cursor: pointer;
+}
+.apple-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  cursor: pointer;
+}
+
+/* =====================================================================
+   Screen 2: Darkroom Viewer
+   ===================================================================== */
+.viewer-screen {
+  position: absolute;
+  inset: 0;
+  background: #000000;
+  color: #f5f5f7;
+  display: flex;
+  flex-direction: column;
+  z-index: 40;
+}
+.viewer-top {
+  height: 48px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(20, 20, 22, 0.78);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  transition: height var(--apple-duration-fast) var(--apple-ease-spring),
+              opacity var(--apple-duration-fast) var(--apple-ease-standard);
+}
+.viewer-screen.is-clean .viewer-top,
+.viewer-screen.is-clean .viewer-caption,
+.viewer-screen.is-clean .viewer-film,
+.viewer-screen.is-clean .viewer-status {
+  height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  opacity: 0;
+  overflow: hidden;
+  border: 0;
+}
+.v-btn {
+  height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(245, 245, 247, 0.85);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background-color var(--apple-duration-fast) var(--apple-ease-spring);
+}
+.v-btn:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.v-btn.is-active { background: rgba(10, 132, 255, 0.25); color: #409cff; }
+.v-top-filename {
+  margin-left: auto;
+  margin-right: 8px;
+  font-size: 12px;
+  color: rgba(245, 245, 247, 0.65);
+  max-width: 280px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.viewer-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+.viewer-stage {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.viewer-canvas {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px 28px;
+  position: relative;
+}
+.viewer-photo {
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 4px;
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+  transition: transform var(--apple-duration-normal) var(--apple-ease-spring);
+}
+.viewer-photo svg { width: 100%; height: 100%; display: block; }
+.viewer-zoom-pill {
+  position: absolute;
+  right: 18px;
+  bottom: 16px;
+  height: 32px;
+  padding: 0 6px;
+  border-radius: var(--apple-radius-pill);
+  background: rgba(28, 28, 30, 0.78);
+  backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 11.5px;
+  color: #f5f5f7;
+}
+.viewer-zoom-pill button {
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--apple-radius-pill);
+  background: transparent;
+  color: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.viewer-zoom-pill button:hover { background: rgba(255, 255, 255, 0.14); }
+.viewer-clean-badge {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  border-radius: var(--apple-radius-pill);
+  background: rgba(28, 28, 30, 0.8);
+  backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 11.5px;
+  color: rgba(245, 245, 247, 0.9);
+  display: none;
+}
+.viewer-screen.is-clean .viewer-clean-badge { display: block; }
+
+.viewer-caption {
+  height: 42px;
+  padding: 0 20px;
+  background: rgba(18, 18, 20, 0.92);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: rgba(245, 245, 247, 0.86);
+  flex: 0 0 auto;
+  transition: height var(--apple-duration-fast) var(--apple-ease-spring),
+              opacity var(--apple-duration-fast) var(--apple-ease-standard);
+}
+.viewer-caption.is-hidden { height: 0; overflow: hidden; opacity: 0; border: 0; }
+.viewer-film {
+  height: 68px;
+  padding: 9px 16px;
+  background: #0d0d0f;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  overflow-x: auto;
+  flex: 0 0 auto;
+  transition: height var(--apple-duration-fast) var(--apple-ease-spring),
+              padding var(--apple-duration-fast) var(--apple-ease-spring),
+              opacity var(--apple-duration-fast) var(--apple-ease-standard);
+}
+.viewer-film.is-hidden { height: 0; padding-top: 0; padding-bottom: 0; overflow: hidden; opacity: 0; border: 0; }
+.film-thumb {
+  width: 64px;
+  height: 46px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 2px solid transparent;
+  opacity: 0.52;
+  cursor: pointer;
+  flex: 0 0 auto;
+  transition: opacity var(--apple-duration-fast) var(--apple-ease-standard),
+              border-color var(--apple-duration-fast) var(--apple-ease-standard);
+}
+.film-thumb:hover { opacity: 0.88; }
+.film-thumb.is-active { opacity: 1; border-color: #0a84ff; }
+.film-thumb svg { width: 100%; height: 100%; display: block; }
+
+.viewer-info {
+  width: 288px;
+  flex: 0 0 288px;
+  background: #1c1c1e;
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.viewer-info.is-hidden { display: none; }
+.viewer-info .expo-cell { background: #2c2c2e; border-color: rgba(255, 255, 255, 0.08); }
+.viewer-info .expo-cell span { color: rgba(245, 245, 247, 0.5); }
+.viewer-info .apple-inset-group { background: #2c2c2e; border-color: rgba(255, 255, 255, 0.08); }
+.viewer-info .insp-kv-row { border-bottom-color: rgba(255, 255, 255, 0.08); }
+.viewer-info .insp-kv-row dt { color: rgba(245, 245, 247, 0.5); }
+.viewer-info .insp-kv-row dd { color: #f5f5f7; }
+.viewer-info .histo-card { background: #2c2c2e; border-color: rgba(255, 255, 255, 0.08); }
+.viewer-status {
+  height: 26px;
+  padding: 0 16px;
+  background: #141416;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: rgba(245, 245, 247, 0.58);
+  flex: 0 0 auto;
+}
+
+/* =====================================================================
+   Screen 3: Non-destructive Editor
+   ===================================================================== */
+.editor-screen {
+  position: absolute;
+  inset: 0;
+  background: #000000;
+  color: #f5f5f7;
+  display: flex;
+  flex-direction: column;
+  z-index: 42;
+}
+.editor-top {
+  height: 52px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(28, 28, 30, 0.8);
+  backdrop-filter: blur(20px) saturate(180%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+.editor-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+.editor-canvas {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 26px;
+  position: relative;
+}
+.editor-photo {
+  height: 100%;
+  max-width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
+}
+.editor-photo svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  transition: filter 120ms linear;
+}
+.editor-compare-pill {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 30px;
+  padding: 0 14px;
+  border-radius: var(--apple-radius-pill);
+  background: rgba(28, 28, 30, 0.82);
+  backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f5f5f7;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.editor-compare-pill.is-active { background: #0a84ff; border-color: #0a84ff; }
+.editor-panel {
+  width: 288px;
+  flex: 0 0 288px;
+  background: #1c1c1e;
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+}
+.editor-panel .apple-segmented { width: 100%; background: rgba(118, 118, 128, 0.24); }
+.editor-panel .apple-segmented > button { flex: 1; justify-content: center; color: rgba(245, 245, 247, 0.65); }
+.editor-panel .apple-segmented > button.is-active { background: #3a3a3c; color: #fff; }
+.adj-group { display: flex; flex-direction: column; gap: 14px; }
+.adj-row label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  margin-bottom: 6px;
+  color: rgba(245, 245, 247, 0.88);
+}
+.adj-row label span { color: rgba(245, 245, 247, 0.55); font-family: var(--apple-font-mono); font-size: 11px; }
+.adj-row input[type="range"] { width: 100%; }
+.fx-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+.fx-tile {
+  border: 2px solid transparent;
+  background: #2c2c2e;
+  border-radius: 10px;
+  padding: 4px;
+  cursor: pointer;
+  color: #f5f5f7;
+  text-align: center;
+  transition: border-color var(--apple-duration-fast) var(--apple-ease-spring),
+              transform var(--apple-duration-fast) var(--apple-ease-spring);
+}
+.fx-tile:active { transform: scale(0.97); }
+.fx-tile.is-active { border-color: #0a84ff; }
+.fx-tile .fx-img {
+  aspect-ratio: 4 / 3;
+  border-radius: 6px;
+  overflow: hidden;
+  margin-bottom: 4px;
+}
+.fx-tile .fx-img svg { width: 100%; height: 100%; display: block; }
+.fx-tile span { font-size: 11px; color: rgba(245, 245, 247, 0.82); }
+
+/* =====================================================================
+   macOS Sheets: Index Manager & Settings (Outer 20px, Inner 12px)
+   ===================================================================== */
+.sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  z-index: 80;
+}
+.sheet-card {
+  width: 100%;
+  max-width: 820px;
+  max-height: 640px;
+  background: var(--apple-bg-secondary);
+  border-radius: var(--apple-radius-lg);
+  border: 1px solid var(--apple-separator);
+  box-shadow: var(--apple-shadow-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sheet-card.is-settings { max-width: 680px; }
+.sheet-head {
+  padding: 18px 22px 14px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--apple-separator);
+  background: var(--apple-bg-elevated);
+}
+.sheet-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.sheet-head p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--apple-label-secondary);
+}
+.sheet-close {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--apple-fill-tertiary);
+  color: var(--apple-label-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.sheet-close:hover { background: var(--apple-fill-secondary); color: var(--apple-label-primary); }
+.sheet-toolbar {
+  padding: 12px 22px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--apple-separator);
+  background: var(--apple-bg-elevated);
+}
+.sheet-notice {
+  margin: 12px 22px 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--apple-blue-tint);
+  color: var(--apple-blue);
+  font-size: 12px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sheet-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 16px 22px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sheet-foot {
+  padding: 10px 22px;
+  border-top: 1px solid var(--apple-separator);
+  background: var(--apple-bg-elevated);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--apple-label-secondary);
+}
+
+/* Progress Card inside Index Manager */
+.live-prog-card {
+  background: var(--apple-bg-elevated);
+  border: 1px solid var(--apple-separator);
+  border-radius: 12px;
+  padding: 13px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: var(--apple-shadow-sm);
+}
+.live-prog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+}
+.live-prog-head strong { font-weight: 600; }
+.live-prog-head span { color: var(--apple-label-secondary); font-size: 11.5px; }
+.prog-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--apple-fill-tertiary);
+  overflow: hidden;
+}
+.prog-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--apple-blue);
+  transition: width 240ms var(--apple-ease-spring);
+}
+
+/* Sources Table */
+.idx-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.idx-table th {
+  text-align: left;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--apple-label-tertiary);
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--apple-separator);
+}
+.idx-table td {
+  padding: 11px 12px;
+  font-size: 12.5px;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--apple-separator);
+}
+.idx-table tr:last-child td { border-bottom: 0; }
+.src-cell { display: flex; align-items: center; gap: 10px; }
+.src-ico {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--apple-fill-tertiary);
+  color: var(--apple-blue);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+.src-cell strong { display: block; font-size: 12.5px; font-weight: 500; }
+.src-cell small { display: block; font-size: 10.5px; color: var(--apple-label-tertiary); }
+.plain-link {
+  border: 0;
+  background: transparent;
+  color: var(--apple-blue);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 7px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.plain-link:hover { background: var(--apple-blue-tint); }
+.plain-link.danger { color: var(--apple-red); }
+.plain-link.danger:hover { background: rgba(255, 59, 48, 0.12); }
+
+.sec-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--apple-label-tertiary);
+  padding: 0 4px;
+  margin-bottom: -6px;
+}
+
+/* Toast Notification */
+.toast {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  padding: 9px 14px;
+  border-radius: var(--apple-radius-pill);
+  box-shadow: var(--apple-shadow-md);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--apple-label-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 300;
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
+  transition: opacity var(--apple-duration-fast) var(--apple-ease-spring),
+              transform var(--apple-duration-normal) var(--apple-ease-spring);
+}
+.toast.is-show { opacity: 1; transform: translateY(0); }
+.toast i { width: 7px; height: 7px; border-radius: 50%; background: var(--apple-green); }
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+</style>
+</head>
+<body>
+
+<!-- 原型外层评审控制栏 -->
+<header class="deck-bar">
+  <div class="deck-title">
+    <svg class="sym" viewBox="0 0 24 24" style="color:var(--apple-blue)"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+    <span>OpenPicasa</span>
+    <span class="tag">Apple HIG 重设计原型</span>
+  </div>
+
+  <div class="apple-segmented" role="tablist" aria-label="切换屏幕">
+    <button class="is-active" data-screen="library">图库</button>
+    <button data-screen="viewer">暗房查看器</button>
+    <button data-screen="editor">编辑台</button>
+    <button data-screen="index">索引管理</button>
+    <button data-screen="settings">偏好设置</button>
+  </div>
+
+  <div class="deck-controls">
+    <div class="apple-segmented" role="group" aria-label="窗口宽度">
+      <button class="is-active" data-width="wide">1280px</button>
+      <button data-width="narrow">920px</button>
+    </div>
+    <div class="apple-segmented" role="group" aria-label="外观">
+      <button class="is-active" data-theme-pick="light">浅色</button>
+      <button data-theme-pick="dark">深色</button>
+    </div>
+  </div>
+</header>
+
+<main class="stage">
+  <!-- macOS 应用窗口 -->
+  <section class="mac-win" id="mac-win">
+
+    <!-- 左侧毛玻璃侧边栏 -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sb-top">
+        <span class="traffic-lights" aria-hidden="true"><i></i><i></i><i></i></span>
+      </div>
+      <div class="sb-lib-title">
+        <strong>本机图库</strong>
+        <span class="tabular-nums">275,648 张</span>
+      </div>
+
+      <div class="sb-scroll">
+        <div class="sb-group">
+          <div class="sb-group-h"><span>图库</span></div>
+          <button class="sb-item is-active" data-sb="all">
+            <svg class="sym" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+            所有照片<span class="cnt tabular-nums">275,648</span>
+          </button>
+          <button class="sb-item" data-sb="recent">
+            <svg class="sym" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            最近更改<span class="cnt tabular-nums">1,500</span>
+          </button>
+          <button class="sb-item" data-sb="fav">
+            <svg class="sym star" viewBox="0 0 24 24"><polygon points="12 2.5 15.1 8.8 22 9.8 17 14.6 18.2 21.5 12 18.2 5.8 21.5 7 14.6 2 9.8 8.9 8.8 12 2.5"/></svg>
+            已收藏<span class="cnt tabular-nums" id="sb-fav-count">3</span>
+          </button>
+        </div>
+
+        <div class="sb-group">
+          <div class="sb-group-h"><span>时间</span></div>
+          <button class="sb-item" data-sb="y2026"><svg class="sym muted" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4M16 2v4M3 9.5h18"/></svg>2026 年<span class="cnt tabular-nums">84,120</span></button>
+          <button class="sb-item" data-sb="y2025"><svg class="sym muted" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4M16 2v4M3 9.5h18"/></svg>2025 年<span class="cnt tabular-nums">142,308</span></button>
+          <button class="sb-item" data-sb="y2024"><svg class="sym muted" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4M16 2v4M3 9.5h18"/></svg>2024 年<span class="cnt tabular-nums">49,220</span></button>
+        </div>
+
+        <div class="sb-group">
+          <div class="sb-group-h">
+            <span>相册</span>
+            <button class="sb-plus" data-toast="新建相册" title="新建相册"><svg class="sym sym-sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+          </div>
+          <div id="sb-albums"></div>
+        </div>
+
+        <div class="sb-group">
+          <div class="sb-group-h">
+            <span>标签</span>
+            <button class="sb-plus" data-toast="新建标签" title="新建标签"><svg class="sym sym-sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+          </div>
+          <button class="sb-item" data-sb="tag-kyoto"><svg class="sym muted" viewBox="0 0 24 24"><path d="M12 2H2v10l9.3 9.3a2 2 0 0 0 2.8 0l7.2-7.2a2 2 0 0 0 0-2.8L12 2Z"/><circle cx="7.5" cy="7.5" r="1"/></svg>旅行<span class="cnt tabular-nums">1,284</span></button>
+          <button class="sb-item" data-sb="tag-night"><svg class="sym muted" viewBox="0 0 24 24"><path d="M12 2H2v10l9.3 9.3a2 2 0 0 0 2.8 0l7.2-7.2a2 2 0 0 0 0-2.8L12 2Z"/><circle cx="7.5" cy="7.5" r="1"/></svg>夜景<span class="cnt tabular-nums">412</span></button>
+        </div>
+
+        <div class="sb-group">
+          <div class="sb-group-h">
+            <span>文件夹</span>
+            <button class="sb-plus" data-toast="打开系统目录选择器（添加文件夹）" title="添加文件夹"><svg class="sym sym-sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+          </div>
+          <button class="sb-item" data-sb="folder-kyoto">
+            <svg class="sym" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.6-.9l-.8-1.2A2 2 0 0 0 8 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+            Kyoto<span class="status-dot sync" title="正在后台索引"></span><span class="cnt tabular-nums">14,200</span>
+          </button>
+          <button class="sb-item" data-sb="folder-archive">
+            <svg class="sym muted" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.6-.9l-.8-1.2A2 2 0 0 0 8 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+            Archive<span class="status-dot ok" title="实时监视中"></span><span class="cnt tabular-nums">261,448</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="sb-footer">
+        <button class="sb-item" style="height:28px" data-toast="展开照片托盘（2 张暂存）">
+          <svg class="sym muted" viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.4 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.4-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.8 1.1z"/></svg>
+          照片托盘<span class="cnt tabular-nums">2</span>
+        </button>
+        <button class="sb-status-pill" id="sb-open-index">
+          <div class="sb-status-line">
+            <span id="sb-prog-title">正在索引 Kyoto</span>
+            <span class="sub tabular-nums" id="sb-prog-pct">64%</span>
+          </div>
+          <div class="mini-bar"><i id="sb-prog-fill"></i></div>
+        </button>
+      </div>
+    </aside>
+
+    <!-- 主内容列 -->
+    <div class="main-col">
+      <!-- 统一单行 52px 毛玻璃顶栏 -->
+      <div class="win-toolbar apple-glass-bar">
+        <div class="tb-left">
+          <button class="tb-icon-btn" id="btn-sidebar" title="显示或隐藏侧边栏">
+            <svg class="sym" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
+          </button>
+          <div class="crumb-wrap" id="crumb-wrap"></div>
+        </div>
+
+        <div class="tb-center">
+          <div class="apple-segmented" role="group" aria-label="视图模式">
+            <button class="is-active" data-view="grid" title="方格">
+              <svg class="sym sym-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+              <span class="seg-lbl">方格</span>
+            </button>
+            <button data-view="masonry" title="纵向瀑布流">
+              <svg class="sym sym-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="10" rx="1.5"/><rect x="14" y="3" width="7" height="6" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/></svg>
+              <span class="seg-lbl">瀑布</span>
+            </button>
+            <button data-view="list" title="照片列表">
+              <svg class="sym sym-sm" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
+              <span class="seg-lbl">列表</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="tb-right">
+          <button class="tb-icon-btn hide-narrow" id="tb-fav" title="收藏 / 取消收藏">
+            <svg class="sym" viewBox="0 0 24 24"><path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7Z"/></svg>
+          </button>
+          <button class="tb-icon-btn hide-narrow" id="tb-edit" title="编辑照片">
+            <svg class="sym" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
+          </button>
+          <button class="tb-icon-btn hide-narrow" data-toast="开始幻灯片播放" title="幻灯片">
+            <svg class="sym" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2.5"/><path d="m10 8 4 2-4 2V8ZM8 20h8M12 16v4"/></svg>
+          </button>
+          <span class="tb-sep hide-narrow"></span>
+          <button class="apple-btn-tinted" data-toast="打开系统目录选择器（添加文件夹）">
+            <svg class="sym sym-sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            <span class="hide-narrow">添加文件夹</span>
+          </button>
+          <label class="apple-search">
+            <svg class="sym sym-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="search-input" type="text" placeholder="搜索照片…">
+            <button class="clear-btn hidden" id="search-clear" title="清除搜索"><svg class="sym" style="width:10px;height:10px;stroke-width:2.5" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          </label>
+          <button class="tb-icon-btn is-active" id="btn-filter" title="切换筛选条">
+            <svg class="sym" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+          </button>
+          <button class="tb-icon-btn is-active" id="btn-inspector" title="检查器 (I)">
+            <svg class="sym" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+          </button>
+          <button class="tb-icon-btn" id="btn-more" title="更多操作">
+            <svg class="sym" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="19" cy="12" r="1.2" fill="currentColor"/></svg>
+          </button>
+        </div>
+
+        <!-- 更多菜单 -->
+        <div class="popover-menu apple-glass hidden" id="more-menu">
+          <button class="pop-item" id="menu-open-index">索引管理…<span class="kbd">来源/维护</span></button>
+          <button class="pop-item" id="menu-open-settings">偏好设置…<span class="kbd">⌘,</span></button>
+          <div class="pop-div"></div>
+          <button class="pop-item" data-toast="已切换：包含子文件夹">包含子文件夹<span class="kbd">⌘⇧R</span></button>
+          <button class="pop-item" id="menu-open-viewer">在暗房查看器打开<span class="kbd">Enter</span></button>
+          <button class="pop-item" data-toast="提示：照片原文件永不写入">关于 OpenPicasa<span class="kbd">v0.7.2</span></button>
+        </div>
+      </div>
+
+      <!-- 内容工作区 + 检查器 -->
+      <div class="win-body">
+        <div class="canvas-col">
+          <!-- 三视图共用筛选 Chip 条 -->
+          <div class="filter-bar" id="filter-bar">
+            <span style="color:var(--apple-label-tertiary);font-weight:500">筛选</span>
+            <div id="filter-chips" style="display:inline-flex;gap:6px;flex-wrap:wrap"></div>
+            <span class="filter-meta tabular-nums" id="filter-meta"></span>
+            <button class="filter-clear" id="btn-filter-clear">清除全部</button>
+          </div>
+
+          <!-- 可滚动照片画布 -->
+          <div class="canvas-scroll" id="canvas-scroll"></div>
+
+          <!-- 多选浮动毛玻璃操作栏 -->
+          <div class="bulk-pill apple-glass" id="bulk-pill">
+            <span class="count tabular-nums">已选 <b id="bulk-count">2</b> 张</span>
+            <button class="bulk-action" id="bulk-fav"><svg class="sym sym-sm" viewBox="0 0 24 24"><path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7Z"/></svg>收藏</button>
+            <button class="bulk-action" data-toast="打开批量标签浮层"><svg class="sym sym-sm" viewBox="0 0 24 24"><path d="M12 2H2v10l9.3 9.3a2 2 0 0 0 2.8 0l7.2-7.2a2 2 0 0 0 0-2.8L12 2Z"/></svg>标签</button>
+            <button class="bulk-action" data-toast="加入相册"><svg class="sym sym-sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>相册</button>
+            <button class="bulk-action" data-toast="已加入照片托盘">托盘</button>
+            <button class="bulk-action" id="bulk-edit">编辑</button>
+            <button class="bulk-action danger" data-toast="确认移到废纸篓？">移到废纸篓</button>
+            <button class="tb-icon-btn" id="bulk-clear" style="width:24px;height:24px" title="取消选择">
+              <svg class="sym sym-sm" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- 可折叠右侧 Inspector 检查器 -->
+        <aside class="inspector" id="inspector"></aside>
+      </div>
+
+      <!-- 底部 32px 毛玻璃状态栏 -->
+      <footer class="win-status apple-glass">
+        <div class="status-left tabular-nums" id="status-left"></div>
+        <div class="status-right">
+          <div id="zoom-wrap" style="display:inline-flex;align-items:center;gap:8px">
+            <span style="color:var(--apple-label-tertiary)">缩略图</span>
+            <input type="range" class="apple-slider" id="zoom-slider" min="110" max="260" step="2" value="168">
+            <span class="tabular-nums" id="zoom-readout" style="width:30px;text-align:right">168</span>
+          </div>
+          <div class="apple-segmented hidden" id="density-wrap" role="group" aria-label="列表密度">
+            <button class="is-active" data-density="std">标准</button>
+            <button data-density="cmp">紧凑</button>
+          </div>
+        </div>
+      </footer>
+    </div>
+
+    <!-- ===================== Screen 2: 沉浸暗房查看器 ===================== -->
+    <div class="viewer-screen hidden" id="viewer-screen">
+      <div class="viewer-top">
+        <button class="v-btn" id="v-back">
+          <svg class="sym sym-sm" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>返回图库
+        </button>
+        <button class="v-btn" id="v-fav" title="收藏">
+          <svg class="sym sym-sm" viewBox="0 0 24 24"><path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7Z"/></svg>收藏
+        </button>
+        <button class="v-btn" data-toast="已在 Finder 中定位原文件">位置</button>
+        <button class="v-btn" data-toast="切换并排比较模式">比较</button>
+        <button class="v-btn" id="v-edit-jump">编辑</button>
+        <span class="v-top-filename" id="v-top-name"></span>
+        <button class="v-btn" id="v-cap-mode" title="切换说明条有无">有说明</button>
+        <button class="v-btn is-active" id="v-toggle-film" title="胶片条 (F)">胶片条</button>
+        <button class="v-btn" id="v-toggle-clean" title="纯净模式 (Tab)">纯净</button>
+        <button class="v-btn is-active" id="v-toggle-info" title="信息栏 (I)">
+          <svg class="sym sym-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+        </button>
+      </div>
+
+      <div class="viewer-body">
+        <div class="viewer-stage">
+          <div class="viewer-canvas">
+            <span class="viewer-clean-badge">纯净看图模式 · 按 Tab 或点击任意位置恢复</span>
+            <div class="viewer-photo" id="v-photo"></div>
+            <div class="viewer-zoom-pill tabular-nums">
+              <button id="v-zoom-fit">适合</button>
+              <span style="opacity:0.25">|</span>
+              <button id="v-zoom-out">−</button>
+              <span id="v-zoom-val" style="min-width:40px;text-align:center">100%</span>
+              <button id="v-zoom-in">+</button>
+            </div>
+          </div>
+          <div class="viewer-caption" id="v-caption"></div>
+          <div class="viewer-film" id="v-film"></div>
+        </div>
+
+        <aside class="viewer-info" id="v-info"></aside>
+      </div>
+
+      <div class="viewer-status tabular-nums">
+        <span id="v-status-left"></span>
+        <span id="v-status-ratio"></span>
+      </div>
+    </div>
+
+    <!-- ===================== Screen 3: 非破坏性编辑台 ===================== -->
+    <div class="editor-screen hidden" id="editor-screen">
+      <div class="editor-top">
+        <button class="v-btn" id="e-back">
+          <svg class="sym sym-sm" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>返回
+        </button>
+        <strong style="font-size:13.5px;font-weight:600;letter-spacing:-0.015em" id="e-filename">KYOTO_20261205_0142.JPG</strong>
+        <span class="apple-badge blue">非破坏性编辑 · 原图不改动</span>
+        <div style="margin-left:auto;display:inline-flex;align-items:center;gap:6px">
+          <button class="v-btn" id="e-undo" title="撤销"><svg class="sym sym-sm" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+          <button class="v-btn" id="e-reset">复位</button>
+          <button class="apple-btn-primary" data-toast="已另存为副本（原文件未被修改）">另存副本</button>
+        </div>
+      </div>
+      <div class="editor-body">
+        <div class="editor-canvas">
+          <div class="editor-photo" id="e-photo"></div>
+          <button class="editor-compare-pill" id="e-compare">对比原图</button>
+        </div>
+        <aside class="editor-panel">
+          <div class="apple-segmented" role="tablist">
+            <button class="is-active" data-etab="basic">基础</button>
+            <button data-etab="fine">微调</button>
+            <button data-etab="fx">滤镜</button>
+          </div>
+          <div id="e-panel-body"></div>
+        </aside>
+      </div>
+    </div>
+
+    <!-- ===================== Sheet: 索引管理 ===================== -->
+    <div class="sheet-backdrop hidden" id="sheet-index">
+      <div class="sheet-card" role="dialog" aria-label="索引管理">
+        <div class="sheet-head">
+          <div>
+            <h2>索引管理</h2>
+            <p>管理关注文件夹的索引、实时进度与存储维护。所有照片原文件绝不写入。</p>
+          </div>
+          <button class="sheet-close" data-close-sheet title="关闭">
+            <svg class="sym sym-sm" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div class="sheet-toolbar">
+          <button class="apple-btn-primary" data-toast="打开系统目录选择器（添加文件夹）">
+            <svg class="sym sym-sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>添加文件夹
+          </button>
+          <button class="apple-btn-secondary" data-toast="打开索引包导入器">导入索引…</button>
+          <button class="apple-btn-secondary" data-toast="正在导出索引包">导出索引…</button>
+          <div class="apple-segmented" style="margin-left:auto" role="tablist">
+            <button class="is-active" data-itab="sources">来源</button>
+            <button data-itab="activity">活动</button>
+            <button data-itab="maint">维护</button>
+          </div>
+        </div>
+        <div class="sheet-notice hidden" id="idx-notice">
+          <svg class="sym sym-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>
+          <span id="idx-notice-text"></span>
+        </div>
+        <div class="sheet-body" id="idx-body"></div>
+        <div class="sheet-foot tabular-nums">
+          <span>共 2 个来源 · 已索引 275,648 张 · 库占用 11.0 GB</span>
+          <span style="color:var(--apple-label-tertiary)">关闭文件夹不删照片；删除索引仅清记录</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================== Sheet: 偏好设置 ===================== -->
+    <div class="sheet-backdrop hidden" id="sheet-settings">
+      <div class="sheet-card is-settings" role="dialog" aria-label="偏好设置">
+        <div class="sheet-head">
+          <div>
+            <h2>偏好设置</h2>
+            <p>更改即时生效，随本机图库一起保存。</p>
+          </div>
+          <button class="sheet-close" data-close-sheet title="关闭">
+            <svg class="sym sym-sm" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div class="sheet-body">
+          <div class="sec-label">外观与交互</div>
+          <div class="apple-inset-group">
+            <div class="ig-row">
+              <div><strong>主题外观</strong><small>浅色与深色均遵循 Apple 系统语义色板</small></div>
+              <div class="apple-segmented">
+                <button data-theme-pick="light" class="is-active">浅色</button>
+                <button data-theme-pick="dark">深色</button>
+              </div>
+            </div>
+            <div class="ig-row">
+              <div><strong>查看器滚轮</strong><small>触控板双指或鼠标滚轮在暗房查看器中的行为</small></div>
+              <div class="apple-segmented" id="set-wheel-seg">
+                <button class="is-active">缩放</button>
+                <button>翻页</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="sec-label">图库与索引</div>
+          <div class="apple-inset-group">
+            <div class="ig-row">
+              <div><strong>关注文件夹</strong><small>新添加目录立即后台索引；照片目录零写入</small></div>
+              <button class="apple-btn-tinted" data-toast="打开系统目录选择器（添加文件夹）">添加文件夹…</button>
+            </div>
+            <div class="ig-row">
+              <div><strong>索引管理</strong><small>来源与实时进度、活动与失败排查、排除规则与存储维护</small></div>
+              <button class="apple-btn-secondary" id="set-open-index">打开索引管理</button>
+            </div>
+          </div>
+
+          <div class="sec-label">性能与关于</div>
+          <div class="apple-inset-group">
+            <div class="ig-row">
+              <div><strong>后台缩略图引擎</strong><small>独立只读 SQLite 连接 + 3 线程并行解码 · 支持 27 万张级流畅浏览</small></div>
+              <span class="apple-badge green"><i class="dot"></i>已启用</span>
+            </div>
+            <div class="ig-row">
+              <div><strong>OpenPicasa</strong><small class="tabular-nums">版本 0.7.2 · 本地优先 · MIT OR Apache-2.0</small></div>
+              <button class="plain-link" data-toast="快捷键：←→↑↓ 移动 · I 信息 · F 胶片条 · Tab 纯净 · ⌘F 搜索">快捷键速查 ›</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </section>
+  <p class="stage-hint">提示：可点击照片单选、⌘/Ctrl 多选、方向键移动游标、0–5 评分、P 旗标、双击进暗房查看器、拖动右下角滑块实时缩放网格，或在「索引管理」点击刷新/重建查看实时进度动画。</p>
+</main>
+
+<div class="toast apple-glass" id="toast"><i></i><span id="toast-text"></span></div>
+
+<script>
+// ================= 示例照片（纯内联 SVG 矢量场景，零外部网络请求） =================
+const PHOTOS = [
+  { id: 1, name: "KYOTO_20261205_0142.JPG", fmt: "JPEG", size: "8.4 MB", dims: "6000 × 4000", mp: "24.0 MP", date: "2026-12-05 17:42", iso: "200", focal: "35 mm", ap: "f/2.0", shutter: "1/125 s", cam: "Fujifilm X100VI", dir: "~/Pictures/Kyoto", caption: "黄昏的鸭川河岸，灯笼倒映在微凉的水面。", tags: ["旅行", "夜景"], rating: 4, fav: true, flag: false, mh: 186, scene: "sunset", palette: ["#1d3557", "#f4a261", "#e76f51"] },
+  { id: 2, name: "ARASHIYAMA_BAMBOO.RAW", fmt: "RAW", size: "34.2 MB", dims: "6240 × 4160", mp: "26.0 MP", date: "2026-12-05 09:15", iso: "125", focal: "28 mm", ap: "f/4.0", shutter: "1/250 s", cam: "Sony A7C II", dir: "~/Pictures/Kyoto", caption: "清晨薄雾穿过竹林小径。", tags: ["旅行", "风景"], rating: 5, fav: true, flag: true, mh: 248, scene: "forest", palette: ["#134e4a", "#52b788", "#0b132b"] },
+  { id: 3, name: "KAMO_MORNING_LIGHT.HEIC", fmt: "HEIC", size: "3.1 MB", dims: "4032 × 3024", mp: "12.2 MP", date: "2026-12-04 08:22", iso: "64", focal: "24 mm", ap: "f/1.8", shutter: "1/1600 s", cam: "iPhone 16 Pro", dir: "~/Pictures/Kyoto", caption: "", tags: ["日常"], rating: 3, fav: false, flag: false, mh: 162, scene: "sea", palette: ["#0b4f6c", "#4ea8de", "#caf0f8"] },
+  { id: 4, name: "POUR_OVER_COUNTER.JPG", fmt: "JPEG", size: "5.6 MB", dims: "5472 × 3648", mp: "20.0 MP", date: "2026-12-03 10:18", iso: "800", focal: "50 mm", ap: "f/1.4", shutter: "1/80 s", cam: "Leica Q3", dir: "~/Pictures/Kyoto", caption: "街角手冲咖啡馆的木质吧台。", tags: ["咖啡", "静物"], rating: 4, fav: false, flag: false, mh: 206, scene: "arch", palette: ["#3c2415", "#c88a4b", "#f3e1c9"] },
+  { id: 5, name: "PONTOCHO_LANTERNS.JPG", fmt: "JPEG", size: "6.8 MB", dims: "6000 × 4000", mp: "24.0 MP", date: "2026-12-02 20:11", iso: "1600", focal: "35 mm", ap: "f/2.0", shutter: "1/60 s", cam: "Fujifilm X100VI", dir: "~/Pictures/Kyoto", caption: "雨后石板路上的暖色光晕。", tags: ["夜景"], rating: 4, fav: true, flag: false, mh: 174, scene: "sunset", palette: ["#1c1917", "#dc2626", "#f59e0b"] },
+  { id: 6, name: "TRAIL_WAYPOINT_MAP.SVG", fmt: "SVG", size: "42 KB", dims: "1024 × 1024", mp: "矢量", date: "2026-12-01 14:30", iso: "—", focal: "—", ap: "—", shutter: "—", cam: "Vector Export", dir: "~/Pictures/Kyoto", caption: "徒步路线图矢量草稿。", tags: ["设计"], rating: 0, fav: false, flag: false, mh: 158, scene: "arch", palette: ["#2b2d42", "#8d99ae", "#edf2f4"] },
+  { id: 7, name: "COAST_HORIZON_08.PNG", fmt: "PNG", size: "12.9 MB", dims: "4032 × 3024", mp: "12.2 MP", date: "2026-11-28 07:50", iso: "100", focal: "70 mm", ap: "f/5.6", shutter: "1/500 s", cam: "Sony A7C II", dir: "~/Pictures/Archive", caption: "日出前的海平面与薄云。", tags: ["海边"], rating: 2, fav: false, flag: false, mh: 198, scene: "sea", palette: ["#164e63", "#38a3a5", "#fde68a"] },
+  { id: 8, name: "MT_FUJI_WINTER_RIDGE.DNG", fmt: "RAW", size: "41.7 MB", dims: "7008 × 4672", mp: "32.7 MP", date: "2026-11-25 06:40", iso: "100", focal: "85 mm", ap: "f/8.0", shutter: "1/320 s", cam: "Sony A7R V", dir: "~/Pictures/Archive", caption: "雪线清晰的冬日山脊。", tags: ["旅行", "山岳"], rating: 5, fav: false, flag: true, mh: 224, scene: "mountain", palette: ["#1e293b", "#64748b", "#f8fafc"] }
+];
+
+function renderScene(p, uid = "") {
+  const [a, b, c] = p.palette;
+  const g = `sg_${p.id}_${uid}`;
+  if (p.scene === "sunset") {
+    return `<svg viewBox="0 0 320 240" preserveAspectRatio="xMidYMid slice">
+      <defs><linearGradient id="${g}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset=".55" stop-color="${c}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs>
+      <rect width="320" height="240" fill="url(#${g})"/>
+      <circle cx="164" cy="126" r="32" fill="#fff8ee" opacity=".92"/>
+      <path d="M0,152 Q86,128 164,152 T320,146 L320,240 L0,240Z" fill="#141820" opacity=".76"/>
+      <path d="M0,180 Q112,166 218,182 T320,174 L320,240 L0,240Z" fill="#0b0e14" opacity=".88"/>
+      <rect x="128" y="186" width="74" height="3" rx="1.5" fill="${b}" opacity=".68"/>
+    </svg>`;
+  }
+  if (p.scene === "forest") {
+    return `<svg viewBox="0 0 320 240" preserveAspectRatio="xMidYMid slice">
+      <defs><linearGradient id="${g}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${c}"/></linearGradient></defs>
+      <rect width="320" height="240" fill="url(#${g})"/>
+      <circle cx="236" cy="58" r="58" fill="${b}" opacity=".26"/>
+      <path d="M44,240 L52,0 M98,240 L92,0 M158,240 L166,0 M214,240 L208,0 M274,240 L264,0" stroke="${b}" stroke-width="11" opacity=".24"/>
+      <path d="M22,240 L30,0 M136,240 L140,0 M248,240 L256,0" stroke="#08241e" stroke-width="15" opacity=".72"/>
+    </svg>`;
+  }
+  if (p.scene === "sea") {
+    return `<svg viewBox="0 0 320 240" preserveAspectRatio="xMidYMid slice">
+      <defs><linearGradient id="${g}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}"/><stop offset=".52" stop-color="${b}"/><stop offset="1" stop-color="${a}"/></linearGradient></defs>
+      <rect width="320" height="240" fill="url(#${g})"/>
+      <rect y="130" width="320" height="110" fill="${a}" opacity=".52"/>
+      <path d="M0,154 Q76,146 146,156 T320,152" stroke="#fff" stroke-width="2.5" fill="none" opacity=".48"/>
+      <path d="M0,188 Q96,178 188,190 T320,184" stroke="#fff" stroke-width="2" fill="none" opacity=".32"/>
+      <circle cx="250" cy="54" r="22" fill="#fffdf5" opacity=".86"/>
+    </svg>`;
+  }
+  if (p.scene === "mountain") {
+    return `<svg viewBox="0 0 320 240" preserveAspectRatio="xMidYMid slice">
+      <defs><linearGradient id="${g}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs>
+      <rect width="320" height="240" fill="url(#${g})"/>
+      <polygon points="38,240 160,64 282,240" fill="#1e293b"/>
+      <polygon points="122,120 160,64 198,120 176,110 160,126 142,110" fill="${c}" opacity=".96"/>
+      <polygon points="0,240 88,144 176,240" fill="#0f172a" opacity=".86"/>
+    </svg>`;
+  }
+  return `<svg viewBox="0 0 320 240" preserveAspectRatio="xMidYMid slice">
+    <defs><linearGradient id="${g}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs>
+    <rect width="320" height="240" fill="url(#${g})"/>
+    <rect x="42" y="64" width="98" height="176" rx="8" fill="${c}" opacity=".2"/>
+    <rect x="166" y="42" width="112" height="198" rx="8" fill="#000" opacity=".26"/>
+    <circle cx="91" cy="112" r="24" fill="${c}" opacity=".74"/>
+  </svg>`;
+}
+
+// ================= 状态 =================
+const state = {
+  screen: "library",
+  theme: "light",
+  width: "wide",
+  view: "grid",
+  density: "std",
+  cellPx: 168,
+  sidebarOpen: true,
+  inspectorOpen: true,
+  sbKey: "all",
+  search: "",
+  filterVisible: true,
+  filters: [
+    { key: "rating", label: "评分 ≥ 3 星" },
+    { key: "raw", label: "含 RAW / HEIC" }
+  ],
+  selected: new Set([1, 2]),
+  cursor: 1,
+  // Viewer
+  vIndex: 0,
+  vInfo: true,
+  vFilm: true,
+  vClean: false,
+  vShowCap: true,
+  vZoom: 100,
+  // Editor
+  eTab: "basic",
+  eCompare: false,
+  eAdj: { brightness: 100, contrast: 100, saturate: 100, sepia: 0, hue: 0 },
+  eFx: "none",
+  // Index Manager
+  iTab: "sources",
+  idxRunning: true,
+  idxPaused: false,
+  idxDone: 9088,
+  idxTotal: 14200,
+  idxElapsed: 42
+};
+
+const FX_PRESETS = [
+  { id: "none", name: "原图", filter: "none" },
+  { id: "vivid", name: "鲜明", filter: "contrast(1.12) saturate(1.28)" },
+  { id: "warm", name: "暖阳", filter: "sepia(0.24) saturate(1.14) brightness(1.04)" },
+  { id: "cool", name: "清冷", filter: "hue-rotate(-12deg) saturate(0.92) contrast(1.06)" },
+  { id: "mono", name: "黑白", filter: "grayscale(1) contrast(1.16)" },
+  { id: "film", name: "胶片", filter: "contrast(0.94) brightness(1.05) sepia(0.14)" }
+];
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+let toastTimer;
+function toast(msg) {
+  $("#toast-text").textContent = msg;
+  $("#toast").classList.add("is-show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $("#toast").classList.remove("is-show"), 2000);
+}
+
+function visiblePhotos() {
+  let list = [...PHOTOS];
+  if (state.sbKey === "fav") list = list.filter(p => p.fav);
+  if (state.sbKey === "folder-kyoto") list = list.filter(p => p.dir.endsWith("Kyoto"));
+  if (state.sbKey === "folder-archive") list = list.filter(p => p.dir.endsWith("Archive"));
+  if (state.search.trim()) {
+    const q = state.search.trim().toLowerCase();
+    list = list.filter(p => p.name.toLowerCase().includes(q) || p.tags.some(t => t.includes(q)) || p.caption.includes(q));
+  }
+  return list;
+}
+
+function starIcons(n) {
+  let s = "";
+  for (let i = 0; i < n; i++) {
+    s += `<svg style="width:10px;height:10px;fill:currentColor" viewBox="0 0 24 24"><polygon points="12 2.5 15.1 8.8 22 9.8 17 14.6 18.2 21.5 12 18.2 5.8 21.5 7 14.6 2 9.8 8.9 8.8 12 2.5"/></svg>`;
+  }
+  return s;
+}
+
+// ================= 渲染：侧栏与顶栏 =================
+function renderSidebar() {
+  $("#sidebar").classList.toggle("is-collapsed", !state.sidebarOpen);
+  $("#sb-fav-count").textContent = PHOTOS.filter(p => p.fav).length;
+  $$(".sb-item[data-sb]").forEach(b => b.classList.toggle("is-active", b.dataset.sb === state.sbKey));
+
+  $("#sb-albums").innerHTML = [
+    { name: "京都冬旅", count: 428, p: PHOTOS[0] },
+    { name: "精选胶片", count: 96, p: PHOTOS[7] }
+  ].map(a => `
+    <button class="sb-item" data-toast="打开相册「${a.name}」">
+      <span class="sb-cover">${renderScene(a.p, "alb")}</span>
+      ${a.name}<span class="cnt tabular-nums">${a.count}</span>
+    </button>
+  `).join("");
+
+  const pct = state.idxTotal > 0 ? Math.round((state.idxDone / state.idxTotal) * 100) : 0;
+  $("#sb-prog-title").textContent = state.idxRunning
+    ? (state.idxPaused ? "索引已暂停" : "正在索引 Kyoto")
+    : "索引已完成";
+  $("#sb-prog-pct").textContent = state.idxRunning ? `${pct}%` : "275,648";
+  $("#sb-prog-fill").style.width = state.idxRunning ? `${pct}%` : "100%";
+  $("#sb-prog-fill").style.background = state.idxPaused ? "var(--apple-orange)" : (state.idxRunning ? "var(--apple-blue)" : "var(--apple-green)");
+}
+
+function renderCrumbs() {
+  const el = $("#crumb-wrap");
+  if (state.sbKey === "folder-kyoto") {
+    el.innerHTML = `<button class="crumb-link" id="crumb-root">图库</button><span class="crumb-sep">›</span><span class="crumb-title">Kyoto</span><span class="crumb-count tabular-nums">14,200 张</span>`;
+    $("#crumb-root").addEventListener("click", () => { state.sbKey = "all"; renderAll(); });
+  } else if (state.sbKey === "folder-archive") {
+    el.innerHTML = `<button class="crumb-link" id="crumb-root">图库</button><span class="crumb-sep">›</span><span class="crumb-title">Archive</span><span class="crumb-count tabular-nums">261,448 张</span>`;
+    $("#crumb-root").addEventListener("click", () => { state.sbKey = "all"; renderAll(); });
+  } else if (state.sbKey === "fav") {
+    el.innerHTML = `<span class="crumb-title">已收藏</span><span class="crumb-count tabular-nums">${PHOTOS.filter(p => p.fav).length} 张</span>`;
+  } else {
+    el.innerHTML = `<span class="crumb-title">所有照片</span><span class="crumb-count tabular-nums">275,648 张</span>`;
+  }
+}
+
+function renderToolbar() {
+  const hasSel = state.selected.size > 0;
+  $("#tb-fav").disabled = !hasSel;
+  $("#tb-edit").disabled = !hasSel;
+  $("#tb-fav").title = hasSel ? "收藏 / 取消收藏" : "请先选择照片";
+  $("#tb-edit").title = hasSel ? "编辑选中照片" : "请先选择照片";
+  $("#btn-inspector").classList.toggle("is-active", state.inspectorOpen);
+  $("#btn-filter").classList.toggle("is-active", state.filterVisible && state.filters.length > 0);
+  $$("[data-view]").forEach(b => b.classList.toggle("is-active", b.dataset.view === state.view));
+}
+
+function renderFilterBar(items) {
+  const bar = $("#filter-bar");
+  const show = state.filterVisible && state.filters.length > 0;
+  bar.classList.toggle("hidden", !show);
+  if (!show) return;
+  $("#filter-chips").innerHTML = state.filters.map(f => `
+    <span class="filter-chip">${f.label}
+      <button data-rm-filter="${f.key}" title="移除筛选">
+        <svg style="width:10px;height:10px;stroke:currentColor;fill:none;stroke-width:2.3" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </span>
+  `).join("");
+  $("#filter-meta").textContent = `匹配 ${items.length} 张`;
+}
+
+// ================= 渲染：照片画布（三视图） =================
+function renderCanvas() {
+  const items = visiblePhotos();
+  renderFilterBar(items);
+  const host = $("#canvas-scroll");
+  host.style.setProperty("--cell-px", `${state.cellPx}px`);
+
+  if (items.length === 0) {
+    host.innerHTML = `<div class="empty-msg">
+      <svg class="sym" style="width:36px;height:36px;color:var(--apple-label-tertiary)" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <h4>未找到匹配的照片</h4>
+      <p>尝试调整搜索词或清除筛选条件。</p>
+      <button class="apple-btn-tinted" id="empty-reset">清除搜索与筛选</button>
+    </div>`;
+    $("#empty-reset").addEventListener("click", () => {
+      state.search = "";
+      $("#search-input").value = "";
+      $("#search-clear").classList.add("hidden");
+      state.filters = [];
+      renderAll();
+    });
+    return;
+  }
+
+  if (state.view === "list") {
+    const cmp = state.density === "cmp" ? "is-compact" : "";
+    host.innerHTML = `
+      <div class="list-head">
+        <span></span><span>预览</span><span>名称</span><span>类型</span><span>拍摄日期</span><span>大小</span><span class="col-dims">尺寸</span><span style="text-align:center">收藏</span>
+      </div>
+      ${items.map(p => {
+        const sel = state.selected.has(p.id);
+        const badgeCls = p.fmt === "RAW" ? "blue" : (p.fmt === "SVG" ? "orange" : "");
+        return `<div class="list-row ${cmp} ${sel ? "is-selected" : ""}" data-pid="${p.id}">
+          <span style="display:flex;justify-content:center">
+            <span style="width:16px;height:16px;border-radius:50%;border:1.5px solid ${sel ? "var(--apple-blue)" : "var(--apple-label-quaternary)"};background:${sel ? "var(--apple-blue)" : "transparent"};color:#fff;display:inline-flex;align-items:center;justify-content:center">
+              ${sel ? `<svg style="width:10px;height:10px;stroke:#fff;fill:none;stroke-width:2.6" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>` : ""}
+            </span>
+          </span>
+          <span class="list-thumb">${renderScene(p, "lst")}</span>
+          <span class="list-name"><strong>${p.name}</strong><small>${p.dir}</small></span>
+          <span><span class="apple-badge ${badgeCls}">${p.fmt}</span></span>
+          <span class="tabular-nums" style="color:var(--apple-label-secondary);font-size:12px">${p.date}</span>
+          <span class="tabular-nums" style="color:var(--apple-label-secondary);font-size:12px">${p.size}</span>
+          <span class="col-dims tabular-nums" style="color:var(--apple-label-secondary);font-size:12px">${p.dims}</span>
+          <span style="text-align:center;color:${p.fav ? "var(--apple-orange)" : "var(--apple-label-quaternary)"}">
+            <svg class="sym sym-sm" style="${p.fav ? "fill:currentColor" : ""}" viewBox="0 0 24 24"><polygon points="12 2.5 15.1 8.8 22 9.8 17 14.6 18.2 21.5 12 18.2 5.8 21.5 7 14.6 2 9.8 8.9 8.8 12 2.5"/></svg>
+          </span>
+        </div>`;
+      }).join("")}
+    `;
+  } else {
+    const isMasonry = state.view === "masonry";
+    const dec = items.filter(p => p.date.startsWith("2026-12"));
+    const nov = items.filter(p => p.date.startsWith("2026-11"));
+    const renderGroup = (title, rows) => {
+      if (!rows.length) return "";
+      return `
+        <div class="month-header"><h3>${title}</h3><span class="tabular-nums">${rows.length} 张</span></div>
+        <div class="${isMasonry ? "masonry-wrap" : "photo-grid"}">
+          ${rows.map(p => {
+            const sel = state.selected.has(p.id);
+            const cur = state.cursor === p.id;
+            const hStyle = isMasonry ? `style="height:${p.mh}px"` : "";
+            return `<div class="photo-tile ${sel ? "is-selected" : ""} ${cur ? "is-cursor" : ""}" data-pid="${p.id}">
+              <div class="photo-frame" ${hStyle}>
+                ${renderScene(p, isMasonry ? "m" : "g")}
+                <span class="tile-check"><svg style="width:11px;height:11px;stroke:#fff;fill:none;stroke-width:2.7" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg></span>
+                <span class="tile-badges">
+                  ${p.flag ? `<span class="tile-pill flag" title="已加旗标"><svg class="sym" style="width:11px;height:11px" viewBox="0 0 24 24"><path d="M5 4v17M5 4h11l-2 4 2 4H5"/></svg></span>` : ""}
+                  ${p.fav ? `<span class="tile-pill fav" title="已收藏"><svg class="sym" style="width:11px;height:11px" viewBox="0 0 24 24"><polygon points="12 2.5 15.1 8.8 22 9.8 17 14.6 18.2 21.5 12 18.2 5.8 21.5 7 14.6 2 9.8 8.9 8.8 12 2.5"/></svg></span>` : ""}
+                </span>
+              </div>
+              <div class="tile-meta">
+                <div class="tile-name">${p.name}</div>
+                <div class="tile-sub tabular-nums"><span>${p.fmt} · ${p.size}</span><span class="tile-stars">${starIcons(p.rating)}</span></div>
+              </div>
+            </div>`;
+          }).join("")}
+        </div>
+      `;
+    };
+    host.innerHTML = renderGroup("2026 年 12 月", dec) + renderGroup("2026 年 11 月", nov);
+  }
+
+  // Bulk bar
+  const showBulk = state.selected.size >= 2;
+  $("#bulk-pill").classList.toggle("is-show", showBulk);
+  $("#bulk-count").textContent = state.selected.size;
+}
+
+// ================= 渲染：检查器与状态栏 =================
+function renderInspectorContent(p, darkCard = false) {
+  return `
+    ${darkCard ? "" : `<div class="insp-preview">${renderScene(p, "insp")}</div>`}
+    <div class="insp-title">
+      <div style="min-width:0">
+        <strong>${p.name}</strong>
+        <small class="tabular-nums">${p.date}</small>
+      </div>
+      ${p.fav ? `<span class="apple-badge orange">已收藏</span>` : ""}
+    </div>
+    ${p.caption ? `<div style="font-size:12px;color:${darkCard ? "rgba(245,245,247,0.78)" : "var(--apple-label-secondary)"};line-height:1.5">${p.caption}</div>` : ""}
+    <div class="insp-tags">
+      ${p.tags.map(t => `<span class="apple-badge">${t}</span>`).join("")}
+      <span class="apple-badge blue">${p.fmt}</span>
+    </div>
+    <div class="expo-grid tabular-nums">
+      <div class="expo-cell"><b>${p.iso}</b><span>ISO</span></div>
+      <div class="expo-cell"><b>${p.focal}</b><span>焦距</span></div>
+      <div class="expo-cell"><b>${p.ap}</b><span>光圈</span></div>
+      <div class="expo-cell"><b>${p.shutter}</b><span>快门</span></div>
+    </div>
+    <dl class="apple-inset-group insp-kv tabular-nums">
+      <div class="insp-kv-row"><dt>尺寸</dt><dd>${p.dims} · ${p.mp}</dd></div>
+      <div class="insp-kv-row"><dt>大小</dt><dd>${p.size}</dd></div>
+      <div class="insp-kv-row"><dt>相机</dt><dd>${p.cam}</dd></div>
+      <div class="insp-kv-row"><dt>位置</dt><dd>${p.dir}</dd></div>
+    </dl>
+    <div class="histo-card">
+      <h4>RGB 直方图</h4>
+      <svg viewBox="0 0 240 58" preserveAspectRatio="none" style="width:100%;height:58px;display:block">
+        <path d="M0,58 L18,48 L52,24 L92,32 L134,12 L176,28 L212,42 L240,58" fill="rgba(255,59,48,0.16)" stroke="#ff3b30" stroke-width="1.5" stroke-linecap="round"/>
+        <path d="M0,58 L28,44 L66,20 L108,16 L152,26 L192,14 L224,38 L240,58" fill="rgba(52,199,89,0.15)" stroke="#34c759" stroke-width="1.5" stroke-linecap="round"/>
+        <path d="M0,58 L36,40 L84,30 L124,18 L166,10 L206,30 L240,58" fill="rgba(0,113,227,0.16)" stroke="#0071e3" stroke-width="1.5" stroke-linecap="round"/>
+      </svg>
+    </div>
+  `;
+}
+
+function renderInspector() {
+  const el = $("#inspector");
+  el.classList.toggle("is-hidden", !state.inspectorOpen);
+  const activeId = state.selected.size ? [...state.selected][0] : state.cursor;
+  const p = PHOTOS.find(x => x.id === activeId) || PHOTOS[0];
+  el.innerHTML = renderInspectorContent(p, false);
+}
+
+function renderStatus() {
+  const sel = state.selected.size;
+  const left = $("#status-left");
+  if (state.idxRunning && !state.idxPaused) {
+    left.innerHTML = `<span class="apple-badge blue"><i class="dot"></i>索引中</span><span>已处理 <b>${state.idxDone.toLocaleString()}</b> / ${state.idxTotal.toLocaleString()} 张 · 已用 00:${String(state.idxElapsed).padStart(2, "0")}</span>`;
+  } else {
+    left.innerHTML = sel > 0
+      ? `<b>275,648</b> 张照片 · 已选 <b>${sel}</b> 张`
+      : `<b>275,648</b> 张照片`;
+  }
+  $("#zoom-wrap").classList.toggle("hidden", state.view === "list");
+  $("#density-wrap").classList.toggle("hidden", state.view !== "list");
+  $("#zoom-readout").textContent = state.cellPx;
+}
+
+// ================= 渲染：查看器 =================
+function renderViewer() {
+  const root = $("#viewer-screen");
+  const p = PHOTOS[state.vIndex];
+  $("#v-photo").innerHTML = renderScene(p, "vw");
+  $("#v-photo").style.transform = `scale(${state.vZoom / 100})`;
+  $("#v-zoom-val").textContent = `${state.vZoom}%`;
+  // 信息栏打开时顶栏不再重复长文件名
+  $("#v-top-name").textContent = state.vInfo ? "" : p.name;
+  $("#v-info").classList.toggle("is-hidden", !state.vInfo || state.vClean);
+  $("#v-info").innerHTML = renderInspectorContent(p, true);
+
+  const hasCap = state.vShowCap && (p.caption || p.tags.length > 0);
+  const capEl = $("#v-caption");
+  capEl.classList.toggle("is-hidden", !hasCap);
+  capEl.innerHTML = `<span>${p.caption || "（无说明）"}</span>${p.tags.map(t => `<span class="apple-badge">${t}</span>`).join("")}<span style="margin-left:auto;color:var(--apple-orange);display:inline-flex;gap:2px">${starIcons(p.rating)}</span>`;
+
+  $("#v-film").classList.toggle("is-hidden", !state.vFilm);
+  $("#v-film").innerHTML = PHOTOS.map((ph, i) => `
+    <div class="film-thumb ${i === state.vIndex ? "is-active" : ""}" data-vfilm="${i}">${renderScene(ph, "vf")}</div>
+  `).join("");
+
+  root.classList.toggle("is-clean", state.vClean);
+  $("#v-toggle-info").classList.toggle("is-active", state.vInfo && !state.vClean);
+  $("#v-toggle-film").classList.toggle("is-active", state.vFilm && !state.vClean);
+  $("#v-toggle-clean").classList.toggle("is-active", state.vClean);
+  $("#v-cap-mode").textContent = state.vShowCap ? "有说明" : "无说明";
+
+  const chromeH = state.vClean ? 0 : (48 + 26 + (hasCap ? 42 : 0) + (state.vFilm ? 68 : 0));
+  const pct = Math.round(((760 - chromeH) / 760) * 100);
+  $("#v-status-left").textContent = `${p.dims} · ${p.size} · 第 ${state.vIndex + 1} / ${PHOTOS.length} 张`;
+  $("#v-status-ratio").textContent = `纵向看图占比 ${pct}%`;
+}
+
+// ================= 渲染：编辑台 =================
+function currentFilterCss() {
+  if (state.eCompare) return "none";
+  const a = state.eAdj;
+  const fx = FX_PRESETS.find(f => f.id === state.eFx);
+  const base = `brightness(${a.brightness}%) contrast(${a.contrast}%) saturate(${a.saturate}%) sepia(${a.sepia}%) hue-rotate(${a.hue}deg)`;
+  return fx && fx.id !== "none" ? `${base} ${fx.filter}` : base;
+}
+
+function renderEditor() {
+  const p = PHOTOS[state.vIndex] || PHOTOS[0];
+  $("#e-filename").textContent = p.name;
+  $("#e-photo").innerHTML = renderScene(p, "ed");
+  $("#e-photo").querySelector("svg").style.filter = currentFilterCss();
+  $("#e-compare").classList.toggle("is-active", state.eCompare);
+  $$("[data-etab]").forEach(b => b.classList.toggle("is-active", b.dataset.etab === state.eTab));
+
+  const body = $("#e-panel-body");
+  if (state.eTab === "fx") {
+    body.innerHTML = `<div class="fx-grid">
+      ${FX_PRESETS.map(f => `
+        <button class="fx-tile ${state.eFx === f.id ? "is-active" : ""}" data-efx="${f.id}">
+          <div class="fx-img" style="filter:${f.filter}">${renderScene(p, `fx_${f.id}`)}</div>
+          <span>${f.name}</span>
+        </button>
+      `).join("")}
+    </div>`;
+  } else {
+    const sliders = state.eTab === "basic"
+      ? [
+          { key: "brightness", label: "曝光亮度", min: 50, max: 160, unit: "%" },
+          { key: "contrast", label: "对比度", min: 50, max: 160, unit: "%" },
+          { key: "saturate", label: "饱和度", min: 0, max: 200, unit: "%" }
+        ]
+      : [
+          { key: "sepia", label: "暖色温", min: 0, max: 80, unit: "%" },
+          { key: "hue", label: "色相微调", min: -45, max: 45, unit: "°" }
+        ];
+    body.innerHTML = `<div class="adj-group">
+      ${sliders.map(s => `
+        <div class="adj-row">
+          <label>${s.label}<span class="tabular-nums">${state.eAdj[s.key]}${s.unit}</span></label>
+          <input type="range" class="apple-slider" data-eadj="${s.key}" min="${s.min}" max="${s.max}" value="${state.eAdj[s.key]}">
+        </div>
+      `).join("")}
+    </div>`;
+  }
+}
+
+// ================= 渲染：索引管理 Sheet =================
+function renderIndexSheet() {
+  $$("[data-itab]").forEach(b => b.classList.toggle("is-active", b.dataset.itab === state.iTab));
+  const body = $("#idx-body");
+  const pct = state.idxTotal > 0 ? Math.min(100, Math.round((state.idxDone / state.idxTotal) * 100)) : 0;
+
+  if (state.iTab === "sources") {
+    const progCard = state.idxRunning ? `
+      <div class="live-prog-card">
+        <div class="live-prog-head">
+          <div>
+            <strong>${state.idxPaused ? "索引已暂停" : "正在索引（1 个任务）"}</strong>
+            <span class="tabular-nums"> · 扫描中 · 已处理 ${state.idxDone.toLocaleString()} / ${state.idxTotal.toLocaleString()} 张 · 已用 00:${String(state.idxElapsed).padStart(2, "0")}</span>
+          </div>
+          <div style="display:inline-flex;gap:4px">
+            <button class="plain-link" id="idx-pause">${state.idxPaused ? "继续" : "暂停"}</button>
+            <button class="plain-link danger" id="idx-cancel">取消</button>
+          </div>
+        </div>
+        <div class="prog-track"><div class="prog-fill" style="width:${pct}%;background:${state.idxPaused ? "var(--apple-orange)" : "var(--apple-blue)"}"></div></div>
+      </div>
+    ` : "";
+
+    body.innerHTML = `
+      ${progCard}
+      <div class="apple-inset-group">
+        <table class="idx-table">
+          <thead><tr><th style="width:38%">来源</th><th style="width:16%">状态</th><th style="width:24%">进度</th><th style="width:22%;text-align:right">操作</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><div class="src-cell"><span class="src-ico"><svg class="sym" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.6-.9l-.8-1.2A2 2 0 0 0 8 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg></span><div><strong>Kyoto</strong><small>~/Pictures/Kyoto · 监视中</small></div></div></td>
+              <td>${state.idxRunning ? `<span class="apple-badge blue"><i class="dot"></i>${state.idxPaused ? "已暂停" : "索引中"}</span>` : `<span class="apple-badge green"><i class="dot"></i>正常</span>`}</td>
+              <td class="tabular-nums">${state.idxRunning ? `${state.idxDone.toLocaleString()} / ${state.idxTotal.toLocaleString()} 张` : "14,200 张"}</td>
+              <td style="text-align:right">
+                <button class="plain-link" data-idx-act="refresh" data-name="Kyoto">刷新</button>
+                <button class="plain-link" data-idx-act="rebuild" data-name="Kyoto">重建</button>
+              </td>
+            </tr>
+            <tr>
+              <td><div class="src-cell"><span class="src-ico"><svg class="sym" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.6-.9l-.8-1.2A2 2 0 0 0 8 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg></span><div><strong>Archive</strong><small>/Volumes/Expansion/Archive · 实时监视</small></div></div></td>
+              <td><span class="apple-badge orange"><i class="dot"></i>26 张跳过</span></td>
+              <td class="tabular-nums">261,448 张 · 缩略图 10.4 GB</td>
+              <td style="text-align:right">
+                <button class="plain-link" data-idx-act="reindex" data-name="Archive">重新索引</button>
+                <button class="plain-link" data-idx-act="refresh" data-name="Archive">刷新</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    `;
+  } else if (state.iTab === "activity") {
+    body.innerHTML = `
+      <div class="sec-label">最近任务与失败排查</div>
+      <div class="apple-inset-group">
+        <div class="ig-row"><div><strong>Kyoto · ${state.idxRunning ? "正在增量扫描" : "已完成"}</strong><small class="tabular-nums">已处理 ${state.idxDone.toLocaleString()} 张 · 0 张失败</small></div><span class="apple-badge ${state.idxRunning ? "blue" : "green"}">${state.idxRunning ? "运行中" : "完成"}</span></div>
+        <div class="ig-row"><div><strong>Archive · 历史失败项</strong><small class="tabular-nums">26 个文件头异常（非标准图像数据），可按需忽略</small></div><button class="plain-link" data-toast="已打开失败文件明细">查看明细 ›</button></div>
+      </div>
+    `;
+  } else {
+    body.innerHTML = `
+      <div class="sec-label">排除项</div>
+      <div class="apple-inset-group">
+        <div class="ig-row"><div><strong>已关闭的子目录</strong><small>当前没有被排除的子目录规则</small></div><span class="apple-badge">0 项</span></div>
+      </div>
+      <div class="sec-label">存储与诊断</div>
+      <div class="apple-inset-group">
+        <div class="ig-row"><div><strong>索引数据库</strong><small class="tabular-nums">~/Library/Application Support/app.openpicasa/library.sqlite · 11.0 GB</small></div><button class="apple-btn-secondary" data-toast="已执行 VACUUM 整理">整理空间</button></div>
+        <div class="ig-row"><div><strong>清空缩略图缓存</strong><small>只清缓存 BLOB，不影响原图与标记</small></div><button class="plain-link danger" data-toast="二次确认：清空缩略图缓存">清空缓存…</button></div>
+      </div>
+      <div class="sec-label">备份与迁移</div>
+      <div class="apple-inset-group">
+        <div class="ig-row"><div><strong>导出索引包</strong><small>包含元数据与缩略图，可离线跨设备迁移</small></div><button class="apple-btn-tinted" data-toast="正在导出索引包">导出…</button></div>
+      </div>
+    `;
+  }
+}
+
+let noticeTimer;
+function showIdxNotice(text) {
+  $("#idx-notice-text").textContent = text;
+  $("#idx-notice").classList.remove("hidden");
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => $("#idx-notice").classList.add("hidden"), 3800);
+}
+
+// ================= 总渲染 =================
+function renderAll() {
+  $$(".deck-bar [data-screen]").forEach(b => b.classList.toggle("is-active", b.dataset.screen === state.screen));
+  const isViewer = state.screen === "viewer";
+  const isEditor = state.screen === "editor";
+  $("#viewer-screen").classList.toggle("hidden", !isViewer);
+  $("#editor-screen").classList.toggle("hidden", !isEditor);
+  $("#sheet-index").classList.toggle("hidden", state.screen !== "index");
+  $("#sheet-settings").classList.toggle("hidden", state.screen !== "settings");
+
+  renderSidebar();
+  renderCrumbs();
+  renderToolbar();
+  renderCanvas();
+  renderInspector();
+  renderStatus();
+  if (isViewer) renderViewer();
+  if (isEditor) renderEditor();
+  if (state.screen === "index") renderIndexSheet();
+}
+
+// ================= 事件绑定 =================
+$$(".deck-bar [data-screen]").forEach(b => b.addEventListener("click", () => { state.screen = b.dataset.screen; renderAll(); }));
+$$("[data-width]").forEach(b => b.addEventListener("click", () => {
+  state.width = b.dataset.width;
+  $("#mac-win").classList.toggle("is-narrow", state.width === "narrow");
+  $$("[data-width]").forEach(x => x.classList.toggle("is-active", x === b));
+}));
+
+function setTheme(t) {
+  state.theme = t;
+  document.documentElement.dataset.theme = t;
+  $$("[data-theme-pick]").forEach(b => b.classList.toggle("is-active", b.dataset.themePick === t));
+}
+$$("[data-theme-pick]").forEach(b => b.addEventListener("click", () => setTheme(b.dataset.themePick)));
+
+$("#btn-sidebar").addEventListener("click", () => { state.sidebarOpen = !state.sidebarOpen; renderSidebar(); });
+$("#btn-inspector").addEventListener("click", () => { state.inspectorOpen = !state.inspectorOpen; renderToolbar(); renderInspector(); });
+$("#btn-filter").addEventListener("click", () => {
+  if (!state.filters.length) state.filters = [{ key: "rating", label: "评分 ≥ 3 星" }, { key: "raw", label: "含 RAW / HEIC" }];
+  else state.filterVisible = !state.filterVisible;
+  renderToolbar(); renderCanvas();
+});
+$("#btn-filter-clear").addEventListener("click", () => { state.filters = []; renderToolbar(); renderCanvas(); toast("已清除全部筛选"); });
+$("#filter-chips").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-rm-filter]");
+  if (!btn) return;
+  state.filters = state.filters.filter(f => f.key !== btn.dataset.rmFilter);
+  renderToolbar(); renderCanvas();
+});
+
+$$("[data-view]").forEach(b => b.addEventListener("click", () => { state.view = b.dataset.view; renderToolbar(); renderCanvas(); renderStatus(); }));
+$$("[data-density]").forEach(b => b.addEventListener("click", () => {
+  state.density = b.dataset.density;
+  $$("[data-density]").forEach(x => x.classList.toggle("is-active", x === b));
+  renderCanvas();
+}));
+
+$("#zoom-slider").addEventListener("input", (e) => {
+  state.cellPx = Number(e.target.value);
+  $("#canvas-scroll").style.setProperty("--cell-px", `${state.cellPx}px`);
+  $("#zoom-readout").textContent = state.cellPx;
+});
+
+$("#search-input").addEventListener("input", (e) => {
+  state.search = e.target.value;
+  $("#search-clear").classList.toggle("hidden", !state.search);
+  renderCanvas();
+});
+$("#search-clear").addEventListener("click", () => {
+  state.search = "";
+  $("#search-input").value = "";
+  $("#search-clear").classList.add("hidden");
+  renderCanvas();
+});
+
+// More menu
+$("#btn-more").addEventListener("click", (e) => { e.stopPropagation(); $("#more-menu").classList.toggle("hidden"); });
+document.addEventListener("click", () => $("#more-menu").classList.add("hidden"));
+$("#menu-open-index").addEventListener("click", () => { state.screen = "index"; renderAll(); });
+$("#menu-open-settings").addEventListener("click", () => { state.screen = "settings"; renderAll(); });
+$("#menu-open-viewer").addEventListener("click", () => { state.screen = "viewer"; renderAll(); });
+$("#sb-open-index").addEventListener("click", () => { state.screen = "index"; renderAll(); });
+$("#set-open-index").addEventListener("click", () => { state.screen = "index"; renderAll(); });
+
+// Sidebar navigation
+$("#sidebar").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-sb]");
+  if (!b) return;
+  state.sbKey = b.dataset.sb;
+  renderAll();
+});
+
+// Canvas select & double click open viewer
+$("#canvas-scroll").addEventListener("click", (e) => {
+  const tile = e.target.closest("[data-pid]");
+  if (!tile) return;
+  const id = Number(tile.dataset.pid);
+  state.cursor = id;
+  if (e.metaKey || e.ctrlKey || e.target.closest(".tile-check")) {
+    if (state.selected.has(id)) state.selected.delete(id);
+    else state.selected.add(id);
+  } else {
+    state.selected = new Set([id]);
+  }
+  renderToolbar(); renderCanvas(); renderInspector(); renderStatus();
+});
+$("#canvas-scroll").addEventListener("dblclick", (e) => {
+  const tile = e.target.closest("[data-pid]");
+  if (!tile) return;
+  const id = Number(tile.dataset.pid);
+  state.vIndex = Math.max(0, PHOTOS.findIndex(p => p.id === id));
+  state.screen = "viewer";
+  renderAll();
+});
+
+$("#bulk-clear").addEventListener("click", () => { state.selected.clear(); renderToolbar(); renderCanvas(); renderStatus(); });
+$("#bulk-fav").addEventListener("click", () => {
+  state.selected.forEach(id => { const p = PHOTOS.find(x => x.id === id); if (p) p.fav = !p.fav; });
+  renderAll(); toast("已切换选中照片的收藏状态");
+});
+$("#bulk-edit").addEventListener("click", () => { state.screen = "editor"; renderAll(); });
+$("#tb-fav").addEventListener("click", () => {
+  state.selected.forEach(id => { const p = PHOTOS.find(x => x.id === id); if (p) p.fav = !p.fav; });
+  renderAll(); toast("已更新收藏");
+});
+$("#tb-edit").addEventListener("click", () => {
+  const first = [...state.selected][0];
+  if (first) state.vIndex = Math.max(0, PHOTOS.findIndex(p => p.id === first));
+  state.screen = "editor"; renderAll();
+});
+
+// Viewer events
+$("#v-back").addEventListener("click", () => { state.screen = "library"; renderAll(); });
+$("#v-fav").addEventListener("click", () => { PHOTOS[state.vIndex].fav = !PHOTOS[state.vIndex].fav; renderViewer(); toast("已更新收藏"); });
+$("#v-edit-jump").addEventListener("click", () => { state.screen = "editor"; renderAll(); });
+$("#v-toggle-info").addEventListener("click", () => { state.vInfo = !state.vInfo; state.vClean = false; renderViewer(); });
+$("#v-toggle-film").addEventListener("click", () => { state.vFilm = !state.vFilm; state.vClean = false; renderViewer(); });
+$("#v-toggle-clean").addEventListener("click", () => { state.vClean = !state.vClean; renderViewer(); });
+$("#v-cap-mode").addEventListener("click", () => { state.vShowCap = !state.vShowCap; renderViewer(); });
+$("#v-zoom-fit").addEventListener("click", () => { state.vZoom = 100; renderViewer(); });
+$("#v-zoom-in").addEventListener("click", () => { state.vZoom = Math.min(400, state.vZoom + 25); renderViewer(); });
+$("#v-zoom-out").addEventListener("click", () => { state.vZoom = Math.max(50, state.vZoom - 25); renderViewer(); });
+$("#v-film").addEventListener("click", (e) => {
+  const f = e.target.closest("[data-vfilm]");
+  if (!f) return;
+  state.vIndex = Number(f.dataset.vfilm);
+  renderViewer();
+});
+
+// Editor events
+$("#e-back").addEventListener("click", () => { state.screen = "library"; renderAll(); });
+$("#e-compare").addEventListener("click", () => { state.eCompare = !state.eCompare; renderEditor(); });
+$("#e-undo").addEventListener("click", () => { state.eAdj = { brightness: 100, contrast: 100, saturate: 100, sepia: 0, hue: 0 }; state.eFx = "none"; renderEditor(); toast("已撤销上次调整"); });
+$("#e-reset").addEventListener("click", () => { state.eAdj = { brightness: 100, contrast: 100, saturate: 100, sepia: 0, hue: 0 }; state.eFx = "none"; renderEditor(); toast("已复位所有参数"); });
+$$("[data-etab]").forEach(b => b.addEventListener("click", () => { state.eTab = b.dataset.etab; renderEditor(); }));
+$("#e-panel-body").addEventListener("input", (e) => {
+  const k = e.target.dataset.eadj;
+  if (!k) return;
+  state.eAdj[k] = Number(e.target.value);
+  state.eCompare = false;
+  $("#e-photo").querySelector("svg").style.filter = currentFilterCss();
+  const unit = k === "hue" ? "°" : "%";
+  e.target.previousElementSibling.querySelector("span").textContent = `${state.eAdj[k]}${unit}`;
+});
+$("#e-panel-body").addEventListener("click", (e) => {
+  const t = e.target.closest("[data-efx]");
+  if (!t) return;
+  state.eFx = t.dataset.efx;
+  state.eCompare = false;
+  renderEditor();
+});
+
+// Index Manager Sheet events
+$$("[data-itab]").forEach(b => b.addEventListener("click", () => { state.iTab = b.dataset.itab; renderIndexSheet(); }));
+$("#idx-body").addEventListener("click", (e) => {
+  if (e.target.closest("#idx-pause")) {
+    state.idxPaused = !state.idxPaused;
+    showIdxNotice(state.idxPaused ? "索引任务已暂停（进度保留）" : "索引任务已继续");
+    renderAll(); return;
+  }
+  if (e.target.closest("#idx-cancel")) {
+    state.idxRunning = false; state.idxPaused = false;
+    showIdxNotice("已取消当前索引任务");
+    renderAll(); return;
+  }
+  const act = e.target.closest("[data-idx-act]");
+  if (!act) return;
+  const kind = act.dataset.idxAct;
+  const name = act.dataset.name;
+  state.idxRunning = true;
+  state.idxPaused = false;
+  state.idxDone = kind === "refresh" ? 11200 : 1420;
+  state.idxTotal = 14200;
+  state.idxElapsed = 4;
+  const label = kind === "rebuild" ? "全量重建" : (kind === "reindex" ? "重新索引" : "刷新");
+  showIdxNotice(`已开始${label}「${name}」（旧有效缩略图保留直到替换）`);
+  toast(`已开始${label}「${name}」`);
+  renderAll();
+});
+
+// Close sheets
+$$("[data-close-sheet]").forEach(b => b.addEventListener("click", () => { state.screen = "library"; renderAll(); }));
+$$(".sheet-backdrop").forEach(bd => bd.addEventListener("click", (e) => {
+  if (e.target === bd) { state.screen = "library"; renderAll(); }
+}));
+$("#set-wheel-seg").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  $$("#set-wheel-seg button").forEach(x => x.classList.toggle("is-active", x === b));
+});
+
+// Generic toast delegation
+document.body.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-toast]");
+  if (t) toast(t.dataset.toast);
+});
+
+// Keyboard shortcuts
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.key === "Escape") {
+    if (state.screen !== "library") { state.screen = "library"; renderAll(); }
+    return;
+  }
+  if ((e.metaKey || e.ctrlKey) && e.key === ",") { e.preventDefault(); state.screen = "settings"; renderAll(); return; }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") { e.preventDefault(); $("#search-input").focus(); return; }
+  if (state.screen === "viewer") {
+    if (e.key.toLowerCase() === "i") { state.vInfo = !state.vInfo; renderViewer(); }
+    if (e.key.toLowerCase() === "f") { state.vFilm = !state.vFilm; renderViewer(); }
+    if (e.key === "Tab") { e.preventDefault(); state.vClean = !state.vClean; renderViewer(); }
+    if (e.key === "ArrowRight") { state.vIndex = (state.vIndex + 1) % PHOTOS.length; renderViewer(); }
+    if (e.key === "ArrowLeft") { state.vIndex = (state.vIndex - 1 + PHOTOS.length) % PHOTOS.length; renderViewer(); }
+    return;
+  }
+  if (state.screen === "library") {
+    const list = visiblePhotos();
+    if (!list.length) return;
+    const idx = Math.max(0, list.findIndex(p => p.id === state.cursor));
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+      e.preventDefault(); state.cursor = list[(idx + 1) % list.length].id; renderCanvas(); renderInspector();
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+      e.preventDefault(); state.cursor = list[(idx - 1 + list.length) % list.length].id; renderCanvas(); renderInspector();
+    } else if (e.key === "Enter") {
+      state.vIndex = Math.max(0, PHOTOS.findIndex(p => p.id === state.cursor)); state.screen = "viewer"; renderAll();
+    } else if (e.key.toLowerCase() === "i") {
+      state.inspectorOpen = !state.inspectorOpen; renderToolbar(); renderInspector();
+    } else if (["0", "1", "2", "3", "4", "5"].includes(e.key)) {
+      const p = list[idx]; p.rating = Number(e.key); renderCanvas(); toast(`已为 ${p.name} 评分：${e.key} 星`);
+    } else if (e.key.toLowerCase() === "p") {
+      const p = list[idx]; p.flag = !p.flag; renderCanvas(); toast(p.flag ? "已加旗标" : "已取消旗标");
+    }
+  }
+});
+
+// 模拟后台索引进度平滑推进
+setInterval(() => {
+  if (!state.idxRunning || state.idxPaused) return;
+  if (state.idxDone < state.idxTotal) {
+    state.idxDone = Math.min(state.idxTotal, state.idxDone + 140);
+    state.idxElapsed += 1;
+    renderSidebar();
+    renderStatus();
+    if (state.screen === "index") renderIndexSheet();
+  }
+}, 1000);
+
+renderAll();
+</script>
+</body>
+</html>

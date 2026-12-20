@@ -1,0 +1,2350 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenPicasa · UI 优化交互原型（P0 / P1 / P2）</title>
+<style>
+/* =====================================================================
+   OpenPicasa Design Tokens（对齐 crates/picasa-ui/src/theme.rs）
+   P2-9：暗色收藏星由青色 #00dfe1 改为暖琥珀金 #fbbf24，与强调色区分
+   ===================================================================== */
+:root {
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+
+  /* 控制台（原型外壳） */
+  --deck-bg: #1e2024;
+  --deck-bar: #16181c;
+  --deck-border: rgba(255,255,255,.1);
+  --deck-ink: #f0f2f5;
+  --deck-muted: #98a2b3;
+
+  /* P0/P1/P2 标注色 */
+  --p0: #e11d48;
+  --p0-soft: rgba(225,29,72,.12);
+  --p1: #d97706;
+  --p1-soft: rgba(217,119,6,.14);
+  --p2: #2563eb;
+  --p2-soft: rgba(37,99,235,.12);
+
+  /* Light Theme */
+  --page-bg: #d9dbe0;
+  --win: #f5f5f5;
+  --sidebar: #f4f4f5;
+  --well: #ffffff;
+  --card: #ffffff;
+  --ink: #18181b;
+  --muted: #71717a;
+  --faint: #a1a1aa;
+  --line: rgba(0,0,0,.075);
+  --hair: rgba(0,0,0,.06);
+  --status-top: rgba(0,0,0,.08);
+  --hover: #ebebec;
+  --sel-row: #e9e9ec;
+  --chip: #f4f4f5;
+  --track: #e6e6e8;
+  --accent: #0485f7;
+  --accent-ink: #0373d6;
+  --accent-soft: #e6f1fe;
+  --accent-on: #ffffff;
+  --star: #f5b942;
+  --danger: #e11d48;
+  --ok: #16a34a;
+  --warn: #d97706;
+  --r-card: 20px;
+  --r-thumb: 12px;
+  --r-btn: 8px;
+  --shadow-win: 0 24px 64px rgba(0,0,0,.22), 0 0 0 1px rgba(0,0,0,.08);
+  --shadow-float: 0 12px 32px rgba(0,0,0,.16), 0 0 0 1px rgba(0,0,0,.08);
+  --overlay: rgba(15,17,21,.36);
+}
+
+[data-theme="dark"] {
+  --page-bg: #0b0c0e;
+  --win: #151515;
+  --sidebar: #181819;
+  --well: #121213;
+  --card: #1c1c1e;
+  --ink: #f2f2f2;
+  --muted: #9a9a9e;
+  --faint: #7c7c80;
+  --line: rgba(255,255,255,.08);
+  --hair: rgba(255,255,255,.06);
+  /* P0-3：暗色底栏顶缘分隔线使用低透明白线，不再硬编码 rgba(0,0,0,20) */
+  --status-top: rgba(255,255,255,.09);
+  --hover: #242426;
+  --sel-row: #262629;
+  --chip: #232325;
+  --track: #262628;
+  --accent: #00dfe1;
+  --accent-ink: #00dfe1;
+  --accent-soft: rgba(0,223,225,.14);
+  --accent-on: #0c1718;
+  /* P2-9：暗色收藏星使用暖琥珀金，与强调青色语义分离 */
+  --star: #fbbf24;
+  --danger: #fb7185;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --r-card: 18px;
+  --r-thumb: 10px;
+  --r-btn: 8px;
+  --shadow-win: 0 28px 80px rgba(0,0,0,.62), 0 0 0 1px rgba(255,255,255,.08);
+  --shadow-float: 0 14px 36px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.10);
+  --overlay: rgba(0,0,0,.58);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body {
+  font-family: var(--font);
+  background: var(--deck-bg);
+  color: var(--deck-ink);
+  display: flex;
+  flex-direction: column;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+/* =====================================================================
+   原型控制台（顶部导航 + 工具开关）
+   ===================================================================== */
+.deck-bar {
+  background: var(--deck-bar);
+  border-bottom: 1px solid var(--deck-border);
+  padding: 10px 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  position: sticky;
+  top: 0;
+  z-index: 200;
+}
+.deck-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.deck-brand .dot {
+  width: 9px; height: 9px; border-radius: 50%;
+  background: linear-gradient(135deg, #0485f7, #00dfe1);
+}
+.deck-brand small {
+  font-weight: 400;
+  font-size: 11px;
+  color: var(--deck-muted);
+  background: rgba(255,255,255,.07);
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+.deck-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  background: rgba(255,255,255,.05);
+  padding: 3px;
+  border-radius: 9px;
+}
+.deck-tab {
+  border: 0;
+  background: transparent;
+  color: var(--deck-muted);
+  font-family: inherit;
+  font-size: 12px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: .14s;
+}
+.deck-tab:hover { color: var(--deck-ink); background: rgba(255,255,255,.06); }
+.deck-tab.active { color: #fff; background: #334155; font-weight: 500; }
+.deck-tab .lvl {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 4px;
+  letter-spacing: .2px;
+}
+.lvl-p0 { background: var(--p0); color: #fff; }
+.lvl-p1 { background: var(--p1); color: #fff; }
+.lvl-p2 { background: var(--p2); color: #fff; }
+
+.deck-controls {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.deck-seg {
+  display: inline-flex;
+  background: rgba(255,255,255,.06);
+  padding: 2px;
+  border-radius: 7px;
+}
+.deck-seg button {
+  border: 0; background: transparent; color: var(--deck-muted);
+  font-family: inherit; font-size: 11.5px; padding: 4px 8px;
+  border-radius: 5px; cursor: pointer;
+}
+.deck-seg button.active { background: #3b4252; color: #fff; }
+.deck-toggle {
+  border: 1px solid rgba(255,255,255,.14);
+  background: transparent;
+  color: var(--deck-muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.deck-toggle.on {
+  border-color: rgba(56,189,248,.55);
+  background: rgba(56,189,248,.14);
+  color: #bae6fd;
+}
+
+/* 次级模拟栏（仅在主图库/查看器显示） */
+.sim-bar {
+  background: rgba(0,0,0,.22);
+  border-bottom: 1px solid var(--deck-border);
+  padding: 7px 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  font-size: 11.5px;
+  color: var(--deck-muted);
+}
+.sim-group { display: inline-flex; align-items: center; gap: 6px; }
+.sim-pill {
+  border: 1px solid rgba(255,255,255,.12);
+  background: rgba(255,255,255,.04);
+  color: var(--deck-muted);
+  font-family: inherit;
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.sim-pill:hover { color: #fff; }
+.sim-pill.active { background: rgba(255,255,255,.16); color: #fff; border-color: rgba(255,255,255,.28); }
+.sim-stat {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+/* 画布舞台 */
+.stage-wrap {
+  padding: 22px 20px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  background: var(--page-bg);
+  transition: background .2s;
+  min-height: calc(100vh - 96px);
+}
+
+/* =====================================================================
+   应用窗口外壳（默认 1280px，可切换 960px 窄窗）
+   ===================================================================== */
+.app-win {
+  width: 100%;
+  max-width: 1240px;
+  height: 760px;
+  background: var(--win);
+  color: var(--ink);
+  border-radius: 14px;
+  box-shadow: var(--shadow-win);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  transition: max-width .24s ease, background .18s, color .18s;
+}
+.app-win.narrow {
+  max-width: 920px;
+}
+
+/* 标注徽标 */
+.anno {
+  display: none;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 4px;
+  letter-spacing: .2px;
+  white-space: nowrap;
+  vertical-align: middle;
+  pointer-events: none;
+  font-family: var(--mono);
+}
+body.show-anno .anno { display: inline-flex; align-items: center; }
+.anno.p0 { background: var(--p0); color: #fff; }
+.anno.p1 { background: var(--p1); color: #fff; }
+.anno.p2 { background: var(--p2); color: #fff; }
+
+.anno-ring { position: relative; }
+body.show-anno .anno-ring.r-p0 { outline: 1.5px dashed rgba(225,29,72,.75); outline-offset: 2px; border-radius: 8px; }
+body.show-anno .anno-ring.r-p1 { outline: 1.5px dashed rgba(217,119,6,.8); outline-offset: 2px; border-radius: 8px; }
+body.show-anno .anno-ring.r-p2 { outline: 1.5px dashed rgba(37,99,235,.75); outline-offset: 2px; border-radius: 8px; }
+
+/* 通用 SVG 图标 */
+.ico { width: 15px; height: 15px; flex: 0 0 auto; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.ico-sm { width: 13px; height: 13px; }
+.ico-lg { width: 42px; height: 42px; stroke-width: 1.3; }
+
+/* =====================================================================
+   顶栏（两段式：标题/面包屑/搜索 + 工具条）
+   ===================================================================== */
+.topbar {
+  background: var(--win);
+  flex: 0 0 auto;
+  user-select: none;
+}
+.tb1 {
+  height: 38px;
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  gap: 10px;
+}
+.traffic {
+  display: inline-flex;
+  gap: 8px;
+  width: 66px;
+  flex: 0 0 auto;
+}
+.traffic i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+.traffic i:nth-child(1) { background: #ff5f57; }
+.traffic i:nth-child(2) { background: #febc2e; }
+.traffic i:nth-child(3) { background: #28c840; }
+
+/* P0-2：面包屑去重——根视图只展示「所有照片 · N 张」，子目录才展示「图库 › 祖先 › 当前」 */
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.crumbs .root-title { font-weight: 600; font-size: 13.5px; color: var(--ink); }
+.crumbs .sep { color: var(--faint); font-size: 11px; }
+.crumbs .link { color: var(--muted); cursor: pointer; padding: 2px 4px; border-radius: 5px; }
+.crumbs .link:hover { background: var(--hover); color: var(--accent); }
+.crumbs .cur { font-weight: 600; color: var(--ink); }
+.crumbs .meta { color: var(--muted); font-size: 11.5px; margin-left: 4px; }
+.crumbs .meta b { color: var(--ink); font-weight: 600; }
+
+.search-box {
+  margin-left: auto;
+  width: 210px;
+  height: 27px;
+  background: var(--chip);
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  color: var(--muted);
+  font-size: 12px;
+  flex: 0 0 auto;
+}
+.search-box input {
+  border: 0; background: transparent; outline: 0;
+  color: var(--ink); font-family: inherit; font-size: 12px; width: 100%;
+}
+.search-box input::placeholder { color: var(--faint); }
+.kbd {
+  font-family: var(--mono);
+  font-size: 10px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  color: var(--faint);
+  background: var(--well);
+}
+
+/* 第二行工具条 */
+.tb2 {
+  height: 44px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  gap: 4px;
+}
+.tb-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.tb-right {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.vsep {
+  width: 1px; height: 16px;
+  background: var(--hair);
+  margin: 0 5px;
+  flex: 0 0 auto;
+}
+.tbtn {
+  height: 30px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--r-btn);
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .12s, color .12s, opacity .12s;
+  position: relative;
+}
+.tbtn:hover:not(:disabled) { background: var(--hover); }
+.tbtn.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 500; }
+.tbtn.primary {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 500;
+}
+.tbtn.primary:hover:not(:disabled) { filter: brightness(.96); }
+/* P0-1：禁用态视觉弱化，不再硬编码 enabled=true */
+.tbtn:disabled {
+  color: var(--faint);
+  opacity: .52;
+  cursor: not-allowed;
+}
+
+/* P0-1：窄窗（<1040px / .narrow）自动隐藏次要按钮文字，防止左右碰撞 */
+.app-win.narrow .tbtn.collapsible .lbl { display: none; }
+.app-win.narrow .tbtn.collapsible { padding: 0 7px; }
+.app-win.narrow .search-box { width: 160px; }
+
+/* 排布三段胶囊 */
+.view-pill {
+  display: inline-flex;
+  background: var(--track);
+  border-radius: 9px;
+  padding: 2px;
+  gap: 1px;
+}
+.view-pill button {
+  width: 30px; height: 26px;
+  border: 0; border-radius: 7px;
+  background: transparent; color: var(--muted);
+  display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer;
+}
+.view-pill button.active {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+/* =====================================================================
+   主工作区（侧栏 + 中央内容区）
+   ===================================================================== */
+.workspace {
+  flex: 1 1 auto;
+  display: flex;
+  min-height: 0;
+  border-top: 1px solid var(--hair);
+}
+
+/* 左侧栏 */
+.sidebar {
+  width: 222px;
+  flex: 0 0 222px;
+  background: var(--sidebar);
+  border-right: 1px solid var(--hair);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.sb-head {
+  height: 46px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 0 0 auto;
+}
+.sb-head strong { font-size: 13px; font-weight: 600; }
+.sb-count {
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--hover);
+  padding: 2px 7px;
+  border-radius: 99px;
+  font-variant-numeric: tabular-nums;
+}
+.sb-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 0 0 10px;
+}
+.sb-sec {
+  margin-top: 8px;
+}
+.sb-sec-h {
+  height: 24px;
+  padding: 0 12px 0 14px;
+  display: flex;
+  align-items: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: .2px;
+}
+.sb-sec-h .act {
+  margin-left: auto;
+  width: 20px; height: 20px;
+  border: 0; background: transparent;
+  color: var(--muted);
+  border-radius: 5px;
+  cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.sb-sec-h .act:hover { background: var(--hover); color: var(--ink); }
+
+.sb-row {
+  height: 28px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.sb-row:hover { background: var(--hover); }
+.sb-row.on { background: var(--sel-row); font-weight: 500; }
+.sb-row .num { margin-left: auto; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sb-row .badge-idx {
+  font-size: 9.5px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+.sb-row .star-ico { color: var(--star); }
+
+/* P2-9：亮/暗色相册统一使用同一种文字+迷你封面行，结构一致 */
+.alb-dot {
+  width: 18px; height: 18px;
+  border-radius: 4px;
+  flex: 0 0 auto;
+  overflow: hidden;
+  border: 1px solid var(--hair);
+}
+.alb-dot svg { width: 100%; height: 100%; display: block; }
+
+.sb-empty {
+  padding: 6px 14px;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+/* 底部托盘 */
+.tray-bar {
+  flex: 0 0 auto;
+  height: 36px;
+  border-top: 1px solid var(--hair);
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.tray-bar:hover { background: var(--hover); color: var(--ink); }
+.tray-bar .chev { margin-left: auto; }
+
+/* 中央内容井 */
+.main-col {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: var(--well);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+/* P1-5：公共筛选 Chip 条（方格 / 纵瀑 / 列表三视图共用） */
+.filter-bar {
+  height: 38px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border-bottom: 1px solid var(--hair);
+  background: var(--well);
+  flex: 0 0 auto;
+  font-size: 11.5px;
+}
+.filter-bar.hidden { display: none; }
+.f-chip {
+  height: 24px;
+  padding: 0 4px 0 9px;
+  border-radius: 99px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 500;
+}
+.f-chip button {
+  width: 16px; height: 16px;
+  border: 0; border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.f-chip button:hover { background: rgba(0,0,0,.1); }
+.f-meta { margin-left: auto; color: var(--muted); }
+.f-clear {
+  border: 0; background: transparent; color: var(--accent-ink);
+  font-family: inherit; font-size: 11.5px; cursor: pointer;
+  padding: 2px 6px; border-radius: 5px;
+}
+.f-clear:hover { background: var(--hover); }
+
+.content-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 14px 18px 84px;
+}
+.group-h {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 4px 0 10px;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+.group-h span { font-size: 10.5px; font-weight: 400; color: var(--faint); }
+
+/* 方格网格 */
+.photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  gap: 14px;
+  margin-bottom: 20px;
+}
+.photo-card {
+  border-radius: var(--r-thumb);
+  cursor: pointer;
+  position: relative;
+  user-select: none;
+  outline: none;
+}
+.photo-thumb {
+  aspect-ratio: 4 / 3;
+  border-radius: var(--r-thumb);
+  overflow: hidden;
+  position: relative;
+  background: var(--chip);
+  border: 1px solid var(--hair);
+  transition: transform .12s;
+}
+.photo-thumb svg { width: 100%; height: 100%; display: block; }
+/* 选中环 */
+.photo-card.selected .photo-thumb {
+  box-shadow: 0 0 0 2px var(--well), 0 0 0 4px var(--accent);
+}
+/* P1-5：键盘方向键游标环（与多选区分） */
+.photo-card.cursor:not(.selected) .photo-thumb {
+  box-shadow: 0 0 0 2px var(--well), 0 0 0 3.5px var(--muted);
+}
+.photo-badge-tl {
+  position: absolute; top: 7px; left: 7px;
+  width: 19px; height: 19px; border-radius: 50%;
+  background: rgba(0,0,0,.45);
+  border: 1.5px solid rgba(255,255,255,.85);
+  color: #fff;
+  display: flex; align-items: center; justify-content: center;
+  opacity: 0; transition: .12s;
+}
+.photo-card:hover .photo-badge-tl,
+.photo-card.selected .photo-badge-tl { opacity: 1; }
+.photo-card.selected .photo-badge-tl {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-on);
+}
+.photo-badge-tr {
+  position: absolute; top: 7px; right: 7px;
+  display: inline-flex; gap: 4px;
+}
+.star-dot {
+  width: 20px; height: 20px; border-radius: 50%;
+  background: rgba(0,0,0,.52);
+  color: var(--star);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 11px;
+}
+.flag-dot {
+  width: 20px; height: 20px; border-radius: 50%;
+  background: rgba(0,0,0,.52);
+  color: #f87171;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 10px;
+}
+.photo-name {
+  margin-top: 5px;
+  font-size: 11.5px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 2px;
+}
+.photo-sub {
+  font-size: 10px;
+  color: var(--muted);
+  padding: 0 2px;
+  display: flex;
+  justify-content: space-between;
+}
+.photo-sub .rating { color: var(--star); letter-spacing: .5px; }
+
+/* 瀑布流 */
+.masonry-grid {
+  column-count: 4;
+  column-gap: 12px;
+  margin-bottom: 18px;
+}
+.app-win.narrow .masonry-grid { column-count: 3; }
+.masonry-grid .photo-card {
+  break-inside: avoid;
+  margin-bottom: 12px;
+}
+.masonry-grid .photo-thumb { aspect-ratio: auto; }
+
+/* 列表视图 */
+.list-wrap { display: flex; flex-direction: column; }
+.list-head, .list-row {
+  display: grid;
+  grid-template-columns: 28px 54px minmax(180px, 1fr) 74px 132px 76px 96px 34px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+}
+.app-win.narrow .list-head,
+.app-win.narrow .list-row {
+  grid-template-columns: 28px 54px minmax(140px, 1fr) 70px 124px 72px 34px;
+}
+.app-win.narrow .col-dims { display: none; }
+.list-head {
+  height: 32px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  border-bottom: 1px solid var(--hair);
+  position: sticky;
+  top: 0;
+  background: var(--well);
+  z-index: 2;
+}
+.list-row {
+  height: 52px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 12px;
+}
+.list-row:hover { background: var(--hover); }
+.list-row.selected { background: var(--accent-soft); }
+.list-thumb {
+  width: 48px; height: 34px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--hair);
+}
+.list-thumb svg { width: 100%; height: 100%; display: block; }
+.fmt-chip {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--chip);
+  color: var(--muted);
+  display: inline-block;
+  font-family: var(--mono);
+}
+.fmt-chip.raw { background: var(--accent-soft); color: var(--accent-ink); }
+.fmt-chip.svg { background: rgba(139,92,246,.14); color: #7c3aed; }
+
+/* P2-8：多选浮动操作栏 */
+.bulk-bar {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%) translateY(16px);
+  background: var(--card);
+  border-radius: 14px;
+  box-shadow: var(--shadow-float);
+  padding: 6px 8px 6px 14px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  z-index: 30;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .18s, transform .18s;
+  white-space: nowrap;
+}
+.bulk-bar.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+  pointer-events: auto;
+}
+.bulk-count {
+  font-size: 12px;
+  font-weight: 600;
+  margin-right: 6px;
+  color: var(--ink);
+}
+.bulk-count b { color: var(--accent-ink); }
+.bulk-btn {
+  height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.bulk-btn:hover { background: var(--hover); }
+.bulk-btn.danger { color: var(--danger); }
+
+/* 底部状态栏（P0-3） */
+.statusbar {
+  height: 28px;
+  flex: 0 0 28px;
+  background: var(--win);
+  border-top: 1px solid var(--status-top);
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  color: var(--muted);
+  gap: 12px;
+}
+.status-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.status-left b { color: var(--ink); font-weight: 600; }
+.status-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--accent);
+  flex: 0 0 auto;
+  animation: pulse 1.4s ease-in-out infinite;
+}
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+.status-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+.range-mock {
+  width: 110px; height: 3px; border-radius: 99px;
+  background: var(--track);
+  position: relative;
+}
+.range-mock::before {
+  content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 42%;
+  border-radius: 99px; background: var(--accent);
+}
+.range-mock::after {
+  content: ""; position: absolute; left: 42%; top: 50%;
+  width: 11px; height: 11px; border-radius: 50%;
+  transform: translate(-50%,-50%);
+  background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.35);
+}
+
+/* =====================================================================
+   空库首屏（P0-1 / P0-2 / P1-6）
+   ===================================================================== */
+.empty-state {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px;
+  gap: 10px;
+}
+.empty-tile {
+  width: 92px; height: 92px;
+  border-radius: 26px;
+  background: var(--chip);
+  color: var(--faint);
+  display: flex; align-items: center; justify-content: center;
+  margin-bottom: 6px;
+}
+.empty-state h2 { font-size: 17px; font-weight: 600; }
+.empty-state p { font-size: 12.5px; color: var(--muted); max-width: 420px; line-height: 1.6; }
+.empty-actions { display: flex; gap: 10px; margin-top: 8px; }
+.btn-cta {
+  height: 34px; padding: 0 16px;
+  border: 0; border-radius: 9px;
+  background: var(--accent); color: var(--accent-on);
+  font-family: inherit; font-size: 12.5px; font-weight: 500;
+  cursor: pointer;
+}
+.btn-sec {
+  height: 34px; padding: 0 16px;
+  border: 1px solid var(--line); border-radius: 9px;
+  background: var(--card); color: var(--ink);
+  font-family: inherit; font-size: 12.5px;
+  cursor: pointer;
+}
+.empty-foot { font-size: 10.5px; color: var(--faint); margin-top: 6px; }
+
+/* =====================================================================
+   P1-4：查看器暗房
+   ===================================================================== */
+.viewer-root {
+  flex: 1 1 auto;
+  background: #0d0d0f;
+  color: #e8e8ec;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  position: relative;
+}
+.v-top {
+  height: 34px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #141416;
+  border-bottom: 1px solid rgba(255,255,255,.07);
+  flex: 0 0 auto;
+  transition: height .18s, opacity .18s;
+}
+.viewer-root.clean .v-top,
+.viewer-root.clean .v-caption,
+.viewer-root.clean .v-film,
+.viewer-root.clean .v-status {
+  height: 0; padding: 0; overflow: hidden; opacity: 0; border: 0;
+}
+.v-btn {
+  height: 24px; padding: 0 7px;
+  border: 0; border-radius: 6px;
+  background: transparent; color: #d4d4d8;
+  font-family: inherit; font-size: 11.5px;
+  display: inline-flex; align-items: center; gap: 4px;
+  cursor: pointer;
+}
+.v-btn:hover { background: rgba(255,255,255,.1); color: #fff; }
+.v-btn.active { background: rgba(0,223,225,.16); color: #00dfe1; }
+.v-title-top {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: #a1a1aa;
+  max-width: 300px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.v-body {
+  flex: 1 1 auto;
+  display: flex;
+  min-height: 0;
+}
+.v-stage-col {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.v-canvas {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px 24px;
+  position: relative;
+}
+.v-photo-frame {
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: 4 / 3;
+  height: 100%;
+  border-radius: 4px;
+  overflow: hidden;
+  box-shadow: 0 20px 60px rgba(0,0,0,.6);
+}
+.v-photo-frame svg { width: 100%; height: 100%; display: block; }
+.v-zoom-pill {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 9px;
+  background: rgba(20,20,24,.78);
+  border: 1px solid rgba(255,255,255,.1);
+  color: #e4e4e7;
+  font-size: 11.5px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  backdrop-filter: blur(8px);
+}
+.v-clean-hint {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(20,20,24,.78);
+  border: 1px solid rgba(255,255,255,.14);
+  color: #e4e4e7;
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  display: none;
+}
+.viewer-root.clean .v-clean-hint { display: block; }
+
+/* 说明条：无说明/无标签时自动隐藏 */
+.v-caption {
+  height: 44px;
+  padding: 0 18px;
+  background: #121214;
+  border-top: 1px solid rgba(255,255,255,.06);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: #d4d4d8;
+  transition: height .18s, opacity .18s;
+  flex: 0 0 auto;
+}
+.v-caption.empty-hidden {
+  height: 0; padding: 0; overflow: hidden; opacity: 0; border: 0;
+}
+.v-caption .tag-pill {
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: rgba(255,255,255,.09);
+  color: #d4d4d8;
+}
+
+/* 胶片条：可折叠（F） */
+.v-film {
+  height: 68px;
+  padding: 8px 14px;
+  background: #111113;
+  border-top: 1px solid rgba(255,255,255,.06);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  flex: 0 0 auto;
+  transition: height .18s, padding .18s, opacity .18s;
+}
+.v-film.collapsed {
+  height: 0; padding: 0 14px; overflow: hidden; opacity: 0; border: 0;
+}
+.film-item {
+  width: 68px; height: 48px;
+  flex: 0 0 68px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 2px solid transparent;
+  cursor: pointer;
+  opacity: .6;
+}
+.film-item:hover { opacity: .9; }
+.film-item.active { border-color: #00dfe1; opacity: 1; }
+.film-item svg { width: 100%; height: 100%; display: block; }
+
+/* 右侧信息栏 */
+.v-info {
+  width: 300px;
+  flex: 0 0 300px;
+  background: #18181b;
+  border-left: 1px solid rgba(255,255,255,.08);
+  padding: 14px 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.v-info.hidden { display: none; }
+.vi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.vi-head strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.vi-expo {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.vi-expo-cell {
+  background: #222226;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.vi-expo-cell b { display: block; font-size: 13px; font-weight: 600; color: #f4f4f5; }
+.vi-expo-cell span { font-size: 10px; color: #8f8f96; }
+.vi-kv {
+  display: grid;
+  grid-template-columns: 52px 1fr;
+  gap: 7px 10px;
+  font-size: 11.5px;
+}
+.vi-kv dt { color: #8f8f96; }
+.vi-kv dd { color: #e4e4e7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vi-histo {
+  height: 62px;
+  border-radius: 8px;
+  background: #111113;
+  overflow: hidden;
+  border: 1px solid rgba(255,255,255,.06);
+}
+.v-status {
+  height: 22px;
+  padding: 0 14px;
+  background: #141416;
+  border-top: 1px solid rgba(255,255,255,.07);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: #9898a0;
+  flex: 0 0 auto;
+}
+
+/* =====================================================================
+   P2-7 设置弹窗 & P2-8 快捷键速查弹窗
+   ===================================================================== */
+.modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--overlay);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  z-index: 60;
+  backdrop-filter: blur(2px);
+}
+.modal-card {
+  width: 100%;
+  max-width: 720px;
+  background: var(--card);
+  color: var(--ink);
+  border-radius: 22px;
+  border: 1px solid var(--hair);
+  box-shadow: var(--shadow-float);
+  padding: 24px;
+}
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.modal-head h3 { font-size: 15.5px; font-weight: 600; }
+.modal-head p { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+.modal-close {
+  width: 28px; height: 28px;
+  border: 0; border-radius: 50%;
+  background: var(--chip); color: var(--muted);
+  cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.modal-close:hover { background: var(--hover); color: var(--ink); }
+.set-sec {
+  font-size: 10.5px; font-weight: 600; color: var(--muted);
+  margin: 14px 0 4px;
+  letter-spacing: .4px;
+}
+.set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--hair);
+}
+.set-row:last-child { border-bottom: 0; }
+.set-row strong { display: block; font-size: 12.5px; font-weight: 600; }
+.set-row span { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; }
+.seg-ctl {
+  display: inline-flex;
+  background: var(--track);
+  padding: 2px;
+  border-radius: 8px;
+  flex: 0 0 auto;
+}
+.seg-ctl button {
+  border: 0; background: transparent; color: var(--muted);
+  font-family: inherit; font-size: 11.5px; padding: 5px 11px;
+  border-radius: 6px; cursor: pointer;
+}
+.seg-ctl button.active {
+  background: var(--card); color: var(--ink); font-weight: 500;
+  box-shadow: 0 1px 3px rgba(0,0,0,.1);
+}
+
+/* 快捷键速查表 */
+.kb-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 18px 28px;
+  margin-top: 6px;
+}
+.app-win.narrow .kb-grid { grid-template-columns: 1fr; }
+.kb-sec h4 {
+  font-size: 11px; font-weight: 600; color: var(--muted);
+  margin-bottom: 6px;
+}
+.kb-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 0;
+  border-bottom: 1px dashed var(--hair);
+  font-size: 12px;
+}
+.kb-item:last-child { border-bottom: 0; }
+.kb-keys { display: inline-flex; gap: 3px; }
+.kb-keys kbd {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--chip);
+  color: var(--ink);
+}
+
+/* =====================================================================
+   底部 P0 / P1 / P2 清单对照卡
+   ===================================================================== */
+.checklist {
+  width: 100%;
+  max-width: 1240px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+@media (max-width: 980px) { .checklist { grid-template-columns: 1fr; } }
+.cl-card {
+  background: var(--card);
+  color: var(--ink);
+  border-radius: 14px;
+  border: 1px solid var(--hair);
+  padding: 14px 16px;
+  box-shadow: 0 4px 18px rgba(0,0,0,.06);
+}
+.cl-card h3 {
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 8px;
+}
+.cl-item {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  padding: 5px 7px;
+  margin: 0 -7px;
+  border-radius: 7px;
+  cursor: pointer;
+  display: flex;
+  gap: 7px;
+  transition: background .12s;
+}
+.cl-item:hover { background: var(--hover); color: var(--ink); }
+.cl-item b { color: var(--ink); font-weight: 600; }
+.cl-num {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  flex: 0 0 auto;
+  margin-top: 2px;
+  padding: 0 4px;
+  height: 15px;
+  line-height: 15px;
+  border-radius: 4px;
+}
+.cl-num.p0 { background: var(--p0-soft); color: var(--p0); }
+.cl-num.p1 { background: var(--p1-soft); color: var(--p1); }
+.cl-num.p2 { background: var(--p2-soft); color: var(--p2); }
+
+/* 工具类 */
+.hidden { display: none !important; }
+.toast {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid var(--hair);
+  box-shadow: var(--shadow-float);
+  border-radius: 10px;
+  padding: 8px 13px;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 300;
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
+  transition: .18s;
+}
+.toast.show { opacity: 1; transform: translateY(0); }
+.toast i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+</style>
+</head>
+<body class="show-anno">
+
+<!-- 顶部原型控制台 -->
+<header class="deck-bar">
+  <div class="deck-brand">
+    <span class="dot"></span>
+    <span>OpenPicasa UI 优化原型</span>
+    <small>基于 v0.7.1-beta.1</small>
+  </div>
+
+  <nav class="deck-tabs" aria-label="原型屏幕">
+    <button class="deck-tab active" data-screen="library"><span class="lvl lvl-p0">P0</span>图库主界面</button>
+    <button class="deck-tab" data-screen="empty"><span class="lvl lvl-p0">P0</span>空库首屏</button>
+    <button class="deck-tab" data-screen="viewer"><span class="lvl lvl-p1">P1</span>查看器暗房</button>
+    <button class="deck-tab" data-screen="settings"><span class="lvl lvl-p2">P2</span>设置弹窗</button>
+    <button class="deck-tab" data-screen="shortcuts"><span class="lvl lvl-p2">P2</span>快捷键速查</button>
+  </nav>
+
+  <div class="deck-controls">
+    <div class="deck-seg" role="group" aria-label="窗口宽度">
+      <button class="active" data-width="wide">1240px</button>
+      <button data-width="narrow">920px 窄窗</button>
+    </div>
+    <div class="deck-seg" role="group" aria-label="主题">
+      <button class="active" data-theme-btn="light">亮色</button>
+      <button data-theme-btn="dark">暗色</button>
+    </div>
+    <button class="deck-toggle on" id="btn-anno">显示优化标注</button>
+  </div>
+</header>
+
+<!-- 交互状态模拟栏 -->
+<div class="sim-bar" id="sim-bar">
+  <div class="sim-group" data-for="library">
+    <span>选择态：</span>
+    <button class="sim-pill" data-sel="none">未选中</button>
+    <button class="sim-pill" data-sel="one">单选 (1)</button>
+    <button class="sim-pill active" data-sel="multi">多选 (3)</button>
+  </div>
+  <div class="sim-group" data-for="library">
+    <span>任务态：</span>
+    <button class="sim-pill" data-task="idle">空闲</button>
+    <button class="sim-pill active" data-task="busy">并行索引+导入</button>
+  </div>
+  <div class="sim-group" data-for="library">
+    <span>路径：</span>
+    <button class="sim-pill active" data-crumb="root">根视图（去重）</button>
+    <button class="sim-pill" data-crumb="sub">子目录面包屑</button>
+  </div>
+  <div class="sim-group hidden" data-for="viewer">
+    <span>说明条：</span>
+    <button class="sim-pill" data-vcap="empty">无说明（自动收起）</button>
+    <button class="sim-pill active" data-vcap="has">有说明/标签</button>
+  </div>
+  <div class="sim-group hidden" data-for="viewer">
+    <button class="sim-pill active" id="v-sim-info">信息栏 (I)</button>
+    <button class="sim-pill active" id="v-sim-film">胶片条 (F)</button>
+    <button class="sim-pill" id="v-sim-clean">纯净看图 (Tab)</button>
+  </div>
+  <span class="sim-stat" id="sim-stat">键盘：←→↑↓ 移动游标 · 0–5 打分 · P 旗标 · ? 快捷键</span>
+</div>
+
+<main class="stage-wrap">
+  <!-- 模拟应用窗口 -->
+  <section class="app-win" id="app-win">
+
+    <!-- ===================== 顶栏（图库 / 空库 / 弹窗底层） ===================== -->
+    <div class="topbar" id="app-topbar">
+      <div class="tb1">
+        <span class="traffic"><i></i><i></i><i></i></span>
+        <div class="crumbs anno-ring r-p0" id="crumb-bar">
+          <!-- 动态渲染 -->
+        </div>
+        <span class="anno p0" title="根视图去重：不再出现 图库 图库 0 张">P0-2</span>
+
+        <label class="search-box">
+          <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="search-input" type="text" placeholder="搜索文件名、文件夹、日期…">
+          <span class="kbd">⌘F</span>
+        </label>
+      </div>
+
+      <div class="tb2">
+        <div class="tb-group">
+          <button class="tbtn collapsible" id="btn-toggle-sb" title="侧栏">
+            <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+            <span class="lbl">侧栏</span>
+          </button>
+          <button class="tbtn primary" id="btn-add-folder" title="添加关注文件夹">
+            <svg class="ico" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6M9 13h6"/></svg>
+            <span class="lbl">添加文件夹</span>
+          </button>
+          <span class="anno p1">P1-6</span>
+          <button class="tbtn collapsible" id="btn-slideshow" title="幻灯片">
+            <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="m10 8 4 2-4 2V8ZM8 20h8M12 16v4"/></svg>
+            <span class="lbl">幻灯片</span>
+          </button>
+          <button class="tbtn collapsible" id="btn-edit" data-needs-sel title="编辑照片">
+            <svg class="ico" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            <span class="lbl">编辑</span>
+          </button>
+        </div>
+
+        <span class="vsep"></span>
+
+        <div class="tb-group anno-ring r-p0">
+          <button class="tbtn collapsible" id="btn-fav" data-needs-sel title="收藏 / 取消收藏">
+            <svg class="ico" viewBox="0 0 24 24"><path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7Z"/></svg>
+            <span class="lbl">收藏</span>
+          </button>
+          <button class="tbtn collapsible" id="btn-cap" data-needs-sel title="说明">
+            <svg class="ico" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/></svg>
+            <span class="lbl">说明</span>
+          </button>
+          <button class="tbtn collapsible" id="btn-tag" data-needs-sel title="标签">
+            <svg class="ico" viewBox="0 0 24 24"><path d="M12 2H2v10l9.3 9.3a2 2 0 0 0 2.8 0l7.2-7.2a2 2 0 0 0 0-2.8L12 2Z"/><circle cx="7.5" cy="7.5" r="1"/></svg>
+            <span class="lbl">标签</span>
+          </button>
+          <button class="tbtn collapsible" id="btn-tray" data-needs-sel title="加入 / 移出照片托盘">
+            <svg class="ico" viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+            <span class="lbl">托盘</span>
+          </button>
+        </div>
+        <span class="anno p0">P0-1</span>
+
+        <div class="tb-right">
+          <div class="view-pill" role="group" aria-label="排布方式">
+            <button class="active" data-view="grid" title="方格">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+            </button>
+            <button data-view="masonry" title="纵向瀑布流">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="10" rx="1"/><rect x="14" y="3" width="7" height="6" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/></svg>
+            </button>
+            <button data-view="list" title="照片列表">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
+            </button>
+          </div>
+          <button class="tbtn collapsible" title="排序">
+            <svg class="ico" viewBox="0 0 24 24"><path d="m3 16 4 4 4-4M7 20V4M21 8l-4-4-4 4M17 4v16"/></svg>
+            <span class="lbl">排序</span>
+          </button>
+          <button class="tbtn collapsible active" id="btn-filter-toggle" title="筛选">
+            <svg class="ico" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+            <span class="lbl">筛选</span>
+          </button>
+          <button class="tbtn collapsible" id="btn-kb-shortcut" title="快捷键速查 (?)">
+            <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2-3 4M12 17h.01"/></svg>
+            <span class="lbl">快捷键</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================== 主工作区（图库 / 空库） ===================== -->
+    <div class="workspace" id="app-workspace">
+      <!-- 侧栏 -->
+      <aside class="sidebar" id="app-sidebar">
+        <div class="sb-head">
+          <strong>本机图库</strong>
+          <span class="sb-count" id="sb-total-count">136</span>
+        </div>
+        <div class="sb-scroll">
+          <div class="sb-sec">
+            <div class="sb-sec-h">图库</div>
+            <div class="sb-row on">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+              所有照片 <span class="num" id="sb-all-num">136</span>
+            </div>
+            <div class="sb-row">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+              最近更改
+            </div>
+            <div class="sb-row">
+              <svg class="ico ico-sm star-ico" viewBox="0 0 24 24" style="fill:currentColor"><polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.7 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2"/></svg>
+              星标 <span class="num" id="sb-star-num">3</span>
+            </div>
+          </div>
+
+          <div class="sb-sec" id="sb-time-sec">
+            <div class="sb-sec-h">时间</div>
+            <div class="sb-row"><svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>2026 <span class="num">82</span></div>
+            <div class="sb-row"><svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>2025 <span class="num">46</span></div>
+            <div class="sb-row"><svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>2024 <span class="num">8</span></div>
+          </div>
+
+          <div class="sb-sec">
+            <div class="sb-sec-h">标签 <button class="act" title="新建标签">+</button></div>
+            <div class="sb-row" id="sb-tag-row">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 2H2v10l9.3 9.3a2 2 0 0 0 2.8 0l7.2-7.2a2 2 0 0 0 0-2.8L12 2Z"/></svg>
+              旅行 <span class="num">24</span>
+            </div>
+          </div>
+
+          <div class="sb-sec anno-ring r-p2">
+            <div class="sb-sec-h">
+              相册 <span class="anno p2" style="margin-left:5px">P2-9</span>
+              <button class="act" title="新建相册">+</button>
+            </div>
+            <div id="sb-album-list"></div>
+          </div>
+
+          <div class="sb-sec">
+            <div class="sb-sec-h anno-ring r-p1">
+              文件夹 <span class="anno p1" style="margin-left:5px">P1-6</span>
+              <button class="act" id="sb-add-folder" title="添加照片文件夹">+</button>
+            </div>
+            <div id="sb-folder-list"></div>
+          </div>
+        </div>
+
+        <div class="tray-bar" id="tray-bar">
+          <svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+          <span>照片托盘（<span id="tray-count">2</span>）</span>
+          <span class="chev">›</span>
+        </div>
+      </aside>
+
+      <!-- 中央内容列 -->
+      <div class="main-col" id="library-col">
+        <!-- P1-5：公共筛选 Chip 条（三视图共用） -->
+        <div class="filter-bar anno-ring r-p1" id="filter-bar">
+          <span style="color:var(--muted)">筛选：</span>
+          <div id="filter-chips" style="display:inline-flex;gap:6px;flex-wrap:wrap"></div>
+          <span class="anno p1">P1-5</span>
+          <span class="f-meta" id="filter-meta">匹配 <b>8</b> 张</span>
+          <button class="f-clear" id="btn-clear-filters">清除全部</button>
+        </div>
+
+        <div class="content-scroll" id="library-scroll">
+          <!-- 动态渲染 Grid / Masonry / List -->
+        </div>
+
+        <!-- P2-8：多选浮动批量操作栏 -->
+        <div class="bulk-bar anno-ring r-p2" id="bulk-bar">
+          <span class="bulk-count">已选 <b id="bulk-n">3</b> 张</span>
+          <button class="bulk-btn" data-toast="已切换收藏状态">收藏</button>
+          <button class="bulk-btn" data-toast="打开批量标签浮层">标签</button>
+          <button class="bulk-btn" data-toast="加入相册">加入相册</button>
+          <button class="bulk-btn" data-toast="已加入照片托盘">托盘</button>
+          <button class="bulk-btn" data-toast="打开批量编辑">编辑</button>
+          <button class="bulk-btn danger" data-toast="确认移到废纸篓？">移到废纸篓</button>
+          <button class="bulk-btn" id="btn-bulk-clear" title="取消选择">✕</button>
+          <span class="anno p2">P2-8</span>
+        </div>
+      </div>
+
+      <!-- 空库首屏列 -->
+      <div class="main-col hidden" id="empty-col">
+        <div class="empty-state">
+          <div class="empty-tile">
+            <svg class="ico ico-lg" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+          </div>
+          <h2>还没有照片</h2>
+          <p>点击顶栏或下方「添加文件夹」开始构建图库；也可以导入之前导出的索引包，跳过重新扫描。</p>
+          <div class="empty-actions">
+            <button class="btn-cta" data-toast="打开系统目录选择器">添加文件夹…</button>
+            <button class="btn-sec" data-toast="打开索引管理 · 导入索引包">导入索引包</button>
+          </div>
+          <div class="empty-foot">支持 JPEG、HEIC、PNG、TIFF、WebP、SVG、RAW · 照片原文件绝不会被修改</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================== 查看器暗房（P1-4） ===================== -->
+    <div class="viewer-root hidden" id="viewer-root">
+      <div class="v-top anno-ring r-p1">
+        <button class="v-btn" id="v-back">‹ 返回</button>
+        <button class="v-btn" title="收藏">♡</button>
+        <button class="v-btn" title="在 Finder 显示">位置</button>
+        <button class="v-btn" title="并排比较 (C)">比较</button>
+        <button class="v-btn active" id="v-toggle-info" title="信息栏 (I)">信息</button>
+        <button class="v-btn active" id="v-toggle-film" title="胶片条 (F)">胶片条</button>
+        <button class="v-btn" id="v-toggle-clean" title="纯净看图 (Tab)">纯净</button>
+        <span class="anno p1">P1-4</span>
+        <!-- P1-4：信息栏打开时不再重复输出完整长文件名 -->
+        <span class="v-title-top" id="v-top-name"></span>
+      </div>
+
+      <div class="v-body">
+        <div class="v-stage-col">
+          <div class="v-canvas">
+            <div class="v-clean-hint">纯净看图模式 · 按 Tab 恢复控件</div>
+            <div class="v-photo-frame" id="v-photo-frame"></div>
+            <div class="v-zoom-pill">
+              <span>适合</span>
+              <span style="opacity:.35">|</span>
+              <span>−</span>
+              <span>100%</span>
+              <span>+</span>
+            </div>
+          </div>
+
+          <div class="v-caption" id="v-caption">
+            <span>黄昏的京都鸭川，水面映着灯笼。</span>
+            <span class="tag-pill">旅行</span>
+            <span class="tag-pill">夜景</span>
+            <span style="margin-left:auto;color:#f5b942">★★★★☆</span>
+          </div>
+
+          <div class="v-film" id="v-film"></div>
+        </div>
+
+        <aside class="v-info" id="v-info">
+          <div class="vi-head">
+            <strong id="vi-filename">KYOTO_20261205_0142.JPG</strong>
+            <button class="v-btn" id="v-info-close">✕</button>
+          </div>
+          <div class="vi-expo">
+            <div class="vi-expo-cell"><b>ISO 200</b><span>感光度</span></div>
+            <div class="vi-expo-cell"><b>35 mm</b><span>焦距</span></div>
+            <div class="vi-expo-cell"><b>f/2.0</b><span>光圈</span></div>
+            <div class="vi-expo-cell"><b>1/125 s</b><span>快门</span></div>
+          </div>
+          <dl class="vi-kv">
+            <dt>尺寸</dt><dd>6000 × 4000 · 24.0 MP</dd>
+            <dt>大小</dt><dd>8.4 MB</dd>
+            <dt>格式</dt><dd>JPEG · sRGB</dd>
+            <dt>日期</dt><dd>2026 年 12 月 5 日 17:42</dd>
+            <dt>相机</dt><dd>Fujifilm X100VI</dd>
+            <dt>目录</dt><dd>~/Pictures/Kyoto</dd>
+          </dl>
+          <div>
+            <div style="font-size:10.5px;color:#8f8f96;margin-bottom:5px">RGB 直方图</div>
+            <div class="vi-histo">
+              <svg viewBox="0 0 260 62" preserveAspectRatio="none" style="width:100%;height:100%">
+                <path d="M0,62 L20,52 L55,28 L90,34 L125,14 L165,24 L205,36 L240,48 L260,62 Z" fill="rgba(239,68,68,.38)"/>
+                <path d="M0,62 L30,48 L70,22 L110,18 L150,26 L190,12 L230,38 L260,62 Z" fill="rgba(34,197,94,.36)"/>
+                <path d="M0,62 L40,42 L85,36 L125,22 L165,10 L210,30 L245,50 L260,62 Z" fill="rgba(59,130,246,.38)"/>
+              </svg>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <div class="v-status">
+        <span id="v-status-left">6000 × 4000 · 8.4 MB · 第 1 / 8 张</span>
+        <span id="v-stage-ratio">舞台占比 86%（优化前约 74%）</span>
+      </div>
+    </div>
+
+    <!-- ===================== 底部状态栏（P0-3） ===================== -->
+    <div class="statusbar anno-ring r-p0" id="app-statusbar">
+      <div class="status-left" id="status-left"></div>
+      <span class="anno p0">P0-3</span>
+      <div class="status-right">
+        <span id="status-zoom-wrap" style="display:inline-flex;align-items:center;gap:8px">
+          <span>缩略图</span>
+          <span class="range-mock"></span>
+          <span style="font-family:var(--mono);width:26px;text-align:right">160</span>
+        </span>
+      </div>
+    </div>
+
+    <!-- ===================== P2-7 设置弹窗 ===================== -->
+    <div class="modal-backdrop hidden" id="modal-settings">
+      <div class="modal-card anno-ring r-p2">
+        <div class="modal-head">
+          <div>
+            <h3>设置 <span class="anno p2" style="margin-left:6px">P2-7</span></h3>
+            <p>偏好即时生效，随图库一起保存。按 Esc 或点击遮罩可关闭。</p>
+          </div>
+          <button class="modal-close" data-close-modal>✕</button>
+        </div>
+
+        <div class="set-sec">外观</div>
+        <div class="set-row">
+          <div><strong>主题</strong><span>跟随系统时，亮暗切换会立即生效</span></div>
+          <div class="seg-ctl">
+            <button>跟随系统</button>
+            <button class="active" data-theme-btn="light">亮色</button>
+            <button data-theme-btn="dark">暗色</button>
+          </div>
+        </div>
+        <div class="set-row">
+          <div><strong>查看器滚轮</strong><span>触控板或鼠标滚轮在查看器里的行为</span></div>
+          <div class="seg-ctl">
+            <button class="active">缩放</button>
+            <button>翻页</button>
+          </div>
+        </div>
+
+        <div class="set-sec">图库</div>
+        <div class="set-row">
+          <div><strong>关注文件夹</strong><span>新增来源会立即开始后台索引；原照片不会被修改</span></div>
+          <button class="btn-cta" style="height:30px;padding:0 12px;font-size:12px" data-toast="打开系统目录选择器">添加文件夹…</button>
+        </div>
+
+        <div class="set-sec">索引</div>
+        <div class="set-row">
+          <div>
+            <strong>索引管理</strong>
+            <!-- P2-7：同步为 M7 新的两页信息架构文案 -->
+            <span>来源与进度、失败项排查、排除规则、存储诊断与导入导出</span>
+          </div>
+          <button class="btn-sec" style="height:30px;padding:0 12px;font-size:12px" data-toast="打开索引管理（来源 / 维护）">打开索引管理</button>
+        </div>
+
+        <div class="set-sec">关于</div>
+        <div class="set-row">
+          <div><strong>OpenPicasa v0.7.1-beta.1</strong><span>本地优先的照片管理器 · 照片目录零写入 · MIT / Apache-2.0</span></div>
+          <button class="btn-sec" style="height:30px;padding:0 12px;font-size:12px" id="btn-open-kb-from-set">查看快捷键</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================== P2-8 快捷键速查弹窗 ===================== -->
+    <div class="modal-backdrop hidden" id="modal-shortcuts">
+      <div class="modal-card anno-ring r-p2" style="max-width:680px">
+        <div class="modal-head">
+          <div>
+            <h3>快捷键速查 <span class="anno p2" style="margin-left:6px">P2-8</span></h3>
+            <p>全局按 ? 打开本面板，按 Esc 关闭。</p>
+          </div>
+          <button class="modal-close" data-close-modal>✕</button>
+        </div>
+        <div class="kb-grid">
+          <div class="kb-sec">
+            <h4>图库浏览与整理</h4>
+            <div class="kb-item"><span>移动游标</span><span class="kb-keys"><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd></span></div>
+            <div class="kb-item"><span>打开大图查看器</span><span class="kb-keys"><kbd>Enter</kbd></span></div>
+            <div class="kb-item"><span>评分 / 清除评分</span><span class="kb-keys"><kbd>0</kbd>–<kbd>5</kbd></span></div>
+            <div class="kb-item"><span>切换旗标</span><span class="kb-keys"><kbd>P</kbd></span></div>
+            <div class="kb-item"><span>全选 / 取消 / 反选</span><span class="kb-keys"><kbd>⌘A</kbd><kbd>⌘D</kbd><kbd>⌘I</kbd></span></div>
+            <div class="kb-item"><span>包含子文件夹</span><span class="kb-keys"><kbd>⌘⇧R</kbd></span></div>
+            <div class="kb-item"><span>缩略图放大 / 缩小 / 复位</span><span class="kb-keys"><kbd>⌘+</kbd><kbd>⌘−</kbd><kbd>⌘0</kbd></span></div>
+          </div>
+          <div class="kb-sec">
+            <h4>查看器与全局</h4>
+            <div class="kb-item"><span>上一张 / 下一张</span><span class="kb-keys"><kbd>←</kbd><kbd>→</kbd></span></div>
+            <div class="kb-item"><span>展开 / 收起信息栏</span><span class="kb-keys"><kbd>I</kbd></span></div>
+            <div class="kb-item"><span>展开 / 收起胶片条</span><span class="kb-keys"><kbd>F</kbd></span></div>
+            <div class="kb-item"><span>纯净看图模式</span><span class="kb-keys"><kbd>Tab</kbd></span></div>
+            <div class="kb-item"><span>并排比较 / 实况播放</span><span class="kb-keys"><kbd>C</kbd><kbd>L</kbd></span></div>
+            <div class="kb-item"><span>聚焦搜索 / 打开设置</span><span class="kb-keys"><kbd>⌘F</kbd><kbd>⌘,</kbd></span></div>
+            <div class="kb-item"><span>打开快捷键速查</span><span class="kb-keys"><kbd>?</kbd></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </section>
+
+  <!-- 优化项对照索引卡片 -->
+  <section class="checklist" aria-label="优化建议对照清单">
+    <div class="cl-card">
+      <h3><span class="lvl lvl-p0">P0</span>高影响问题修复</h3>
+      <div class="cl-item" data-jump="library"><span class="cl-num p0">P0-1</span><div><b>禁用态与窄窗断点</b>：未选中照片禁用编辑/收藏/说明/标签；点上方「920px 窄窗」查看次要按钮自动收敛文字。</div></div>
+      <div class="cl-item" data-jump="empty"><span class="cl-num p0">P0-2</span><div><b>面包屑去重</b>：根视图不再出现「图库 图库 0 张」，子目录才展开「图库 › 祖先 › 当前」。</div></div>
+      <div class="cl-item" data-jump="library"><span class="cl-num p0">P0-3</span><div><b>底栏暗色分隔线与并行任务</b>：暗色顶边改走白线 token；索引与导入并行时用 <code>·</code> 拼接显示。</div></div>
+    </div>
+    <div class="cl-card">
+      <h3><span class="lvl lvl-p1">P1</span>核心浏览与看图体验</h3>
+      <div class="cl-item" data-jump="viewer"><span class="cl-num p1">P1-4</span><div><b>查看器空间回收与去重</b>：无说明自动隐藏说明条、胶片条可折叠（F）、纯净模式（Tab），消除 4 处文件名重复。</div></div>
+      <div class="cl-item" data-jump="library"><span class="cl-num p1">P1-5</span><div><b>三视图交互对齐</b>：方格/瀑布流/列表共用筛选 Chip 条，网格支持方向键游标移动与打分/旗标。</div></div>
+      <div class="cl-item" data-jump="empty"><span class="cl-num p1">P1-6</span><div><b>入口语义统一</b>：统一叫「添加文件夹」，侧栏「文件夹」组头补齐 <code>+</code> 快捷按钮。</div></div>
+    </div>
+    <div class="cl-card">
+      <h3><span class="lvl lvl-p2">P2</span>细节打磨与效率增强</h3>
+      <div class="cl-item" data-jump="settings"><span class="cl-num p2">P2-7</span><div><b>设置弹窗修复与文案同步</b>：自适应宽度无 0 高度裁切、Esc 与遮罩关闭、同步「来源 / 维护」描述。</div></div>
+      <div class="cl-item" data-jump="shortcuts"><span class="cl-num p2">P2-8</span><div><b>浮动批量操作栏 & 快捷键速查</b>：多选 ≥2 张底部浮出上下文操作条；全局按 <code>?</code> 打开速查。</div></div>
+      <div class="cl-item" data-jump="library"><span class="cl-num p2">P2-9</span><div><b>亮/暗色结构一致</b>：相册行在亮暗色保持同一种结构，暗色星标改用暖琥珀金 <code>#fbbf24</code>。</div></div>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast"><i></i><span id="toast-msg"></span></div>
+
+<script>
+// ================= 示例照片（纯内联 SVG，零外部请求） =================
+const PHOTOS = [
+  { id:1, name:"KYOTO_20261205_0142.JPG", fmt:"JPEG", size:"8.4 MB", dims:"6000×4000", date:"2026-12-05 17:42", rating:4, star:true, flag:false, h:190, c:["#1e3a5f","#f59e0b","#fb7185"], scene:"sunset" },
+  { id:2, name:"ARASHIYAMA_BAMBOO.RAW", fmt:"RAW", size:"34.2 MB", dims:"6240×4160", date:"2026-12-05 09:15", rating:5, star:true, flag:true, h:240, c:["#14532d","#4ade80","#0f172a"], scene:"forest" },
+  { id:3, name:"KAMO_RIVER_WALK.HEIC", fmt:"HEIC", size:"3.1 MB", dims:"4032×3024", date:"2026-12-04 16:08", rating:3, star:false, flag:false, h:160, c:["#0c4a6e","#38bdf8","#bae6fd"], scene:"sea" },
+  { id:4, name:"COFFEE_DRIP_BAR.JPG", fmt:"JPEG", size:"5.6 MB", dims:"5472×3648", date:"2026-12-03 10:22", rating:0, star:false, flag:false, h:210, c:["#451a03","#d97706","#fef3c7"], scene:"arch" },
+  { id:5, name:"STREET_LANTERN.JPG", fmt:"JPEG", size:"6.8 MB", dims:"6000×4000", date:"2026-12-02 20:11", rating:4, star:true, flag:false, h:175, c:["#18181b","#e11d48","#fbbf24"], scene:"sunset" },
+  { id:6, name:"ROUTE_MAP_ICON.SVG", fmt:"SVG", size:"42 KB", dims:"1024×1024", date:"2026-12-01 14:30", rating:0, star:false, flag:false, h:155, c:["#312e81","#818cf8","#c7d2fe"], scene:"arch" },
+  { id:7, name:"BEACH_MORNING_08.PNG", fmt:"PNG", size:"12.9 MB", dims:"4032×3024", date:"2026-11-28 07:50", rating:2, star:false, flag:false, h:200, c:["#155e75","#2dd4bf","#fde68a"], scene:"sea" },
+  { id:8, name:"MT_FUJI_RIDGE.DNG", fmt:"RAW", size:"41.7 MB", dims:"7008×4672", date:"2026-11-25 06:40", rating:5, star:false, flag:true, h:225, c:["#1e1b4b","#6366f1","#f1f5f9"], scene:"mountain" }
+];
+
+function photoSvg(p, uid = "") {
+  const [a, b, c] = p.c;
+  const g = `g${p.id}${uid}`;
+  if (p.scene === "sunset") {
+    return `<svg viewBox="0 0 320 240" preserveAspectRatio="xMidYMid slice">
+      <defs><linearGradient id="${g}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset=".58" stop-color="${c}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs>
+      <rect width="320" height="240" fill="url(#${g})"/>
+      <circle cx="165" cy="128" r="34" fill="#fff7ed" opacity=".9"/>
+      <path d="M0,152 Q80,130 165,152 T320,148 L320,240 L0,240Z" fill="#0f172a" opacity=".78"/>
+      <path d="M0,176 Q100,164 210,180 T320,172 L320,240 L0,240Z" fill="#020617" opacity=".88"/>
+      <rect x="130" y="182" width="70" height="3" rx="2" fill="${b}" opacity=".65"/>
+    </svg>`;
+  }
+  if (p.scene === "forest") {
+    return `<svg viewBox="0 0 320 240" preserveAspectRatio="xMidYMid slice">
+      <defs><linearGradient id="${g}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${c}"/></linearGradient></defs>
+      <rect width="320" height="240" fill="url(#${g})"/>
+      <circle cx="235" cy="54" r="56" fill="${b}" opacity=".28"/>
+      <path d="M52,240 L60,0 M108,240 L102,0 M162,240 L170,0 M216,240 L210,0 M274,240 L264,0" stroke="${b}" stroke-width="10" opacity=".26"/>
+      <path d="M22,240 L30,0 M140,240 L144,0 M248,240 L256,0" stroke="#052e16" stroke-width="14" opacity=".65"/>
+    </svg>`;
+  }
+  if (p.scene === "sea") {
+    return `<svg viewBox="0 0 320 240" preserveAspectRatio="xMidYMid slice">
+      <defs><linearGradient id="${g}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}"/><stop offset=".52" stop-color="${b}"/><stop offset="1" stop-color="${a}"/></linearGradient></defs>
+      <rect width="320" height="240" fill="url(#${g})"/>
+      <rect y="128" width="320" height="112" fill="${a}" opacity=".55"/>
+      <path d="M0,152 Q70,144 140,154 T320,150" stroke="#fff" stroke-width="3" fill="none" opacity=".5"/>
+      <path d="M0,186 Q90,176 180,188 T320,182" stroke="#fff" stroke-width="2.5" fill="none" opacity=".35"/>
+      <circle cx="250" cy="56" r="24" fill="#fffbeb" opacity=".82"/>
+    </svg>`;
+  }
+  if (p.scene === "mountain") {
+    return `<svg viewBox="0 0 320 240" preserveAspectRatio="xMidYMid slice">
+      <defs><linearGradient id="${g}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs>
+      <rect width="320" height="240" fill="url(#${g})"/>
+      <polygon points="40,240 160,68 280,240" fill="#1e293b"/>
+      <polygon points="122,122 160,68 198,122 178,112 160,126 142,110" fill="${c}" opacity=".95"/>
+      <polygon points="0,240 90,142 180,240" fill="#0f172a" opacity=".85"/>
+    </svg>`;
+  }
+  return `<svg viewBox="0 0 320 240" preserveAspectRatio="xMidYMid slice">
+    <defs><linearGradient id="${g}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs>
+    <rect width="320" height="240" fill="url(#${g})"/>
+    <rect x="44" y="64" width="96" height="176" rx="6" fill="${c}" opacity=".22"/>
+    <rect x="164" y="42" width="112" height="198" rx="6" fill="#000" opacity=".28"/>
+    <circle cx="92" cy="112" r="24" fill="${c}" opacity=".7"/>
+  </svg>`;
+}
+
+// ================= 状态 =================
+const state = {
+  screen: "library",
+  theme: "light",
+  width: "wide",
+  view: "grid",
+  selected: new Set([1, 2, 5]),
+  cursor: 1,
+  crumb: "root",
+  task: "busy",
+  filters: [
+    { key: "rating", label: "评分 ≥ 3 星" },
+    { key: "type", label: "含 RAW" }
+  ],
+  vCaption: "has",
+  vInfo: true,
+  vFilm: true,
+  vClean: false,
+  vIndex: 0
+};
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+let toastTimer;
+function showToast(msg) {
+  const el = $("#toast");
+  $("#toast-msg").textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 1900);
+}
+
+// ================= 渲染函数 =================
+function renderCrumbs() {
+  const bar = $("#crumb-bar");
+  if (state.screen === "empty") {
+    // P0-2：空库不再出现「图库 图库 0 张」
+    bar.innerHTML = `<span class="root-title">所有照片</span><span class="meta"><b>0</b> 张</span>`;
+    return;
+  }
+  if (state.crumb === "root") {
+    bar.innerHTML = `<span class="root-title">所有照片</span><span class="meta"><b>136</b> 张 · 2024—2026</span>`;
+  } else {
+    bar.innerHTML = `
+      <span class="link" data-crumb-click="root">图库</span>
+      <span class="sep">›</span>
+      <span class="link">Pictures</span>
+      <span class="sep">›</span>
+      <span class="cur">Kyoto</span>
+      <span class="meta"><b>8</b> 张</span>
+    `;
+  }
+}
+
+function renderSidebar() {
+  const empty = state.screen === "empty";
+  $("#sb-total-count").textContent = empty ? "0" : "136";
+  $("#sb-all-num").textContent = empty ? "0" : "136";
+  $("#sb-star-num").textContent = empty ? "0" : "3";
+  $("#sb-time-sec").classList.toggle("hidden", empty);
+  $("#sb-tag-row").classList.toggle("hidden", empty);
+  $("#tray-count").textContent = empty ? "空" : "2";
+
+  const albEl = $("#sb-album-list");
+  if (empty) {
+    albEl.innerHTML = `<div class="sb-empty">暂无相册</div>`;
+  } else {
+    // P2-9：亮/暗色统一使用「迷你封面 + 标题 + 计数」行结构
+    albEl.innerHTML = [
+      { n: "京都冬旅", c: 18, p: PHOTOS[0] },
+      { n: "精选胶片", c: 9, p: PHOTOS[7] }
+    ].map(a => `
+      <div class="sb-row">
+        <span class="alb-dot">${photoSvg(a.p, "a")}</span>
+        ${a.n}<span class="num">${a.c}</span>
+      </div>
+    `).join("");
+  }
+
+  const fldEl = $("#sb-folder-list");
+  if (empty) {
+    fldEl.innerHTML = `<div class="sb-empty">还没有加入文件夹<br>点击上方 + 或顶栏「添加文件夹」</div>`;
+  } else {
+    fldEl.innerHTML = `
+      <div class="sb-row">
+        <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>
+        Kyoto <span class="num">136</span> <span class="badge-idx">索引</span>
+      </div>
+    `;
+  }
+}
+
+function renderToolbarDisabled() {
+  const empty = state.screen === "empty";
+  const hasSel = !empty && state.selected.size > 0;
+  // P0-1：空库禁用幻灯片；未选中禁用编辑/收藏/说明/标签/托盘
+  $("#btn-slideshow").disabled = empty;
+  $$("[data-needs-sel]").forEach(btn => {
+    btn.disabled = !hasSel;
+    btn.title = hasSel ? btn.dataset.origTitle || btn.title : "请先选择照片";
+  });
+}
+
+function renderFilterBar() {
+  const bar = $("#filter-bar");
+  if (state.filters.length === 0) {
+    bar.classList.add("hidden");
+    return;
+  }
+  bar.classList.remove("hidden");
+  $("#filter-chips").innerHTML = state.filters.map(f => `
+    <span class="f-chip">${f.label}<button data-rm-filter="${f.key}" title="移除筛选">✕</button></span>
+  `).join("");
+  $("#filter-meta").innerHTML = `匹配 <b>${PHOTOS.length}</b> 张`;
+}
+
+function renderPhotos() {
+  const host = $("#library-scroll");
+  if (state.view === "list") {
+    host.innerHTML = `
+      <div class="list-wrap">
+        <div class="list-head">
+          <span></span><span>预览</span><span>名称</span><span>类型</span>
+          <span>拍摄日期</span><span>大小</span><span class="col-dims">尺寸</span><span>星标</span>
+        </div>
+        ${PHOTOS.map(p => {
+          const sel = state.selected.has(p.id);
+          const fmtCls = p.fmt === "RAW" ? "raw" : (p.fmt === "SVG" ? "svg" : "");
+          return `<div class="list-row ${sel ? "selected" : ""}" data-photo="${p.id}">
+            <span style="text-align:center;color:${sel ? "var(--accent)" : "var(--faint)"}">${sel ? "☑" : "☐"}</span>
+            <span class="list-thumb">${photoSvg(p, "l")}</span>
+            <span style="font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${p.name}</span>
+            <span><span class="fmt-chip ${fmtCls}">${p.fmt}</span></span>
+            <span style="color:var(--muted);font-variant-numeric:tabular-nums">${p.date}</span>
+            <span style="color:var(--muted);font-variant-numeric:tabular-nums">${p.size}</span>
+            <span class="col-dims" style="color:var(--muted);font-variant-numeric:tabular-nums">${p.dims}</span>
+            <span style="color:${p.star ? "var(--star)" : "var(--faint)"};text-align:center">${p.star ? "★" : "☆"}</span>
+          </div>`;
+        }).join("")}
+      </div>
+    `;
+  } else {
+    const cls = state.view === "masonry" ? "masonry-grid" : "photo-grid";
+    host.innerHTML = `
+      <div class="group-h">2026 年 12 月 <span>${PHOTOS.length} 张</span></div>
+      <div class="${cls}">
+        ${PHOTOS.map(p => {
+          const sel = state.selected.has(p.id);
+          const cur = state.cursor === p.id;
+          const style = state.view === "masonry" ? `style="height:${p.h}px"` : "";
+          const stars = p.rating > 0 ? "★".repeat(p.rating) : "";
+          return `<div class="photo-card ${sel ? "selected" : ""} ${cur ? "cursor" : ""}" data-photo="${p.id}">
+            <div class="photo-thumb" ${style}>
+              ${photoSvg(p)}
+              <span class="photo-badge-tl">
+                <svg class="ico ico-sm" style="width:11px;height:11px;stroke-width:2.6" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+              </span>
+              <span class="photo-badge-tr">
+                ${p.flag ? `<span class="flag-dot" title="已加旗标">⚑</span>` : ""}
+                ${p.star ? `<span class="star-dot" title="已收藏">★</span>` : ""}
+              </span>
+            </div>
+            <div class="photo-name">${p.name}</div>
+            <div class="photo-sub">
+              <span>${p.fmt} · ${p.size}</span>
+              <span class="rating">${stars}</span>
+            </div>
+          </div>`;
+        }).join("")}
+      </div>
+    `;
+  }
+
+  // 多选浮动栏（P2-8）
+  const bulk = $("#bulk-bar");
+  const showBulk = state.screen === "library" && state.selected.size >= 2;
+  bulk.classList.toggle("show", showBulk);
+  $("#bulk-n").textContent = state.selected.size;
+}
+
+function renderStatusbar() {
+  const left = $("#status-left");
+  const empty = state.screen === "empty";
+  $("#status-zoom-wrap").style.display = state.view === "list" ? "none" : "inline-flex";
+
+  if (empty) {
+    left.innerHTML = `<b>0</b> 张照片`;
+    return;
+  }
+  if (state.task === "busy") {
+    // P0-3：并行任务用 · 拼接，不再丢弃第二条状态
+    left.innerHTML = `<span class="status-dot"></span><span>已处理 <b>128</b> 张 · 已用 00:42 · 导入索引 34 / 80</span>`;
+  } else {
+    const sel = state.selected.size;
+    left.innerHTML = sel > 0
+      ? `<b>136</b> 张照片 · 已选 <b>${sel}</b> 张`
+      : `<b>136</b> 张照片`;
+  }
+}
+
+function renderViewer() {
+  const root = $("#viewer-root");
+  const p = PHOTOS[state.vIndex];
+  $("#v-photo-frame").innerHTML = photoSvg(p, "v");
+  $("#vi-filename").textContent = p.name;
+  // P1-4：信息栏打开时，顶栏不再重复显示完整长文件名
+  $("#v-top-name").textContent = state.vInfo ? "" : p.name;
+  $("#v-info").classList.toggle("hidden", !state.vInfo || state.vClean);
+  $("#v-toggle-info").classList.toggle("active", state.vInfo && !state.vClean);
+
+  const capHidden = state.vCaption === "empty";
+  $("#v-caption").classList.toggle("empty-hidden", capHidden);
+  $("#v-film").classList.toggle("collapsed", !state.vFilm);
+  $("#v-toggle-film").classList.toggle("active", state.vFilm && !state.vClean);
+
+  root.classList.toggle("clean", state.vClean);
+  $("#v-toggle-clean").classList.toggle("active", state.vClean);
+  $("#v-sim-info").classList.toggle("active", state.vInfo);
+  $("#v-sim-film").classList.toggle("active", state.vFilm);
+  $("#v-sim-clean").classList.toggle("active", state.vClean);
+
+  $("#v-film").innerHTML = PHOTOS.map((ph, i) => `
+    <div class="film-item ${i === state.vIndex ? "active" : ""}" data-film="${i}">${photoSvg(ph, "f")}</div>
+  `).join("");
+  $("#v-status-left").textContent = `${p.dims.replace("×"," × ")} · ${p.size} · 第 ${state.vIndex + 1} / ${PHOTOS.length} 张`;
+
+  let chromeH = 0;
+  if (!state.vClean) {
+    chromeH = 34 + 22 + (capHidden ? 0 : 44) + (state.vFilm ? 68 : 0);
+  }
+  const ratio = Math.round(((760 - chromeH) / 760) * 100);
+  $("#v-stage-ratio").textContent = `纵向看图占比 ${ratio}%（优化前固定 74%）`;
+}
+
+function renderScreen() {
+  const isViewer = state.screen === "viewer";
+  const isEmpty = state.screen === "empty";
+  $("#app-topbar").classList.toggle("hidden", isViewer);
+  $("#app-workspace").classList.toggle("hidden", isViewer);
+  $("#app-statusbar").classList.toggle("hidden", isViewer);
+  $("#viewer-root").classList.toggle("hidden", !isViewer);
+
+  $("#library-col").classList.toggle("hidden", isEmpty);
+  $("#empty-col").classList.toggle("hidden", !isEmpty);
+
+  $("#modal-settings").classList.toggle("hidden", state.screen !== "settings");
+  $("#modal-shortcuts").classList.toggle("hidden", state.screen !== "shortcuts");
+
+  $$(".deck-tab").forEach(b => b.classList.toggle("active", b.dataset.screen === state.screen));
+  $$("#sim-bar .sim-group").forEach(g => {
+    const show = (g.dataset.for === "viewer") === isViewer && (state.screen === "library" || isViewer);
+    g.classList.toggle("hidden", !show);
+  });
+
+  renderCrumbs();
+  renderSidebar();
+  renderToolbarDisabled();
+  renderFilterBar();
+  renderPhotos();
+  renderStatusbar();
+  if (isViewer) renderViewer();
+}
+
+// ================= 事件绑定 =================
+$$(".deck-tab").forEach(btn => {
+  btn.addEventListener("click", () => { state.screen = btn.dataset.screen; renderScreen(); });
+});
+$$(".cl-item").forEach(el => {
+  el.addEventListener("click", () => {
+    state.screen = el.dataset.jump;
+    renderScreen();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+});
+
+// 宽度 / 主题 / 标注
+$$("[data-width]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    state.width = btn.dataset.width;
+    $("#app-win").classList.toggle("narrow", state.width === "narrow");
+    $$("[data-width]").forEach(b => b.classList.toggle("active", b === btn));
+  });
+});
+function setTheme(t) {
+  state.theme = t;
+  document.documentElement.dataset.theme = t;
+  $$("[data-theme-btn]").forEach(b => b.classList.toggle("active", b.dataset.themeBtn === t));
+}
+$$("[data-theme-btn]").forEach(btn => btn.addEventListener("click", () => setTheme(btn.dataset.themeBtn)));
+
+$("#btn-anno").addEventListener("click", (e) => {
+  const on = document.body.classList.toggle("show-anno");
+  e.currentTarget.classList.toggle("on", on);
+});
+
+// 状态模拟
+$$("[data-sel]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const v = btn.dataset.sel;
+    state.selected = v === "none" ? new Set() : (v === "one" ? new Set([1]) : new Set([1, 2, 5]));
+    $$("[data-sel]").forEach(b => b.classList.toggle("active", b === btn));
+    renderToolbarDisabled(); renderPhotos(); renderStatusbar();
+  });
+});
+$$("[data-task]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    state.task = btn.dataset.task;
+    $$("[data-task]").forEach(b => b.classList.toggle("active", b === btn));
+    renderStatusbar();
+  });
+});
+$$("[data-crumb]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    state.crumb = btn.dataset.crumb;
+    $$("[data-crumb]").forEach(b => b.classList.toggle("active", b === btn));
+    renderCrumbs();
+  });
+});
+
+// 视图切换
+$$("[data-view]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    state.view = btn.dataset.view;
+    $$("[data-view]").forEach(b => b.classList.toggle("active", b === btn));
+    renderPhotos(); renderStatusbar();
+  });
+});
+
+// 筛选条
+$("#filter-chips").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-rm-filter]");
+  if (!b) return;
+  state.filters = state.filters.filter(f => f.key !== b.dataset.rmFilter);
+  renderFilterBar();
+});
+$("#btn-clear-filters").addEventListener("click", () => {
+  state.filters = [];
+  renderFilterBar();
+  showToast("已清除全部筛选条件");
+});
+$("#btn-filter-toggle").addEventListener("click", () => {
+  if (state.filters.length === 0) {
+    state.filters = [{ key: "rating", label: "评分 ≥ 3 星" }, { key: "type", label: "含 RAW" }];
+  } else {
+    state.filters = [];
+  }
+  renderFilterBar();
+});
+
+// 照片点击选中 / 双击进查看器
+$("#library-scroll").addEventListener("click", (e) => {
+  const card = e.target.closest("[data-photo]");
+  if (!card) return;
+  const id = Number(card.dataset.photo);
+  state.cursor = id;
+  if (e.metaKey || e.ctrlKey || e.target.closest(".photo-badge-tl")) {
+    if (state.selected.has(id)) state.selected.delete(id);
+    else state.selected.add(id);
+  } else {
+    state.selected = new Set([id]);
+  }
+  renderToolbarDisabled(); renderPhotos(); renderStatusbar();
+});
+$("#library-scroll").addEventListener("dblclick", (e) => {
+  const card = e.target.closest("[data-photo]");
+  if (!card) return;
+  const id = Number(card.dataset.photo);
+  state.vIndex = Math.max(0, PHOTOS.findIndex(p => p.id === id));
+  state.screen = "viewer";
+  renderScreen();
+});
+
+$("#btn-bulk-clear").addEventListener("click", () => {
+  state.selected.clear();
+  renderToolbarDisabled(); renderPhotos(); renderStatusbar();
+});
+$("#btn-toggle-sb").addEventListener("click", () => $("#app-sidebar").classList.toggle("hidden"));
+$("#btn-add-folder").addEventListener("click", () => showToast("打开系统目录选择器（添加文件夹）"));
+$("#sb-add-folder").addEventListener("click", () => showToast("从侧栏快捷添加照片文件夹"));
+$("#btn-kb-shortcut").addEventListener("click", () => { state.screen = "shortcuts"; renderScreen(); });
+$("#btn-open-kb-from-set").addEventListener("click", () => { state.screen = "shortcuts"; renderScreen(); });
+
+// 查看器控制
+$("#v-back").addEventListener("click", () => { state.screen = "library"; renderScreen(); });
+$("#v-toggle-info").addEventListener("click", () => { state.vInfo = !state.vInfo; state.vClean = false; renderViewer(); });
+$("#v-info-close").addEventListener("click", () => { state.vInfo = false; renderViewer(); });
+$("#v-toggle-film").addEventListener("click", () => { state.vFilm = !state.vFilm; state.vClean = false; renderViewer(); });
+$("#v-toggle-clean").addEventListener("click", () => { state.vClean = !state.vClean; renderViewer(); });
+$("#v-sim-info").addEventListener("click", () => { state.vInfo = !state.vInfo; renderViewer(); });
+$("#v-sim-film").addEventListener("click", () => { state.vFilm = !state.vFilm; renderViewer(); });
+$("#v-sim-clean").addEventListener("click", () => { state.vClean = !state.vClean; renderViewer(); });
+$$("[data-vcap]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    state.vCaption = btn.dataset.vcap;
+    $$("[data-vcap]").forEach(b => b.classList.toggle("active", b === btn));
+    renderViewer();
+  });
+});
+$("#v-film").addEventListener("click", (e) => {
+  const item = e.target.closest("[data-film]");
+  if (!item) return;
+  state.vIndex = Number(item.dataset.film);
+  renderViewer();
+});
+
+// 弹窗关闭 & Toast
+$$("[data-close-modal]").forEach(b => b.addEventListener("click", () => { state.screen = "library"; renderScreen(); }));
+$$(".modal-backdrop").forEach(bd => bd.addEventListener("click", (e) => {
+  if (e.target === bd) { state.screen = "library"; renderScreen(); }
+}));
+document.body.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-toast]");
+  if (t) showToast(t.dataset.toast);
+});
+
+// 全局键盘交互
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.key === "Escape") {
+    if (state.screen === "settings" || state.screen === "shortcuts" || state.screen === "viewer") {
+      state.screen = "library"; renderScreen();
+    }
+    return;
+  }
+  if (e.key === "?") {
+    state.screen = state.screen === "shortcuts" ? "library" : "shortcuts";
+    renderScreen(); return;
+  }
+  if (state.screen === "viewer") {
+    if (e.key === "i" || e.key === "I") { state.vInfo = !state.vInfo; renderViewer(); }
+    if (e.key === "f" || e.key === "F") { state.vFilm = !state.vFilm; renderViewer(); }
+    if (e.key === "Tab") { e.preventDefault(); state.vClean = !state.vClean; renderViewer(); }
+    if (e.key === "ArrowRight") { state.vIndex = (state.vIndex + 1) % PHOTOS.length; renderViewer(); }
+    if (e.key === "ArrowLeft") { state.vIndex = (state.vIndex - 1 + PHOTOS.length) % PHOTOS.length; renderViewer(); }
+    return;
+  }
+  if (state.screen === "library") {
+    const idx = Math.max(0, PHOTOS.findIndex(p => p.id === state.cursor));
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+      e.preventDefault();
+      state.cursor = PHOTOS[(idx + 1) % PHOTOS.length].id;
+      renderPhotos();
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+      e.preventDefault();
+      state.cursor = PHOTOS[(idx - 1 + PHOTOS.length) % PHOTOS.length].id;
+      renderPhotos();
+    } else if (e.key === "Enter") {
+      state.vIndex = idx; state.screen = "viewer"; renderScreen();
+    } else if (["0","1","2","3","4","5"].includes(e.key)) {
+      PHOTOS[idx].rating = Number(e.key);
+      renderPhotos(); showToast(`已为 ${PHOTOS[idx].name} 评分：${e.key} 星`);
+    } else if (e.key === "p" || e.key === "P") {
+      PHOTOS[idx].flag = !PHOTOS[idx].flag;
+      renderPhotos(); showToast(PHOTOS[idx].flag ? "已加旗标" : "已取消旗标");
+    }
+  }
+});
+
+renderScreen();
+</script>
+</body>
+</html>
