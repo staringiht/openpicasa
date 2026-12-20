@@ -40,6 +40,19 @@ pub(crate) mod hig_library;
 /// 底栏「已用」计时允许的空档（批次切换时 `running` 会短暂为 false）。
 const INDEX_RUN_GAP: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// 当前页面自绘顶栏的高度，也就是 macOS 红绿灯应当居中的栏高。
+/// 图库 HIG 顶栏 52、查看器 48、编辑台 52——各自控件都在整个栏内居中，
+/// 红绿灯不能再按旧版两行顶栏的标题带（36/34）摆放，否则会偏高地贴着左侧按钮。
+fn traffic_lights_band_height(editor: bool, viewer: bool) -> f32 {
+    if editor {
+        crate::editor::TOPBAR_H
+    } else if viewer {
+        crate::viewer::TOP_H
+    } else {
+        hig_library::TOOLBAR_H
+    }
+}
+
 /// M6 直读：左栏「.. 返回上级」行的 folder_id（FS 目录 id 段的起点）。
 ///
 /// `library.rs::set_direct_subdir_rows` 用它标记「这是文件系统目录，不在 DB 里」：
@@ -8674,14 +8687,9 @@ impl eframe::App for OpenPicasaApp {
         // M3.1：macOS 上把红绿灯嵌进自绘顶栏（与 `with_fullsize_content_view`
         // 配套）。AppKit 每次窗口布局都会重置按钮位置，所以**每帧**都要调；
         // 其他平台此调用是空操作。
-        // 双行顶栏：红绿灯与面包屑同在上行（§7 像素校准）。
-        // 编辑台顶栏是一整行 52（没有「标题带 + 工具栏」两行），红绿灯要跟着
-        // 压到这一行的垂直中线，否则会比返回按钮高出 8 px。
-        let title_band = if self.editor.is_some() {
-            crate::editor::TOPBAR_H
-        } else {
-            Metrics::topbar_title_band(self.theme.dark)
-        };
+        // 图库 HIG、查看器、编辑台都是单行自绘顶栏，红绿灯居中于各自整条顶栏，
+        // 而不是旧版「标题带 + 工具条」的标题带。
+        let title_band = traffic_lights_band_height(self.editor.is_some(), self.viewer.is_some());
         frame.set_traffic_lights_position(&ctx, egui::Rangef::new(0.0, title_band), 14.0);
 
         self.pump_events(&ctx);
@@ -9630,5 +9638,20 @@ mod m4_tests {
             .map(|c| c.photo_count)
             .collect();
         assert_eq!(kids, vec![10, 10]);
+    }
+}
+
+#[cfg(test)]
+mod traffic_light_tests {
+    use super::traffic_lights_band_height;
+
+    /// macOS 红绿灯应与单行自绘顶栏的垂直中线对齐：
+    /// 图库 HIG 52、查看器 48、编辑台 52；不能再沿用旧版标题带 36/34 的高度。
+    #[test]
+    fn traffic_lights_are_centered_in_the_active_single_row_titlebar() {
+        assert_eq!(traffic_lights_band_height(false, false), 52.0);
+        assert_eq!(traffic_lights_band_height(false, true), 48.0);
+        assert_eq!(traffic_lights_band_height(true, false), 52.0);
+        assert_eq!(traffic_lights_band_height(true, true), 52.0);
     }
 }

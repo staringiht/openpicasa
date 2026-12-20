@@ -36,7 +36,7 @@ use super::OpenPicasaApp;
 // =====================================================================
 
 const SIDEBAR_W: f32 = 236.0;
-const TOOLBAR_H: f32 = 52.0;
+pub(super) const TOOLBAR_H: f32 = 52.0;
 const STATUS_H: f32 = 32.0;
 const INSPECTOR_W: f32 = 280.0;
 const FILTER_H: f32 = 38.0;
@@ -54,6 +54,17 @@ const FILTER_BAR_H: f32 = 38.0;
 const MIN_CELL: f32 = 110.0;
 const MAX_CELL: f32 = 260.0;
 const CELL_STEP: f32 = 2.0;
+
+/// macOS `fullsize_content_view` 下，自绘顶栏里的原生红绿灯约从 x=14 排到 x=74。
+/// 侧栏隐藏时工具条横跨整窗，左端控件必须额外让出这段宽度；从 x=94 开始，
+/// 与查看器顶栏的 `TB_PAD` 保持同一安全边界，避免压住关闭/最小化/最大化按钮。
+const WINDOW_CONTROLS_CLEARANCE: f32 = if cfg!(target_os = "macos") { 80.0 } else { 0.0 };
+
+/// 顶栏左端起始留白。侧栏显示时顶栏本来就从侧栏右边开始（红绿灯覆在侧栏留白上）；
+/// 侧栏隐藏时顶栏铺满全窗，必须再让开原生交通灯。
+fn toolbar_left_pad(sidebar_visible: bool) -> f32 {
+    14.0 + if sidebar_visible { 0.0 } else { WINDOW_CONTROLS_CLEARANCE }
+}
 
 // =====================================================================
 // 小工具
@@ -1060,7 +1071,10 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
             let seg_w = hig::segmented_width(&painter, &seg_items, 12.0);
 
             // ---------- 左侧：侧栏开关 ----------
-            let sb_rect = Rect::from_min_size(pos2(rect.left() + 14.0, cy - 14.0), vec2(28.0, 28.0));
+            let sb_rect = Rect::from_min_size(
+                pos2(rect.left() + toolbar_left_pad(app.sidebar_visible), cy - 14.0),
+                vec2(28.0, 28.0),
+            );
             let sb_resp = hig::icon_button(ui, pal, sb_rect, Icon::SidebarToggle, false, true);
             let sb_resp = hig::hover_tip(&sb_resp, "显示或隐藏侧边栏");
             if sb_resp.clicked() {
@@ -3743,6 +3757,20 @@ fn menus(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) {
 #[cfg(test)]
 mod m8_library_fix_tests {
     use super::*;
+
+    /// 回归（运行反馈）：侧栏隐藏时顶栏铺满全窗，侧栏开关压在 macOS 红绿灯上。
+    /// 红绿灯横向约占 x=14..74，侧栏开关必须从 x>=94 开始；侧栏显示时顶栏
+    /// 本来就在侧栏右侧，不额外缩进，避免 236px 侧栏 ＋ 80px 空白浪费标题空间。
+    #[test]
+    fn topbar_sidebar_toggle_clears_macos_window_controls() {
+        assert_eq!(toolbar_left_pad(true), 14.0);
+        let hidden = toolbar_left_pad(false);
+        if cfg!(target_os = "macos") {
+            assert!(hidden >= 94.0, "侧栏开关左缘 {hidden} 压到 macOS 红绿灯");
+        } else {
+            assert_eq!(hidden, 14.0, "非 macOS 没有内嵌红绿灯，不应留额外空白");
+        }
+    }
 
     /// 回归（运行反馈）：点顶栏「⋯」的那一帧不能把刚打开的弹层当成「点了外面」关掉。
     #[test]
