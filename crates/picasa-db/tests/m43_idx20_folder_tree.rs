@@ -237,8 +237,8 @@ fn tampered_folder_tree_is_rejected() {
     .unwrap();
 
     // 直接改包里的 folder_tree JSON：删掉一个节点 → 校验和不再匹配。
-    {
-        let conn = rusqlite::Connection::open(&out).unwrap();
+    // 导出包 0.7.5 起是 zstd 封装，用测试助手透明解开再改、原样封回。
+    picasa_db::edit_package_for_test(&out, |conn| {
         let raw: String = conn
             .query_row(
                 "SELECT value FROM index_manifest WHERE key = 'folder_tree'",
@@ -253,7 +253,9 @@ fn tampered_folder_tree_is_rejected() {
             rusqlite::params![serde_json::to_string(&tree).unwrap()],
         )
         .unwrap();
-    }
+        Ok(())
+    })
+    .unwrap();
 
     let dst = Db::open(tmp.path().join("dst.sqlite")).unwrap();
     let err = inspect_index(&dst, &out, tmp.path())
@@ -329,11 +331,12 @@ fn package_without_folders_derives_tree_from_photos() {
         m.format_version = 1;
     })
     .unwrap();
-    {
-        let conn = rusqlite::Connection::open(&out).unwrap();
+    picasa_db::edit_package_for_test(&out, |conn| {
         conn.execute_batch("PRAGMA foreign_keys = OFF; DROP TABLE folders;")
             .unwrap();
-    }
+        Ok(())
+    })
+    .unwrap();
 
     let dst = Db::open(tmp.path().join("dst.sqlite")).unwrap();
     // 结构校验会先拦「缺少 folders 表」——这是有意的：必需表缺失直接拒绝，
@@ -370,15 +373,16 @@ fn inconsistent_folders_falls_back_to_photo_derived_tree() {
         m.folder_tree = None;
     })
     .unwrap();
-    {
-        let conn = rusqlite::Connection::open(&out).unwrap();
+    picasa_db::edit_package_for_test(&out, |conn| {
         conn.execute(
             "UPDATE folders SET direct_count = direct_count + 99
              WHERE path LIKE '%京都/第一天'",
             [],
         )
         .unwrap();
-    }
+        Ok(())
+    })
+    .unwrap();
 
     let dst = Db::open(tmp.path().join("dst.sqlite")).unwrap();
     let prev = inspect_index(&dst, &out, tmp.path()).unwrap();

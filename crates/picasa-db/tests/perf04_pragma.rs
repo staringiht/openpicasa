@@ -27,8 +27,8 @@ fn tc_m22_perf_04_open_pragmas_match_the_spec() {
     );
     assert_eq!(
         db.pragma_i64("mmap_size").unwrap(),
-        268_435_456,
-        "mmap 应为 256MB；若为 0 说明这个 SQLite 没开 mmap，需要换构建参数"
+        536_870_912,
+        "mmap 应为 512MB（0.7.3 起随大库上调）；若为 0 说明这个 SQLite 没开 mmap，需要换构建参数"
     );
     assert_eq!(db.pragma_i64("wal_autocheckpoint").unwrap(), 4000);
     // temp_store: 0=default 1=file 2=memory

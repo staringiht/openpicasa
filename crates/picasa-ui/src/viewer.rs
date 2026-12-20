@@ -489,7 +489,14 @@ pub struct Viewer {
     pub tex: Option<TextureHandle>,
     pub tex_size: Vec2,
     /// 逐级加载的**第一级**：栅格 T0 缩略图，先顶上，等大图到了再换。
-    pub preview: Option<(egui::TextureId, Vec2)>,
+    ///
+    /// 0.7.5 起自己持有 `TextureHandle`（不只是缓存里的 id）：原图不在本机时
+    /// 网格缓存可以淘汰/重建缩略图，但查看器手里的这一张不能被一起释放——
+    /// 它就是从索引包导入后唯一还能离线浏览、缩放的图。
+    pub preview: Option<(TextureHandle, Vec2)>,
+    /// 当前这张大图请求失败（离线 / 原图已搬走）。为真且 `preview` 有值时，
+    /// 展厅停在「离线缩略图」而不是无限「正在载入原图…」。
+    pub thumbnail_only: bool,
     /// 已加载大图的照片 id（`None` = 还在等）
     pub loaded_id: Option<i64>,
     /// 纹理相对原图的缩放比。`1.0` = 纹理就是原图像素（100% 名副其实）；
@@ -621,6 +628,7 @@ impl Viewer {
             tex: None,
             tex_size: Vec2::ZERO,
             preview: None,
+            thumbnail_only: false,
             loaded_id: None,
             tex_scale: 1.0,
             original_size: (0, 0),
@@ -705,6 +713,7 @@ impl Viewer {
         self.pan = Vec2::ZERO;
         // 纹理/尺寸/`loaded_id` 刻意不清：`loaded_id != 当前 id` 就是「旧图占位中」。
         self.preview = None;
+        self.thumbnail_only = false;
         self.requested_id = None;
         self.dims = None;
         self.exif = Default::default();
@@ -1164,13 +1173,20 @@ pub fn show(
             .request_repaint_after(std::time::Duration::from_millis(delay as u64));
     } else if let Some(tex) = viewer.tex.as_ref() {
         paint_rounded_image(&main_painter, tex.id(), img_rect, photo_r, full_uv);
-    } else if let Some((tex_id, psize)) = viewer.preview {
-        let prect = fit_rect(img_rect, psize);
-        paint_rounded_image(&main_painter, tex_id, prect, photo_r, full_uv);
+    } else if let Some((preview_tex, psize)) = viewer.preview.as_ref() {
+        // 原图不在本机（换机导入、外接盘未接）时仍把这 512 预览画出来，并允许
+        // 正常缩放/拖动；不冒充 100% 原图，角落明确写「离线缩略图」。
+        let prect = fit_rect(img_rect, *psize);
+        paint_rounded_image(&main_painter, preview_tex.id(), prect, photo_r, full_uv);
+        let label = if viewer.thumbnail_only {
+            "离线缩略图 · 原图不在本机，可缩放预览"
+        } else {
+            "正在载入原图…"
+        };
         stage_chip(
             &main_painter,
             pos2(pane.center().x, pane.bottom() - 20.0),
-            "正在载入原图…",
+            label,
         );
     } else {
         stage_chip(&main_painter, pane.center(), "正在解码…");

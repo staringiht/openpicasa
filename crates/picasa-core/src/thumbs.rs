@@ -79,6 +79,7 @@ impl ThumbService {
         }
         let tx = self.tx.clone();
         let inflight = self.inflight.clone();
+        let job_kind = job.kind;
         let target = if job.kind == JobKind::Viewer {
             &self.viewer_pool
         } else {
@@ -92,6 +93,7 @@ impl ThumbService {
                 let _ = tx.send(CoreEvent::ThumbFailed {
                     photo_id: job.photo_id,
                     reason: picasa_imaging::CLOUD_ONLY_REASON.to_string(),
+                    kind: job_kind,
                 });
                 if let Ok(mut set) = inflight.lock() {
                     set.remove(&key);
@@ -136,6 +138,7 @@ impl ThumbService {
                     let _ = tx.send(CoreEvent::ThumbFailed {
                         photo_id: job.photo_id,
                         reason: e.to_string(),
+                        kind: job_kind,
                     });
                 }
             }

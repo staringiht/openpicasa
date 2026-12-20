@@ -91,6 +91,9 @@ pub enum CoreEvent {
     ThumbFailed {
         photo_id: i64,
         reason: String,
+        /// 是 T0 栅格缩略图失败，还是查看器大图失败。查看器失败不能反过来
+        /// 把索引库里已有的 T0 缩略图判死（否则换机导入后缩略图一打开就消失）。
+        kind: crate::thumbs::JobKind,
     },
     /// 查看器要的大图就绪（`rgba` 已按 Orientation 摆正）
     FullImageReady {
@@ -1896,6 +1899,7 @@ fn process_batch(
                     let _ = inner.tx.send(CoreEvent::ThumbFailed {
                         photo_id: row.id,
                         reason: picasa_imaging::CLOUD_ONLY_REASON.to_string(),
+                        kind: crate::thumbs::JobKind::Thumb,
                     });
                     return;
                 }
@@ -1935,6 +1939,7 @@ fn process_batch(
                         let _ = inner.tx.send(CoreEvent::ThumbFailed {
                             photo_id: row.id,
                             reason: format!("解码器异常（{fmt}）"),
+                            kind: crate::thumbs::JobKind::Thumb,
                         });
                         return;
                     }
@@ -1982,6 +1987,7 @@ fn process_batch(
                         let _ = inner.tx.send(CoreEvent::ThumbFailed {
                             photo_id: row.id,
                             reason,
+                            kind: crate::thumbs::JobKind::Thumb,
                         });
                     }
                 }

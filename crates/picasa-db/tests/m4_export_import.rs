@@ -263,19 +263,11 @@ fn future_version_file_is_rejected_with_clear_reason() {
     export_index(&src_db, &out, false, "0.4.0-test", 1000).unwrap();
     // 篡改清单里的版本字段（会同时让校验和失配，但我们想验「版本过新」分支，
     // 所以重算校验和写回）
-    {
-        let c = rusqlite::Connection::open(&out).unwrap();
-        c.execute(
-            "UPDATE index_manifest SET value='99' WHERE key='format_version'",
-            [],
-        )
-        .unwrap();
-        c.execute(
-            "UPDATE index_manifest SET value='9.9.9' WHERE key='app_version'",
-            [],
-        )
-        .unwrap();
-    }
+    picasa_db::rewrite_manifest_for_test(&out, |m| {
+        m.format_version = 99;
+        m.app_version = "9.9.9".to_string();
+    })
+    .unwrap();
     let dst = tmp.path().join("dst.sqlite");
     let dst_db = Db::open(&dst).unwrap();
     let err = inspect_index(&dst_db, &out, tmp.path()).unwrap_err();

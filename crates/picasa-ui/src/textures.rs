@@ -733,6 +733,12 @@ impl TextureCache {
         self.get_opt_db(ctx, Some(db), service, row)
     }
 
+    /// 取一份缓存纹理的拥有句柄。查看器用它自持 T0 预览：即使网格侧随后
+    /// 淘汰或 `mark_failed` 把缓存项删了，离线缩略图也不会变回一张黑屏。
+    pub fn texture_handle(&self, photo_id: i64) -> Option<TextureHandle> {
+        self.textures.get(&photo_id).cloned()
+    }
+
     /// 与 [`Self::get`] 相同，但在已启用后台异步加载器时允许传入 `db: None`，
     /// 彻底避免 UI 线程在滚动期间竞争 `db` 互斥锁。
     pub fn get_opt_db(

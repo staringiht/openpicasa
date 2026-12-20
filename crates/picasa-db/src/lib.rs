@@ -28,8 +28,8 @@ mod upgrade;
 
 pub use export::{
     ExportReport, FORMAT_VERSION, ImportPreview, check_export_dir, cleanup_export_tmp,
-    cleanup_staging, execute_import, export_index, inspect_index, inspect_index_cancellable,
-    rewrite_manifest_for_test,
+    cleanup_staging, edit_package_for_test, execute_import, export_index, inspect_index,
+    inspect_index_cancellable, rewrite_manifest_for_test,
 };
 pub use import_sources::{
     ImportBatchRow, ImportSourceRow, import_batch_photo_ids, import_source_removal_scope,
@@ -354,7 +354,7 @@ impl Db {
         // foreign_keys：ON DELETE CASCADE 才能生效（thumb 跟着 photo 走）。
         // synchronous=NORMAL：WAL 下崩溃最多丢最后一个事务，而索引本来可重建（02 §5.6）。
         // M22-PERF-04：这四个数是 25 万张库下的打开参数，不是随手挑的——
-        //  · mmap_size 256MB：让大库的读走内存映射，省掉反复的 read 系统调用；
+        //  · mmap_size 512MB：让大库的读走内存映射，省掉反复的 read 系统调用；
         //    它只映射**我们自己的索引库**（在应用容器里），照片目录一个字节都不碰（R-1）。
         //  · cache_size -65536：页缓存 64MB（负数 = 以 KiB 计）。
         //  · wal_autocheckpoint 4000：checkpoint 攒到 4000 页再做，避免索引高峰期

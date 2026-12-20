@@ -1048,6 +1048,22 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
             let total: f32 = widths.iter().sum::<f32>() + gap * (widths.len().saturating_sub(1)) as f32;
             let right_left = rect.right() - 14.0 - total;
 
+            // 视图切换与排序按钮的尺寸要先算出来：左边的标题区只能使用
+            // 「右侧按钮组之前、减去视图切换按钮」的剩余空间，长目录才不会盖住
+            // 方格 / 瀑布 / 列表按钮。
+            let seg_items: Vec<(Option<Icon>, &str)> = if narrow {
+                vec![(Some(Icon::LayoutGrid), ""), (Some(Icon::LayoutMasonryV), ""), (Some(Icon::ListLines), "")]
+            } else {
+                vec![(Some(Icon::LayoutGrid), "方格"), (Some(Icon::LayoutMasonryV), "瀑布"), (Some(Icon::ListLines), "列表")]
+            };
+            let seg_w = hig::segmented_width(&painter, &seg_items, 12.0);
+            let sort_label = if narrow { "" } else { "排序" };
+            let sort_w = if narrow {
+                icon_s
+            } else {
+                hig::pill_width(&painter, sort_label, Some(Icon::SortArrows))
+            };
+
             // ---------- 左侧：侧栏开关 ----------
             let sb_rect = Rect::from_min_size(pos2(rect.left() + 14.0, cy - 14.0), vec2(28.0, 28.0));
             let sb_resp = hig::icon_button(ui, pal, sb_rect, Icon::SidebarToggle, false, true);
@@ -1058,10 +1074,20 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
 
             // ---------- 面包屑 ----------
             let crumb_left = sb_rect.right() + 8.0;
-            let crumb_right = right_left - 10.0;
+            let crumb_right = (right_left - 10.0 - seg_w - 8.0).max(crumb_left + 24.0);
             let f_link = hig::regular(13.0);
             let f_title = hig::semibold(15.0);
             let f_count = hig::regular(12.0);
+            let title = app.view_header_title.clone();
+            let count_txt = format!(
+                "{} 张",
+                thousands(app.lib.photos_total.max(app.lib.photos.len()) as u64)
+            );
+            let cw = hig::text_width(&painter, &count_txt, f_count.clone());
+            // 标题右侧固定要给「计数 + 排序按钮」留位置；标题最少留 72px
+            // （仍不够时下面会用省略号简化），面包屑的祖先目录也按同一预算取舍。
+            let title_side_w = 8.0 + cw + 8.0 + sort_w;
+            let title_min = 72.0_f32;
             let mut x = crumb_left;
             let mut crumb_click: Option<Option<i64>> = None;
             let is_folder = matches!(app.lib.view, View::Folder(_));
@@ -1081,10 +1107,29 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
                 x += 8.0;
                 let crumbs = app.view_breadcrumb.clone();
                 let n = crumbs.len();
-                for (i, (name, id)) in crumbs.iter().enumerate().take(n.saturating_sub(1)) {
-                    let w = hig::text_width(&painter, name, f_link.clone()) + 8.0;
+                let parents = &crumbs[..n.saturating_sub(1)];
+                let parent_w = |name: &str| hig::text_width(&painter, name, f_link.clone()) + 8.0;
+                let parents_w: f32 = parents.iter().map(|(name, _)| parent_w(name) + 10.0).sum();
+                let path_limit = crumb_right - title_side_w - title_min;
+                let show_last_parent_only = x + parents_w > path_limit;
+                if show_last_parent_only && !parents.is_empty() {
+                    // 目录过深：只保留根节点 › … › 最近一级父目录 › 当前目录
+                    painter.text(pos2(x, cy), Align2::LEFT_CENTER, "…", f_link.clone(), pal.label_tertiary());
+                    x += 14.0;
+                    painter.text(pos2(x, cy), Align2::LEFT_CENTER, "›", hig::regular(12.0), pal.label_tertiary());
+                    x += 8.0;
+                }
+                let draw_parents = if show_last_parent_only {
+                    let len = parents.len();
+                    parents.iter().enumerate().skip(len.saturating_sub(1)).collect::<Vec<_>>()
+                } else {
+                    parents.iter().enumerate().collect::<Vec<_>>()
+                };
+                for (i, (name, id)) in draw_parents {
+                    let w = parent_w(name);
                     let r = Rect::from_min_size(pos2(x, cy - 11.0), vec2(w, 22.0));
-                    if r.right() > crumb_right - 40.0 {
+                    if show_last_parent_only && r.right() > path_limit {
+                        // 连最近一级父目录也放不下：省略号已经表达了路径被简化
                         break;
                     }
                     let rid = egui::Id::new(("hig-crumb", i));
@@ -1113,36 +1158,44 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
             }
 
             // 标题 + 计数
-            let title = app.view_header_title.clone();
-            let count_txt = format!(
-                "{} 张",
-                thousands(app.lib.photos_total.max(app.lib.photos.len()) as u64)
+            let title_avail = (crumb_right - x - title_side_w).max(0.0);
+            let title_shown = ellipsize(&painter, &title, &f_title, title_avail);
+            let tw = hig::text_width(&painter, &title_shown, f_title.clone()).min(title_avail);
+            draw_ellipsized(
+                &painter,
+                pos2(x, cy),
+                Align2::LEFT_CENTER,
+                &title,
+                f_title.clone(),
+                pal.label(),
+                title_avail,
             );
-            let cw = hig::text_width(&painter, &count_txt, f_count.clone());
-            let title_avail = (crumb_right - x - cw - 14.0).max(24.0);
-            let tw = hig::text_width(&painter, &title, f_title.clone()).min(title_avail);
-            let t_clip = Rect::from_min_max(pos2(x, rect.top()), pos2(x + tw, rect.bottom()));
-            hig::text_clipped(&painter, t_clip, pos2(x, cy), Align2::LEFT_CENTER, &title, f_title.clone(), pal.label());
             let count_x = x + tw + 8.0;
-            let count_rect = Rect::from_min_size(pos2(count_x, cy - 12.0), vec2(cw + 8.0, 24.0));
-            let count_resp = ui.interact(count_rect, egui::Id::new("hig-crumb-count"), Sense::click());
-            if count_resp.hovered() {
-                painter.rect_filled(count_rect, 6.0, pal.fill_tertiary());
+            painter.text(pos2(count_x, cy), Align2::LEFT_CENTER, &count_txt, f_count.clone(), pal.label_tertiary());
+
+            // 排序按钮：与顶栏其他控件同高（28px）、带图标和文字；窄窗退化为纯图标。
+            let sort_x = count_x + cw + 8.0;
+            let sort_rect = Rect::from_min_size(pos2(sort_x, cy - 14.0), vec2(sort_w, 28.0));
+            let sort_resp = if narrow {
+                hig::icon_button(ui, pal, sort_rect, Icon::SortArrows, false, true)
+            } else {
+                hig::pill_button(
+                    ui,
+                    pal,
+                    sort_rect,
+                    sort_label,
+                    Some(Icon::SortArrows),
+                    BtnKind::Plain,
+                    true,
+                )
+            };
+            let sort_resp = hig::hover_tip(&sort_resp, "排序方式");
+            if sort_resp.clicked() {
+                sort_anchor = Some(sort_rect.left_bottom() + vec2(0.0, 4.0));
             }
-            let _ = hig::hover_tip(&count_resp, "排序方式");
-            hig::text_clipped(&painter, t_clip, pos2(count_x, cy), Align2::LEFT_CENTER, &count_txt, f_count.clone(), pal.label_tertiary());
-            if count_resp.clicked() {
-                sort_anchor = Some(count_rect.left_bottom() + vec2(0.0, 4.0));
-            }
-            let crumbs_end = (count_x + cw).min(crumb_right);
+            let crumbs_end = sort_rect.right().min(right_left);
 
             // ---------- 中部：分段视图切换 ----------
-            let seg_items: Vec<(Option<Icon>, &str)> = if narrow {
-                vec![(Some(Icon::LayoutGrid), ""), (Some(Icon::LayoutMasonryV), ""), (Some(Icon::ListLines), "")]
-            } else {
-                vec![(Some(Icon::LayoutGrid), "方格"), (Some(Icon::LayoutMasonryV), "瀑布"), (Some(Icon::ListLines), "列表")]
-            };
-            let seg_w = hig::segmented_width(&painter, &seg_items, 12.0);
             let seg_h = 28.0_f32;
             let mut seg_cx = (crumbs_end + right_left) * 0.5;
             let min_cx = crumbs_end + 8.0 + seg_w * 0.5;

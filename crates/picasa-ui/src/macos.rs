@@ -179,15 +179,17 @@ pub fn pick_folder_none_toast_for(outcome: &PickFolderOutcome) -> (String, f64) 
     }
 }
 
-/// M4 导出：系统「保存文件」面板（`.opicasaidx` / `.opicasaidx.zip`）。
+/// M4 导出：系统「保存文件」面板。
+///
+/// 0.7.5 起导出统一用 zstd 封装，扩展名固定 `.opicasaidx.zst`（含不含缩略图都一样）。
 pub fn pick_export_index(start: Option<&Path>, with_thumbs: bool) -> Option<PathBuf> {
-    let ext = if with_thumbs {
-        "opicasaidx.zip"
-    } else {
-        "opicasaidx"
-    };
+    let ext = "opicasaidx.zst";
     let mut dialog = rfd::FileDialog::new()
-        .set_title("导出索引文件（不含原始照片）")
+        .set_title(if with_thumbs {
+            "导出高压缩索引包（含缩略图，不含原始照片）"
+        } else {
+            "导出高压缩索引文件（不含原始照片）"
+        })
         .set_file_name(format!("photo-index.{ext}"))
         .add_filter("OpenPicasa 索引文件", &[ext]);
     if let Some(dir) = start {
@@ -196,11 +198,15 @@ pub fn pick_export_index(start: Option<&Path>, with_thumbs: bool) -> Option<Path
     dialog.save_file()
 }
 
-/// M4 导入：系统「打开文件」面板。
+/// M4 导入：系统「打开文件」面板。新格式 `.opicasaidx.zst` 自不必说，
+/// 旧版裸 SQLite 的 `.opicasaidx` / `.opicasaidx.zip` 也继续可选。
 pub fn pick_import_index(start: Option<&Path>) -> Option<PathBuf> {
     let mut dialog = rfd::FileDialog::new()
         .set_title("选择 OpenPicasa 索引文件")
-        .add_filter("OpenPicasa 索引文件", &["opicasaidx", "opicasaidx.zip"]);
+        .add_filter(
+            "OpenPicasa 索引文件",
+            &["opicasaidx", "opicasaidx.zst", "opicasaidx.zip"],
+        );
     if let Some(dir) = start {
         dialog = dialog.set_directory(dir);
     }

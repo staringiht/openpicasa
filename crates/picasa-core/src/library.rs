@@ -806,6 +806,12 @@ impl Library {
         if self.photos_complete || !self.search.trim().is_empty() || self.view == View::Recent {
             return Ok(false);
         }
+        // 生产分页里 `photo_ids` 与 `photos` 同步维护；但外部入口可能直接
+        // `photos.clear()` / 测试模拟首屏截断。长度不等是 O(1) 可发现的失配，
+        // 先按当前已装入的行重建，避免把下一页本来没显示过的照片误判成重复。
+        if self.photo_ids.len() != self.photos.len() {
+            self.photo_ids = self.photos.iter().map(|p| p.id).collect();
+        }
         let folder_ids = self.view_folder_ids();
         let filter = self.filter.clone().unwrap_or_default();
         // 有筛选时必须沿同一条 `photos_filtered` 翻页。改走 `photos_from_visible`

@@ -13,7 +13,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.7.4"
+version = "0.7.5"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
@@ -47,6 +47,8 @@ resvg = { version = "0.51", default-features = false, features = ["text", "raste
 # M4 用户功能 #3：HEIC/HEIF（iPhone）与 RAW 家族的**纯 Rust**解码。
 rusqlite = { version = "0.41", features = ["bundled"] }
 rayon = "1.12"
+# 0.7.5：导出索引默认 zstd 最高级别压缩（缩略图 JPEG 已是熵编码，压缩收益主要来自跨页/元数据）
+zstd = { version = "0.13", default-features = false, features = ["zstdmt"] }
 notify = "8.2"
 walkdir = "2.5"
 

@@ -3514,16 +3514,37 @@ impl OpenPicasaApp {
                         }
                     }
                 }
-                CoreEvent::ThumbFailed { photo_id, reason } => {
-                    if reason == picasa_imaging::CLOUD_ONLY_REASON {
-                        // 云端占位不是失败：不写进「本帧不再重试」的黑名单，
-                        // 否则用户把文件下载到本地之后，这张图在整个会话里都不会再出图。
-                        tracing::debug!(photo_id, "缩略图跳过：文件在云端，本机未下载");
-                    } else {
-                        self.cache.mark_failed(photo_id);
-                        tracing::debug!(photo_id, reason = %reason, "缩略图失败（计入失败项）");
+                CoreEvent::ThumbFailed {
+                    photo_id,
+                    reason,
+                    kind,
+                } => match kind {
+                    // 查看器大图失败 ≠ 缩略图坏。特别是换机导入后原图不在本机：
+                    // 只能停在索引包自带的 T0 上继续离线浏览，绝不能 mark_failed
+                    // 把缓存里的 T0 一起删掉（旧行为会让图一打开就变空）。
+                    picasa_core::thumbs::JobKind::Viewer => {
+                        if let Some(v) = self.viewer.as_mut()
+                            && v.requested_id == Some(photo_id)
+                        {
+                            v.thumbnail_only = true;
+                            tracing::debug!(
+                                photo_id,
+                                reason = %reason,
+                                "原图不可用，查看器回退到离线缩略图"
+                            );
+                        }
                     }
-                }
+                    picasa_core::thumbs::JobKind::Thumb => {
+                        if reason == picasa_imaging::CLOUD_ONLY_REASON {
+                            // 云端占位不是失败：不写进「本帧不再重试」的黑名单，
+                            // 否则用户把文件下载到本地之后，这张图在整个会话里都不会再出图。
+                            tracing::debug!(photo_id, "缩略图跳过：文件在云端，本机未下载");
+                        } else {
+                            self.cache.mark_failed(photo_id);
+                            tracing::debug!(photo_id, reason = %reason, "缩略图失败（计入失败项）");
+                        }
+                    }
+                },
                 CoreEvent::FullImageReady {
                     photo_id,
                     w,
@@ -4280,6 +4301,7 @@ impl OpenPicasaApp {
                 }
             });
             v.loaded_id = Some(photo_id);
+            v.thumbnail_only = false;
             if !v.user_zoomed {
                 v.fit_pending = true;
             }
@@ -5579,11 +5601,18 @@ impl OpenPicasaApp {
                 if v.tex.is_none() && v.preview.is_none() {
                     let db_arc = self.lib.db.clone();
                     let db = db_arc.lock().expect("db 锁");
-                    if let TexState::Ready(t, s) = self.cache.get(ui.ctx(), &db, &self.service, row)
-                    {
-                        v.preview = Some((t, s));
-                    }
+                    let ready_size =
+                        match self.cache.get(ui.ctx(), &db, &self.service, row) {
+                            TexState::Ready(_, s) => Some(s),
+                            _ => None,
+                        };
                     drop(db);
+                    if let Some(s) = ready_size
+                        && let Some(tex) = self.cache.texture_handle(row.id)
+                    {
+                        // 查看器自持一份句柄；缓存淘汰不会销毁离线浏览的唯一画面。
+                        v.preview = Some((tex, s));
+                    }
                 }
                 // M42-UI-01：只在打开 / 翻页后查一次当前照片标签，短锁读完立即放。
                 // 绝不在 viewer::show 里再拿一次 lib.db()（std Mutex 不可重入，

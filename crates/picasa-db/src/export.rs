@@ -25,6 +25,9 @@
 //!   绝不落在任何图库根目录内；导出目标由调用方先过 `check_export_dir`。
 //! - 导出：先写 `<目标>.<随机>.tmp` → 写清单 → 自校验 → 原子 `rename`；
 //!   任何失败都删 tmp，**不产生半成品文件**，现有库只读。
+//! - 0.7.5：正式产物是 **zstd（level 22）压缩的 SQLite 文件**。仍是一个文件：
+//!   先完成并校验 SQLite 快照，再压缩成同目录临时文件，成功后删中间库、
+//!   原子落位。导入按魔数自动识别 zstd；旧版未压缩包照常可导入。
 //! - 导入：先 `copy` 到容器内的 staging 文件 → 全套校验 → `ATTACH` →
 //!   在**单个事务**内合并/替换 → 提交成功才删 staging；失败/取消/强杀后
 //!   现有索引保持可用（staging 由下次启动的 `cleanup_staging` 清理）。
@@ -41,6 +44,10 @@ use std::path::{Path, PathBuf};
 /// SQLite `application_id` 的 magic（"OPIX" 的 ASCII）。写进导出文件头，
 /// 用于「这不是 OpenPicasa 索引文件」的快速判定（`docs/11` §2.2.2）。
 const MAGIC: i64 = 0x4F50_4958;
+/// 0.7.5 导出产物的外层封装：标准 zstd 帧（由 zstd magic 自动识别，不依赖扩展名）。
+const ZSTD_MAGIC: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
+/// "最大化压缩"：zstd 最高级别。缩略图 JPEG 已是熵编码，收益来自跨页/元数据。
+const ZSTD_EXPORT_LEVEL: i32 = 22;
 /// 当前支持的索引文件格式版本。
 ///
 /// - v1：单一 SQLite 快照 + 清单（roots / folders 两张表即真相）。
@@ -612,6 +619,84 @@ fn copy_and_hash_cancellable(
     Ok(hasher.finish())
 }
 
+/// 只看文件头 4 字节判断是否为 zstd 帧（0.7.5 压缩索引包）。
+///
+/// 不按扩展名判断：旧版 `.opicasaidx.zip` 实际是裸 SQLite、改过名的压缩包也要能读。
+/// 但若文件名明确以 `.zst` 结尾却不是 zstd，直接给人话错误，免得落到 SQLite 的
+/// 「file is not a database」。
+fn is_zstd_stream(path: &Path) -> Result<bool> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path)?;
+    let mut magic = [0u8; 4];
+    let n = f.read(&mut magic)?;
+    let is_zstd = n == 4 && magic == ZSTD_MAGIC;
+    let looks_zst = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase().ends_with(".zst"))
+        .unwrap_or(false);
+    if looks_zst && !is_zstd {
+        return Err(reject(
+            "压缩索引文件不完整或已损坏（不是 zstd 格式），请重新导出",
+        ));
+    }
+    Ok(is_zstd)
+}
+
+/// 把 0.7.5 zstd 压缩索引包流式解到 staging 副本（不整读进内存、可取消）。
+///
+/// 失败/取消必删 dst；成功时复核来源 长度+修改时间 未变，防校验期间被改写。
+fn decompress_zstd_cancellable(
+    src: &Path,
+    dst: &Path,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<()> {
+    use std::io::{BufWriter, Read, Write};
+    use std::sync::atomic::Ordering;
+
+    const BUF: usize = 1 << 20;
+    let before = std::fs::metadata(src)?;
+    let result = (|| -> Result<()> {
+        let input = std::fs::File::open(src)?;
+        let mut dec = zstd::stream::read::Decoder::new(std::io::BufReader::with_capacity(
+            1 << 20, input,
+        ))
+        .map_err(|e| reject(format!("压缩索引文件无法解压（文件可能损坏）：{e}")))?;
+        let mut out = BufWriter::with_capacity(1 << 20, std::fs::File::create(dst)?);
+        let mut buf = vec![0u8; BUF];
+        loop {
+            if let Some(c) = cancel
+                && c.load(Ordering::Relaxed)
+            {
+                return Err(reject("已取消"));
+            }
+            let n = dec
+                .read(&mut buf)
+                .map_err(|e| reject(format!("压缩索引文件损坏或不完整，解压失败：{e}")))?;
+            if n == 0 {
+                break;
+            }
+            out.write_all(&buf[..n])?;
+        }
+        out.flush()?;
+        // 必须显式 drop 文件再读 metadata，确保缓冲都落到文件。
+        drop(out);
+        if std::fs::metadata(dst)?.len() == 0 {
+            return Err(reject("压缩索引文件解压后为空，文件可能已损坏"));
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(dst);
+        return Err(e);
+    }
+    let after = std::fs::metadata(src)?;
+    if after.len() != before.len() || after.modified().ok() != before.modified().ok() {
+        let _ = std::fs::remove_file(dst);
+        return Err(reject("来源索引文件在校验期间被修改，已中止导入"));
+    }
+    Ok(())
+}
+
 /// 生成环境的时区标签（IDX-04：清单记录时区，帮助解读 UTC 秒时间戳）。
 ///
 /// 刻意不引 chrono / tz 依赖（会重写用户已改的 Cargo.lock）：优先 `TZ` 环境变量，
@@ -683,12 +768,56 @@ pub fn rewrite_manifest_for_test(
     package: &Path,
     mutate: impl FnOnce(&mut IndexManifest),
 ) -> Result<()> {
-    let conn = Connection::open(package)?;
-    let mut m = read_manifest(&conn)?;
-    mutate(&mut m);
-    m.payload_checksum = manifest_checksum(&m);
-    write_manifest(&conn, &m)?;
-    Ok(())
+    with_editable_package(package, |conn| {
+        let mut m = read_manifest(conn)?;
+        mutate(&mut m);
+        m.payload_checksum = manifest_checksum(&m);
+        write_manifest(conn, &m)?;
+        Ok(())
+    })
+}
+
+/// 测试专用：对已导出索引包（裸 SQLite 或 0.7.5 zstd 包）执行就地编辑后原样封装。
+/// 编辑后**不会**自动重算清单校验和（测篡改样本需要保持失配）。
+#[doc(hidden)]
+pub fn edit_package_for_test(
+    package: &Path,
+    edit: impl FnOnce(&Connection) -> Result<()>,
+) -> Result<()> {
+    with_editable_package(package, edit)
+}
+
+/// 打开导出包（透明处理 zstd）做就地编辑，完成后若原包是压缩的则重新压缩覆盖。
+///
+/// 仅供测试构造「篡改/老版本/损坏」样本；生产导入路径严格只读源文件。
+fn with_editable_package<T>(
+    package: &Path,
+    edit: impl FnOnce(&Connection) -> Result<T>,
+) -> Result<T> {
+    if !is_zstd_stream(package)? {
+        let conn = Connection::open(package)?;
+        return edit(&conn);
+    }
+    let pid = std::process::id();
+    let raw = package.with_extension(format!("edit-src.{pid}.sql.tmp"));
+    let zst = package.with_extension(format!("edit-zst.{pid}.zst.tmp"));
+    let _ = std::fs::remove_file(&raw);
+    let _ = std::fs::remove_file(&zst);
+    decompress_zstd_cancellable(package, &raw, None)?;
+    let res = (|| -> Result<T> {
+        let conn = Connection::open(&raw)?;
+        let out = edit(&conn)?;
+        drop(conn);
+        compress_zstd_file(&raw, &zst)?;
+        let _ = std::fs::remove_file(&raw);
+        std::fs::rename(&zst, package)?;
+        Ok(out)
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&raw);
+        let _ = std::fs::remove_file(&zst);
+    }
+    res
 }
 
 /// 逐表检查存在性，返回第一个缺的表名（全部齐备返回 None）。
@@ -813,11 +942,15 @@ pub fn export_index(
         std::fs::create_dir_all(parent)?;
     }
     // 与 target 同目录的 tmp：跨文件系统 rename 不是原子的。
-    let tmp = target.with_extension(format!("opicasaidx.{}.tmp", std::process::id()));
+    // sql_tmp 是校验通过的中间 SQLite 库；zst_tmp 是最终要落位的压缩文件。
+    let pid = std::process::id();
+    let tmp = target.with_extension(format!("opicasaidx.{pid}.sql.tmp"));
+    let zst_tmp = target.with_extension(format!("opicasaidx.{pid}.zst.tmp"));
     let _ = std::fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(&zst_tmp);
 
     // 1) VACUUM INTO：读事务语义，产物是完整自洽的库（含 WAL 里未 checkpoint 的事务）。
-    let res = (|| -> Result<()> {
+    let res = (|| -> Result<ManifestCounts> {
         db.conn
             .execute("VACUUM INTO ?1", params![tmp.to_string_lossy().as_ref()])?;
 
@@ -889,21 +1022,26 @@ pub fn export_index(
         }
         drop(check);
 
-        // 4) 原子落位。覆盖同名文件是调用方二次确认过的语义（P-M4-07）。
-        std::fs::rename(&tmp, target)?;
-        Ok(())
+        // 4) 最大化压缩：zstd 22 + 多工作线程 + 帧校验和。先写独立的 zst tmp，
+        //    不覆盖已校验的 SQLite 中间库；压缩成功后才删中间库并原子落位。
+        compress_zstd_file(&tmp, &zst_tmp)?;
+        let _ = std::fs::remove_file(&tmp);
+        // 5) 原子落位。覆盖同名文件是调用方二次确认过的语义（P-M4-07）。
+        std::fs::rename(&zst_tmp, target)?;
+        Ok(actual)
     })();
 
-    if let Err(e) = res {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    let bytes = std::fs::metadata(target)?.len();
-    // IDX-04：报告的数量必须来自**产物文件**，而不是 live db（两者可能不一致）。
-    let counts = {
-        let c = Connection::open(target)?;
-        counts_from_conn(&c, with_thumbs)?
+    let counts = match res {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            let _ = std::fs::remove_file(&zst_tmp);
+            return Err(e);
+        }
     };
+    let bytes = std::fs::metadata(target)?.len();
+    // IDX-04：报告的数量来自**已通过自检的产物快照**（写清单时已按产物重算并
+    // 逐项复核，见上方 actual != back.counts 的门槛），而不是 live db。
     let sha256 = sha256_file_hex(target)?;
     Ok(ExportReport {
         path: target.to_path_buf(),
@@ -914,6 +1052,42 @@ pub fn export_index(
         created_at: now,
         timezone: timezone_label(),
     })
+}
+
+/// 以 zstd 最高级别把文件压缩到 `dst`（流式，不整读进内存）。
+///
+/// 0.7.5「最大化压缩」：level 22 是 zstd 的标准最高档；多工作线程只是并行加速，
+/// 不降低级别。每帧带 xxHash64 校验和，解压端会自动校验。工作线程上限 4，
+/// 避免 8 GiB 索引包在多线程 + 高档位下吃掉过多内存。
+fn compress_zstd_file(src: &Path, dst: &Path) -> Result<()> {
+    use std::io::{BufReader, BufWriter, Write};
+
+    let input = std::fs::File::open(src)?;
+    let output = std::fs::File::create(dst)?;
+    let mut enc = zstd::stream::write::Encoder::new(
+        BufWriter::with_capacity(1 << 20, output),
+        ZSTD_EXPORT_LEVEL,
+    )
+    .map_err(|e| reject(format!("无法初始化压缩器：{e}")))?;
+    enc.include_checksum(true)
+        .map_err(|e| reject(format!("无法设置压缩校验和：{e}")))?;
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .clamp(1, 4);
+    if workers > 1 {
+        enc.multithread(workers as u32)
+            .map_err(|e| reject(format!("无法启用并行压缩：{e}")))?;
+    }
+    let mut reader = BufReader::with_capacity(1 << 20, input);
+    std::io::copy(&mut reader, &mut enc)
+        .map_err(|e| reject(format!("压缩索引文件失败：{e}")))?;
+    let mut out = enc
+        .finish()
+        .map_err(|e| reject(format!("完成压缩索引文件失败：{e}")))?;
+    out.flush()
+        .map_err(|e| reject(format!("写入压缩索引文件失败：{e}")))?;
+    Ok(())
 }
 
 fn counts_from_conn(conn: &Connection, with_thumbs: bool) -> Result<ManifestCounts> {
@@ -1449,7 +1623,14 @@ fn stage_and_validate(
     ));
     // 大包（真实样本 9 GiB）：一次读盘同时算来源摘要 + 写副本，可取消、
     // 且不整读进内存。见 `copy_and_hash_cancellable` 的取舍说明。
-    let source_sha256 = copy_and_hash_cancellable(src, &staging, cancel)?;
+    // 0.7.5 的 zstd 包先算压缩源摘要，再流式解到 staging；旧版裸 SQLite 照旧复制。
+    let source_sha256 = if is_zstd_stream(src)? {
+        let sha = sha256_file_hex_cancellable(src, cancel)?;
+        decompress_zstd_cancellable(src, &staging, cancel)?;
+        sha
+    } else {
+        copy_and_hash_cancellable(src, &staging, cancel)?
+    };
 
     let res = (|| -> Result<(IndexManifest, Option<i64>, FolderTree, TreeSource)> {
         let conn = Connection::open(&staging)?;
@@ -1942,9 +2123,12 @@ pub fn cleanup_staging(work_dir: &Path) -> usize {
 /// 只删同一次导出留下的那些 `*.opicasaidx.*.tmp`（按 `<文件名>.opicasaidx.` 前缀匹配），
 /// 不动目录里任何别的文件。返回删除个数。
 pub fn cleanup_export_tmp(target: &Path) -> usize {
-    let (Some(dir), Some(stem)) = (target.parent(), target.file_name()) else {
+    let (Some(dir), Some(stem)) = (target.parent(), target.file_stem()) else {
         return 0;
     };
+    // 临时产物由 `with_extension` 生成：先取目标的 file_stem（去掉最终扩展名），
+    // 再拼 `.opicasaidx.<pid>.<sql|zst>.tmp`。因此共同前缀就是
+    // `<file_stem>.opicasaidx.`，无论目标是 foo / foo.opicasaidx / *.zst / 旧版 *.zip。
     let prefix = format!("{}.opicasaidx.", stem.to_string_lossy());
     let mut n = 0;
     if let Ok(rd) = std::fs::read_dir(dir) {

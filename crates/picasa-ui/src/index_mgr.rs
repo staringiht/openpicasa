@@ -674,7 +674,10 @@ impl IndexMgrUi {
 
 impl IndexMgrUi {
     pub fn new() -> Self {
-        Self::default()
+        let mut ui = Self::default();
+        // 0.7.5：导出默认带缩略图，换机导入后无需原图即可离线浏览。
+        ui.io.export_with_thumbs = true;
+        ui
     }
 
     /// 打开，并定位到**有问题的那个标签**（§4.2 M22-IDX-02）。
@@ -2505,7 +2508,7 @@ fn maintenance_page(
         ui,
         theme,
         "备份与迁移",
-        "导出索引包以便备份或换机；导入时可选合并或替换。",
+        "导出高压缩索引包以便备份或换机；含缩略图时，新电脑可直接离线浏览。",
     );
     import_export_tab(ui, theme, io, actions);
 }
@@ -3434,13 +3437,18 @@ fn import_export_tab(
     }
     section(ui, theme, "导出索引文件");
     ui.label(
-        RichText::new("把索引记录与整理关系存成文件 · 不含原始照片")
+        RichText::new("把索引记录与整理关系存成文件 · 不含原始照片 · 自动最高级别压缩")
             .color(theme.text_secondary)
             .size(11.5),
     );
     ui.horizontal(|ui| {
-        ui.checkbox(&mut io.export_with_thumbs, "包含缩略图（生成索引包）");
+        ui.checkbox(&mut io.export_with_thumbs, "包含缩略图（换机后可离线浏览）");
     });
+    ui.label(
+        RichText::new("zstd 最高级别压缩：只压缩索引与缩略图，不改动原图或缩略图画质。")
+            .color(theme.text_secondary)
+            .size(10.5),
+    );
     ui.horizontal(|ui| {
         if tool_button(ui, theme, "导出索引文件…", Some(crate::icons::Icon::Share), true) {
             actions.push(MgrAction::ExportIndex {
@@ -5384,7 +5392,7 @@ mod m5r6_tests {
 
     // ---- AC-IDX-IO / IDX-A-4STEP / IDX-A-6STATE / IDX-A-EXPORT
 
-    /// `AC-IDX-IO`：正式扩展名是 `.opicasaidx` / `.opicasaidx.zip`，
+    /// `AC-IDX-IO`：正式扩展名是 `.opicasaidx` / `.opicasaidx.zip` / `.opicasaidx.zst`，
     /// 默认文件名 `photo-index.*`，不是原型 JSON。
     #[test]
     fn ac_idx_io_uses_formal_index_extensions_only() {
@@ -5395,8 +5403,16 @@ mod m5r6_tests {
             !src.contains("\"json\"") && !src.contains("demo.json"),
             "正式产品不得把原型演示 JSON 当索引格式"
         );
-        // 导入的文件过滤器同时覆盖两种正式扩展名。
-        assert!(src.contains("&[\"opicasaidx\", \"opicasaidx.zip\"]"));
+        // 导入的文件过滤器同时覆盖三种正式扩展名（zst 是默认的最大压缩导出）。
+        assert!(src.contains(
+            "&[\"opicasaidx\", \"opicasaidx.zst\", \"opicasaidx.zip\"]"
+        ));
+    }
+
+    #[test]
+    fn cross_machine_export_includes_thumbnails_by_default() {
+        // 换机导入后原图路径不在本机，默认必须带上缩略图才能离线看索引。
+        assert!(IndexMgrUi::new().io.export_with_thumbs);
     }
 
     /// `AC-IDX-IO`：四步标签逐字固定；合并与替换都必须勾「我已了解上述影响范围」；
