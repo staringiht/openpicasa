@@ -1815,10 +1815,10 @@ fn render_tree_rows(
                         &t,
                     );
                     resp.clone().on_hover_text(format!(
-                        "{}：{} · 已完成 {} / 已发现 {}",
+                        "{}：{} · 已处理 {} / 已发现 {}",
                         task.state.label(),
                         task.name,
-                        task.completed,
+                        task.processed(),
                         task.discovered
                     ));
                 }

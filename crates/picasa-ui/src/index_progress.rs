@@ -306,7 +306,8 @@ impl IndexProgressUi {
 
                         if self.minimized {
                             // 一行摘要：阶段 + 数字，仍可点开
-                            let (done, found, _) = snap.totals();
+                            let (_, found, _) = snap.totals();
+                            let done: u64 = snap.tasks.iter().map(|t| t.processed()).sum();
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(format!(
@@ -358,9 +359,10 @@ impl IndexProgressUi {
                         progress_bar(ui, snap.percent.map(|p| p as f32 / 100.0), theme, time);
                         ui.add_space(2.0);
 
-                        let (done, found, failed) = snap.totals();
+                        let (_, found, failed) = snap.totals();
+                        let done: u64 = snap.tasks.iter().map(|t| t.processed()).sum();
                         let mut line = if snap.percent.is_some() {
-                            format!("已完成 {done} / 已发现 {found}")
+                            format!("已处理 {done} / 已发现 {found}")
                         } else {
                             format!("已发现 {found} 张")
                         };
@@ -506,7 +508,8 @@ impl IndexProgressUi {
                 }
 
                 // 汇总行
-                let (done, found, _failed) = snap.totals();
+                let (_, found, _failed) = snap.totals();
+                let done: u64 = snap.tasks.iter().map(|t| t.processed()).sum();
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(format!("{} 个文件夹", snap.tasks.len()))
@@ -514,7 +517,7 @@ impl IndexProgressUi {
                             .color(theme.text_primary),
                     );
                     ui.label(
-                        RichText::new(format!("已完成 {done} / 已发现 {found}"))
+                        RichText::new(format!("已处理 {done} / 已发现 {found}"))
                             .size(11.5)
                             .color(theme.text_secondary),
                     );
@@ -594,8 +597,9 @@ impl IndexProgressUi {
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(format!(
-                                        "已完成 {} / 已发现 {}",
-                                        t.completed, t.discovered
+                                        "已处理 {} / 已发现 {}",
+                                        t.processed(),
+                                        t.discovered
                                     ))
                                     .size(10.5)
                                     .color(theme.text_secondary),

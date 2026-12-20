@@ -1142,10 +1142,16 @@ impl OpenPicasaApp {
                     crate::index_mgr::TASKS_PER_PAGE,
                 ) {
                     Ok((rows, total)) => {
-                        self.index_mgr.task_rows = rows
+                        let mut task_rows: Vec<_> = rows
                             .iter()
                             .map(|r| picasa_core::task_view(r, None))
                             .collect();
+                        // 运行中任务的进度只在内存板上，库里的 processed 要等
+                        // 任务结束才回写。分页查询拿到的是库行骨架，必须把
+                        // 快照里同 task_id 的活任务贴上去，否则「扫描中」后
+                        // 的已处理数会一直是 0。
+                        picasa_core::apply_live_tasks(&mut task_rows, &self.mgmt.tasks);
+                        self.index_mgr.task_rows = task_rows;
                         self.index_mgr.task_total = total;
                         let max_page = (total as usize)
                             .div_ceil(crate::index_mgr::TASKS_PER_PAGE)

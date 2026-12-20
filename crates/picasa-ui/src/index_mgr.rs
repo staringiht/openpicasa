@@ -765,12 +765,7 @@ pub fn task_progress_text(t: &TaskView) -> String {
     // 「已处理」= 真正处理完的张数（`completed + failed`，扫描阶段退回已入库数），
     // **不是** `discovered`——生成阶段它是分母，写进这里就等于把总数摊在界面上
     // （`M5-IDX-03` / `IDX-A-ANTI-V12`）。
-    let processed = t.completed.saturating_add(t.failed);
-    let processed = if t.running && t.stage == "扫描中" {
-        t.discovered.max(processed)
-    } else {
-        processed
-    };
+    let processed = t.processed();
     format!("已处理 {processed} 张 · 已用 {}", t.elapsed_text)
 }
 
@@ -2354,7 +2349,7 @@ fn live_progress_banner(
             let mut sum_total: u64 = 0;
             let mut sum_failed: u64 = 0;
             for t in running_tasks {
-                let proc_n = t.completed.saturating_add(t.failed);
+                let proc_n = t.processed();
                 sum_done = sum_done.saturating_add(proc_n);
                 sum_total = sum_total.saturating_add(t.discovered.max(proc_n));
                 sum_failed = sum_failed.saturating_add(t.failed);
@@ -2810,7 +2805,7 @@ fn folders_table(
                     ui.set_min_width(c_prog);
                     ui.add_space(4.0);
                     if let Some(t) = running_task {
-                        let processed = t.completed.saturating_add(t.failed);
+                        let processed = t.processed();
                         let total = t.discovered.max(processed);
                         ui.horizontal(|ui| {
                             ui.add_space(4.0);

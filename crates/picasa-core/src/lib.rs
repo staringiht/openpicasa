@@ -53,7 +53,7 @@ pub use mgmt::{
     Attention, DECODE_TIMEOUT_MS, ExclusionView, FolderState, HISTORY_KEEP, IndexEntryState, MgmtSnapshot,
     MgmtTab, OfflineProbe, RootView, SNAPSHOT_HZ_MAX, STARTUP_VERIFY_DELAY_MS, SnapshotInput,
     StorageView, TREE_COUNT_MODE, TaskView, ThumbStorage, TreeCountMode, VERIFY_DIR_INTERVAL_MS,
-    VerifyPlan, VerifyProgress, anonymize_path, apply_diag_cache, apply_storage, build_snapshot,
+    VerifyPlan, VerifyProgress, anonymize_path, apply_diag_cache, apply_live_tasks, apply_storage, build_snapshot,
     task_view,
     check_export_dir, collect_storage, default_offline_probe, diag_filename, live_task_views,
     path_is_offline,

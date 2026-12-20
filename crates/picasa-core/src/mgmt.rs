@@ -145,6 +145,20 @@ pub struct TaskView {
     pub cancel_reason: Option<String>,
 }
 
+impl TaskView {
+    /// UI 的「已处理」数。扫描阶段已入库的照片就是当前真实进展
+    /// （取 `discovered` 与完成数较大者）；进入生成阶段后 `discovered`
+    /// 是分母，只能数真正完成的（`completed + failed`）。
+    pub fn processed(&self) -> u64 {
+        let finished = self.completed.saturating_add(self.failed);
+        if self.running && self.stage == "扫描中" {
+            self.discovered.max(finished)
+        } else {
+            finished
+        }
+    }
+}
+
 /// 「关注文件夹」标签里的一行（§4.1 第二行 / §6.1 `RootView`）。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RootView {
@@ -956,6 +970,23 @@ pub fn task_view(t: &TaskRow, elapsed_override: Option<i64>) -> TaskView {
     }
 }
 
+/// 把会话内活任务的实时进度贴到任务页的库行上。
+///
+/// 任务页按筛选/分页直接查 `index_tasks`，但运行中的 `processed` 不会写库
+/// （进度留在内存的板上，等结束才回写）。因此同一任务会有两份行：
+/// 库行是分页/筛选的骨架，`live` 才是当前进度。按 `task_id` 命中后整行
+/// 以实时行为准，没有对应活任务的已完成/已中断行保持原样。
+pub fn apply_live_tasks(rows: &mut [TaskView], live: &[TaskView]) {
+    for row in rows.iter_mut().filter(|r| r.running && r.task_id != 0) {
+        if let Some(l) = live
+            .iter()
+            .find(|l| l.running && l.task_id == row.task_id)
+        {
+            *row = l.clone();
+        }
+    }
+}
+
 /// `mm:ss`。超过一小时显示 `h:mm:ss`（不截断——索引跑几小时是常事）。
 fn format_mmss(ms: i64) -> String {
     let total = ms / 1000;
@@ -1317,6 +1348,59 @@ mod tests {
             skipped: 0,
             cancel_reason: None,
         }
+    }
+
+    #[test]
+    fn task_page_rows_take_live_progress_for_running_tasks() {
+        let mut rows = vec![
+            TaskView {
+                task_id: 7,
+                running: true,
+                status: "运行中".into(),
+                stage: "扫描中".into(),
+                ..task_view_blank()
+            },
+            TaskView {
+                task_id: 6,
+                running: true,
+                ..task_view_blank()
+            },
+        ];
+        let live = vec![TaskView {
+            task_id: 7,
+            running: true,
+            status: "运行中".into(),
+            stage: "扫描中".into(),
+            discovered: 1234,
+            completed: 0,
+            elapsed_text: "00:12".into(),
+            ..task_view_blank()
+        }];
+
+        apply_live_tasks(&mut rows, &live);
+
+        assert_eq!(rows[0].discovered, 1234, "扫描中的库行要显示实时发现数");
+        assert_eq!(rows[0].elapsed_text, "00:12", "用时也取实时板上任务");
+        assert_eq!(rows[1].discovered, 0, "没有对应活任务的库行保持原样");
+    }
+
+    #[test]
+    fn task_view_processed_tracks_scanning_and_generation_counts() {
+        let mut t = TaskView {
+            running: true,
+            stage: "扫描中".into(),
+            discovered: 120,
+            completed: 3,
+            ..task_view_blank()
+        };
+        assert_eq!(t.processed(), 120, "扫描阶段显示已入库张数");
+
+        t.stage = "生成缩略图".into();
+        t.failed = 2;
+        assert_eq!(t.processed(), 5, "生成阶段只数完成与失败，不把分母当进度");
+
+        t.running = false;
+        assert_eq!(t.processed(), 5, "终态不会回退或把 discovered 算成已处理");
     }
 
     /// M4.3 阶段 1：会话内活任务行经 `build_snapshot` 与库里
