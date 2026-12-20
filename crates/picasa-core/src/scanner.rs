@@ -1252,61 +1252,6 @@ fn run_job(inner: &Arc<Inner>, job: Job) {
     );
 }
 
-/// 只枚举目录（不读文件内容），按「父先于子」的顺序返回。
-///
-/// ## 为什么要拆成两遍
-///
-/// `apply_scan` 把传入的 `items` 当作**该目录的完整快照**——磁盘上没有的会被判为
-/// `removed` 并从库里删掉。而 `walkdir` 的顺序里，同一个目录的直接文件会被子目录
-/// 的递归**打断**：`/a/1.jpg`、`/a/b_sub/x.jpg`、`/a/2.jpg` 中 `1.jpg` 与 `2.jpg`
-/// 不连续。若边遍历边落库，先落 `[1.jpg]` 就会把 `2.jpg` 当成「已删除」。
-///
-/// 先枚举目录（只 `read_dir` 判 `is_dir`，不 stat 文件、不读 EXIF，很快），
-/// 再对每个目录单独列直接文件，落库时快照一定是完整的。
-fn collect_dirs(inner: &Arc<Inner>, root: &Path, exclusion: &Option<ExclusionSet>) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
-    while let Some((dir, depth)) = stack.pop() {
-        if inner.cancel.load(Ordering::Relaxed) {
-            break;
-        }
-        out.push(dir.clone());
-        if depth >= filters::DEFAULT_MAX_DEPTH {
-            continue;
-        }
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        let mut subdirs: Vec<PathBuf> = Vec::new();
-        for entry in rd.flatten() {
-            let Ok(ft) = entry.file_type() else { continue };
-            if !ft.is_dir() {
-                continue;
-            }
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            // 根目录本身不参与判定（它不在任何一次 read_dir 的结果里）
-            if filters::should_skip_dir(&name) {
-                continue;
-            }
-            let path = entry.path();
-            // 被用户「关闭」的子目录：整棵剪掉，连目录都不记
-            if let Some(ex) = exclusion
-                && ex.hits(&path)
-            {
-                continue;
-            }
-            subdirs.push(path);
-        }
-        // 逆序压栈，弹出时即为字典序（与原 walkdir 的 `sort_by_file_name` 一致）
-        subdirs.sort();
-        for path in subdirs.into_iter().rev() {
-            stack.push((path, depth + 1));
-        }
-    }
-    out
-}
-
 /// 把一个目录的**完整快照**落库，并广播一条 `FolderScanned`。
 ///
 /// 返回 `Ok(None)` = 落库前一刻发现索引已被删除（世代变了），本轮扫描作废；
@@ -1362,8 +1307,15 @@ fn apply_dir(
 ///
 /// `task_id` 非空时：从持久 `checkpoint` 之后的目录续跑（IDX-08），并在每个
 /// 目录**提交之后**把该目录路径写成新检查点；目录边界按 `user_paused` /
-/// `cancel_reason` 让出（IDX-07/09）。目录顺序由 `collect_dirs` 的排序 DFS
-/// 决定，稳定可复现，因此检查点只需存一个路径字符串。
+/// `cancel_reason` 让出（IDX-07/09）。
+///
+/// 目录用**单遍、边读边处理**的排序 DFS 遍历：每读一个目录就立刻处理它的
+/// 直接文件并落库，然后才继续子目录。显式两层（先全量 `collect_dirs` 再
+/// 处理）曾让 7,683 个目录、32 万张照片的外接盘在枚举完成前没有任何
+/// 已发现数、文件夹计数或照片入库——用户会以为索引没开始。这里不能再用
+/// 预遍历：某目录还没列出来之前，不可能给它算完整快照；但也没必要等整棵树
+/// 列完。每个 `read_dir` 的结果一次拿全直接文件与子目录，`apply_scan` 的
+/// 「该目录完整快照」语义仍然成立。排序 DFS 的顺序不变，检查点仍可用路径比较。
 fn walk_and_store(
     inner: &Arc<Inner>,
     root: &Path,
@@ -1402,36 +1354,29 @@ fn walk_and_store(
         guard.upsert_folder(key, &paths::compare_key(key), volume_id.as_deref())?
     };
 
-    // 1) 先枚举目录（便宜）
-    let dirs = collect_dirs(inner, root, &exclusion);
+    // 1) 崩溃恢复：从上次提交的检查点之后继续（IDX-08）。
+    //    遍历为排序 DFS（父先于子、兄弟按字典序），与历史顺序一致。
+    //    检查点之前的目录仍要读子目录，否则孙目录也无从发现；但不重复落库。
+    let checkpoint = if let Some(id) = task_id {
+        lock_db(&inner.db)
+            .and_then(|db| db.task_intent(id).ok().flatten())
+            .and_then(|t| t.checkpoint)
+    } else {
+        None
+    };
+    let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
 
-    // 1.5) 崩溃恢复：从上次提交的检查点**之后**继续（IDX-08）。
-    //     使用词典序 `>` 定位首个尚未处理的目录，避免检查点目录被删除/改名时退回 0 重头全扫。
-    let mut start = 0usize;
-    if let Some(id) = task_id
-        && let Ok(db) = inner.db.lock()
-        && let Some(cp) = db.task_intent(id).ok().flatten().and_then(|t| t.checkpoint)
-    {
-        start = dirs
-            .iter()
-            .position(|d| paths::canonical_string(d).as_str() > cp.as_str())
-            .unwrap_or(dirs.len());
-    }
-
-    // 2) 再逐目录处理（贵）：列直接文件 → probe → 落库 → 报进度
-    //
-    // ⚠️ 这里每处理完一个目录就**立刻**落库并广播，而不是等整棵树走完。
-    // 移动硬盘上「遍历完再写」等于让用户盯着一片空白等几十分钟——他要的是
-    // 「索引在后台跑，主界面随时能看」。
+    // 2) 单遍逐目录处理：列当前目录的直接文件 + 子目录 → probe → 落库 → 报进度，
+    //    之后才把子目录压栈。移动硬盘上不能用先全量 collect_dirs 的预遍历：
+    //    那样 7,000+ 目录 / 32 万文件在枚举完成前毫无进度。
     let mut denied = 0u64;
     let mut unreadable = 0u64;
     let mut sample: Vec<String> = Vec::new();
-    let mut last_report = Instant::now();
     let mut last_exclusion_refresh = Instant::now();
 
-    for (idx, dir) in dirs.iter().enumerate() {
-        if idx < start {
-            continue; // 检查点之前的目录已在上一轮落库
+    while let Some((dir, depth)) = stack.pop() {
+        if inner.cancel.load(Ordering::Relaxed) {
+            break;
         }
         // 全局「暂停索引」→ 就停在这个目录边界上等；恢复后从同一个 dir 继续
         if wait_if_paused(inner) {
@@ -1454,7 +1399,7 @@ fn walk_and_store(
             last_exclusion_refresh = Instant::now();
         }
         if let Some(ex) = exclusion.as_ref()
-            && ex.hits(dir)
+            && ex.hits(&dir)
         {
             continue;
         }
@@ -1463,16 +1408,54 @@ fn walk_and_store(
             tracing::info!(root = %root.display(), "索引已删除，本次扫描作废");
             return Ok(None);
         }
-        inner.dirs.fetch_add(1, Ordering::Relaxed);
-        inner.board.note_dir();
+        let already_stored = checkpoint
+            .as_deref()
+            .is_some_and(|cp| paths::canonical_string(&dir).as_str() <= cp);
 
-        let Ok(rd) = std::fs::read_dir(dir) else {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
             denied += 1;
             if sample.len() < 8 {
                 sample.push(dir.display().to_string());
             }
             continue;
         };
+        // 一次 read_dir 同时拿到直接文件与子目录：直接文件是当前目录完整快照
+        // 的来源，子目录留到本目录落库后再继续。不能把子目录交给下一轮重新
+        // read_dir——那会白白多读一遍；更不能先枚举完整棵树再开始写库。
+        let mut file_entries = Vec::new();
+        let mut subdirs: Vec<PathBuf> = Vec::new();
+        for entry in rd.flatten() {
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_dir() {
+                if depth >= filters::DEFAULT_MAX_DEPTH {
+                    continue;
+                }
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if filters::should_skip_dir(&name) {
+                    continue;
+                }
+                let path = entry.path();
+                if let Some(ex) = exclusion.as_ref()
+                    && ex.hits(&path)
+                {
+                    continue;
+                }
+                subdirs.push(path);
+            } else if ft.is_file() {
+                file_entries.push(entry);
+            }
+        }
+        // 逆序压栈，弹出时即为字典序（与原 walkdir 的 `sort_by_file_name` 一致）
+        subdirs.sort();
+        for path in subdirs.into_iter().rev() {
+            stack.push((path, depth + 1));
+        }
+        if already_stored {
+            continue;
+        }
+        inner.dirs.fetch_add(1, Ordering::Relaxed);
+        inner.board.note_dir();
 
         // 这个目录在库里记过什么？没变过的文件就不必再读盘解析 EXIF。
         //
@@ -1480,7 +1463,7 @@ fn walk_and_store(
         // **几十分钟**。而「启动只做增量发现」如果每次都把这几十分钟再走一遍，
         // 等于没做增量——用户等的是「发现新照片」，不是「把老照片重读一遍」。
         let cached = {
-            let dir_str = paths::canonical_string(dir);
+            let dir_str = paths::canonical_string(&dir);
             match lock_db(&inner.db) {
                 Some(db) => match db.folder_id(&dir_str) {
                     Ok(Some(id)) => db.folder_cached_meta(id).unwrap_or_default(),
@@ -1502,7 +1485,7 @@ fn walk_and_store(
         let mut slots: Vec<Option<PhotoInput>> = Vec::new();
         let mut pending: Vec<ProbeSlot> = Vec::new();
         let mut pending_at: Vec<usize> = Vec::new();
-        for entry in rd.flatten() {
+        for entry in file_entries {
             let Ok(ft) = entry.file_type() else { continue };
             if !ft.is_file() {
                 continue;
@@ -1660,12 +1643,26 @@ fn walk_and_store(
             *discovered += 1;
             inner.found.fetch_add(1, Ordering::Relaxed);
         }
+        // 先把「已发现」与进度事件推给 UI，再做落库与缩略图。外接盘上
+        // 单目录的 probe 或缩略图可能都很慢，若等本目录全部处理完才上报，
+        // 用户会盯着「已发现 0 张」十几分钟；侧栏计数也同理（apply_dir 才
+        // 广播 FolderScanned，随后 Library 的 tree 刷新会更新根节点张数）。
+        // 不按时间去抖：每个目录只上报一次，频率至多与 FolderScanned 相同；
+        // 若首个目录恰好是空根目录，也不会把后续真正有照片的目录节流掉。
+        if *discovered > 0 {
+            inner.board.note_discovered(key, *discovered);
+            let _ = inner.tx.send(CoreEvent::Progress {
+                dirs: inner.dirs.load(Ordering::Relaxed),
+                photos: *discovered,
+                current: dir.display().to_string(),
+            });
+        }
         // 空目录不落库：原实现里 `by_dir` 也只收录「有图片的目录」。
         // 这样纯目录骨架（相册分类夹常是空壳）不会产生几千个空事务。
         //
         // `None` = 落库前一刻发现索引已被删除（世代变了），整轮收工。
         if !items.is_empty() {
-            let Some((folder_id, touched)) = apply_dir(inner, dir, &items, epoch, force)? else {
+            let Some((folder_id, touched)) = apply_dir(inner, &dir, &items, epoch, force)? else {
                 tracing::info!(root = %root.display(), "索引已删除，本次扫描作废");
                 return Ok(None);
             };
@@ -1709,25 +1706,13 @@ fn walk_and_store(
             }
         }
 
-        // 进度节流：按时间而不是按条目。慢盘上一个目录可能要几秒，
-        // 按条目刷会让数字长时间不动，看起来像卡死。
-        if last_report.elapsed() >= Duration::from_millis(250) {
-            last_report = Instant::now();
-            inner.board.note_discovered(key, *discovered);
-            let _ = inner.tx.send(CoreEvent::Progress {
-                dirs: inner.dirs.load(Ordering::Relaxed),
-                photos: *discovered,
-                current: dir.display().to_string(),
-            });
-        }
-
         // 本目录已完整落库（含缩略图）→ 提交检查点。重启/继续时从这里之后
         // 接着走，不重置为 0、不重复全扫（IDX-08 / TC-M43-08）。
         // `apply_dir` 若因世代作废返回 None，上面已 return，不会走到这里。
         if let Some(id) = task_id
             && let Ok(db) = inner.db.lock()
         {
-            let _ = db.set_task_checkpoint(id, &paths::canonical_string(dir));
+            let _ = db.set_task_checkpoint(id, &paths::canonical_string(&dir));
         }
     }
 
