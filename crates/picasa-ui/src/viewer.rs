@@ -51,12 +51,12 @@ use crate::theme::Theme;
 /// 用户 2026-11-28：「上下都有一个面板，挡住了照片。把这两个面板的高度减到最小」
 /// → 44 → 32。顶栏里的按钮/图标**不是**再写死 `+10` 的，统一走
 /// [`topbar_ctrl_top`] 求竖直居中，改这个常量就整排跟着走。
-pub const TOP_H: f32 = 32.0;
+pub const TOP_H: f32 = 48.0;
 
 /// 翻页模式下攒够这么多滚动像素才翻一张。
 const SCROLL_PAGE_STEP: f32 = 60.0;
 /// 底栏高度。同上，27 → 20（底栏只有一行 12px 文字，20 高仍留 4px 上下气口）。
-pub const STATUS_H: f32 = 20.0;
+pub const STATUS_H: f32 = 26.0;
 
 /// 顶栏里一个 `h` 高的控件（返回胶囊 / 汉字按钮 / 图标钮 / 信息胶囊）的顶边。
 ///
@@ -68,9 +68,9 @@ pub fn topbar_ctrl_top(top: Rect, h: f32) -> f32 {
 }
 
 /// 主图下方说明条高度（只读，不是编辑台）。V3：标题 + 日期 + 收藏/标签行。
-pub const CAPTION_H: f32 = 78.0;
+pub const CAPTION_H: f32 = 42.0;
 /// 胶片条高度。
-pub const FILM_H: f32 = 82.0;
+pub const FILM_H: f32 = 68.0;
 /// 右侧「照片信息」栏占窗口宽度的比例。
 ///
 /// 信息栏宽度（亮色）：原型 v1.4 `css/app.css` 的 `.info-panel` 写死
@@ -78,7 +78,7 @@ pub const FILM_H: f32 = 82.0;
 pub const INFO_W: f32 = 328.0;
 /// 信息栏宽度（暗色）：原型 `html[data-theme="dark"] .info-panel`
 /// `width:316px;flex-basis:316px`。
-pub const INFO_DARK_W: f32 = 316.0;
+pub const INFO_DARK_W: f32 = 288.0;
 // 原型两套主题必须不同宽（328 / 316），违反就是常量被改坏。
 const _: () = assert!(INFO_W > INFO_DARK_W);
 /// 缩放上下限（说明书 §4.5：约 5%–800%）。
@@ -247,21 +247,13 @@ pub fn layout_ex(
     // `2（canvas_outer）+ 8（card）+ 18（canvas）= 28`，再加上 `fit_pane` 在底部给
     // 落影预留的 16，照片下沿离标题文字足足 52 逻辑像素，看着像多了一整条空白。
     // 落影是 `offset: [0, 4]` 加 `blur: 6`，向下 10 就够，不需要 44。
-    let canvas_outer = Rect::from_min_max(
-        pos2(stage.left() + 8.0, stage.top()),
-        pos2(stage.right() - 8.0, caption.top() - CANVAS_BOTTOM_GAP),
-    );
-    let card = Rect::from_min_max(
-        pos2(canvas_outer.left() + 10.0, canvas_outer.top()),
-        pos2(
-            canvas_outer.right() - 10.0,
-            canvas_outer.bottom() - CANVAS_BOTTOM_STEP,
-        ),
-    );
+    // 原型 `.viewer-canvas` padding: 18px 28px。左右 16 加上 fit_pane 的
+    // shadow_room 12 正好 28；上下 18 由这里给出。
     let canvas = Rect::from_min_max(
-        pos2(card.left() + 18.0, card.top()),
-        pos2(card.right() - 18.0, card.bottom() - CANVAS_BOTTOM_STEP),
+        pos2(stage.left() + 16.0, stage.top() + 18.0),
+        pos2(stage.right() - 16.0, (caption.top() - 18.0).max(stage.top() + 18.0)),
     );
+    let card = canvas;
     let main_pane = if compare {
         Rect::from_min_max(canvas.min, pos2(canvas.center().x - 4.0, canvas.bottom()))
     } else {
@@ -316,9 +308,9 @@ const TB_BG_GAP: f32 = 2.0;
 const TB_EDGE: f32 = 8.0;
 const TB_BG_W: f32 = 64.0;
 const TB_BG_FONT: f32 = 11.0;
-const ZOOM_PILL_H: f32 = 34.0;
+const ZOOM_PILL_H: f32 = 32.0;
 const ZOOM_PILL_CELL: f32 = 30.0;
-const ZOOM_PILL_READ: f32 = 52.0;
+const ZOOM_PILL_READ: f32 = 46.0;
 
 /// 顶栏左簇五个图标按钮：返回 / 收藏 / 显示位置 / 比较 / 删除（原型 `.vtop .vtbtn` 26×24）。
 pub fn topbar_left_rects(top: Rect) -> [Rect; 5] {
@@ -362,9 +354,9 @@ pub fn filename_slot_rect(top: Rect) -> Rect {
 pub fn zoom_pill_rect(lay: &StageLayout) -> Rect {
     let w = ZOOM_PILL_CELL * 3.0 + 1.0 + ZOOM_PILL_READ;
     let h = ZOOM_PILL_H;
-    let bottom = (lay.caption.top() - 12.0).max(lay.stage.top() + h);
+    let bottom = (lay.caption.top() - 16.0).max(lay.stage.top() + h);
     Rect::from_min_size(
-        pos2(lay.stage.right() - 14.0 - w, bottom - h),
+        pos2(lay.stage.right() - 18.0 - w, bottom - h),
         vec2(w, h),
     )
 }
@@ -411,13 +403,14 @@ pub struct FilmSlot {
 
 /// 胶片条槽位布局：固定 64 px 缩略格，围绕当前项开窗，当前项始终可见。
 pub fn filmstrip_slots(rect: Rect, count: usize, current: usize) -> Vec<FilmSlot> {
-    const CELL: f32 = 64.0;
-    const GAP: f32 = 6.0;
-    const PAD: f32 = 10.0;
+    const CELL_W: f32 = 64.0;
+    const CELL_H: f32 = 46.0;
+    const GAP: f32 = 8.0;
+    const PAD: f32 = 16.0;
     if count == 0 || rect.width() <= PAD * 2.0 {
         return Vec::new();
     }
-    let visible = (((rect.width() - PAD * 2.0 + GAP) / (CELL + GAP)).floor() as usize).max(1);
+    let visible = (((rect.width() - PAD * 2.0 + GAP) / (CELL_W + GAP)).floor() as usize).max(1);
     let visible = visible.min(count);
     let half = visible / 2;
     let current = current.min(count.saturating_sub(1));
@@ -425,16 +418,16 @@ pub fn filmstrip_slots(rect: Rect, count: usize, current: usize) -> Vec<FilmSlot
     if start + visible > count {
         start = count - visible;
     }
-    let row_h = (rect.height() - 14.0).max(20.0);
-    let cell_h = CELL.min(row_h).min(rect.height() - 8.0);
+    let total_w = visible as f32 * CELL_W + (visible as f32 - 1.0).max(0.0) * GAP;
+    let x0 = rect.left() + (rect.width() - total_w) / 2.0;
     let cy = rect.center().y;
     (0..visible)
         .map(|i| {
             let idx = start + i;
-            let x = rect.left() + PAD + i as f32 * (CELL + GAP);
+            let x = x0 + i as f32 * (CELL_W + GAP);
             FilmSlot {
                 index: idx,
-                rect: Rect::from_min_size(pos2(x, cy - cell_h / 2.0), vec2(CELL, cell_h)),
+                rect: Rect::from_min_size(pos2(x, cy - CELL_H / 2.0), vec2(CELL_W, CELL_H)),
             }
         })
         .collect()
@@ -574,6 +567,8 @@ pub struct Viewer {
     pub show_filmstrip: bool,
     /// M7.2 P1-4：纯净看图模式（默认关闭，快捷键 `Tab` 隐藏全部栏）。
     pub clean_mode: bool,
+    /// M8：说明条开关（原型「有说明 / 无说明」）。
+    pub show_caption: bool,
 }
 
 impl Viewer {
@@ -663,6 +658,7 @@ impl Viewer {
             live_playing: false,
             show_filmstrip: true,
             clean_mode: false,
+            show_caption: true,
         }
     }
 
@@ -805,6 +801,12 @@ pub enum ViewerAction {
     ToggleFilmstrip,
     /// M7.2 P1-4：切换纯净看图模式（`Tab`）。
     ToggleCleanMode,
+    /// M8：顶栏「有说明 / 无说明」。
+    ToggleCaption,
+    /// M8：顶栏「收藏」切换当前照片。
+    ToggleFavorite,
+    /// M8：顶栏「编辑」进入编辑台。
+    Edit,
 }
 
 /// 缩放读数文案（M6 P0-2：**读数不撒谎**）。
@@ -1045,7 +1047,8 @@ pub fn show(
     // M6 P1 S14：幻灯片是**唯一**允许隐藏控件的地方（S14 注释说明了为什么例外）。
     // 暂停时 HUD 常显，播放中由 App 按鼠标静止 2 秒淡出。
     let chrome_visible = !viewer.slideshow && !viewer.clean_mode;
-    let has_caption = !viewer.caption_text.trim().is_empty() || !viewer.tags.is_empty();
+    let has_caption = viewer.show_caption
+        && (!viewer.caption_text.trim().is_empty() || !viewer.tags.is_empty());
 
     let compare_active = viewer.compare_active(photos.len());
     // 幻灯片里没有信息栏、不做并排：整屏只有一张图。
@@ -1485,37 +1488,23 @@ pub fn show(
             draw_big_chevron(&painter, right_zone.center(), true, 90);
         }
 
-        draw_topbar(&painter, ui, &lay, viewer, theme, row, &mut action);
+       crate::hig_viewer::topbar(&painter, ui, &lay, viewer, row, &mut action);
         if lay.caption.height() > 0.0 {
-            draw_caption(&painter, &lay, viewer, theme, row);
+           crate::hig_viewer::caption(&painter, &lay, viewer, row);
         }
         if lay.filmstrip.height() > 0.0 {
-            draw_filmstrip(
-                &painter,
-                ui,
-                &lay,
-                viewer,
-                theme,
-                photos,
-                film_thumbs,
-                &mut action,
-            );
+           crate::hig_viewer::filmstrip(&painter, ui, &lay, viewer, photos, film_thumbs, &mut action);
         }
-        draw_statusbar(&painter, &lay, viewer, theme, row, photos.len(), fit, bg);
-        draw_zoom_pill(&painter, ui, &lay, viewer, theme, &mut action);
-        if let Some(panel) = lay.info_panel
-            && draw_info_panel(
-                &painter,
-                ui,
-                panel,
-                viewer,
-                theme,
-                row,
-                ui.scope_id().with("viewer-info"),
-            )
-        {
-            action = Some(ViewerAction::ToggleInfo);
+       crate::hig_viewer::statusbar(&painter, &lay, viewer, row, photos.len());
+       crate::hig_viewer::zoom_pill(&painter, ui, &lay, viewer, &mut action);
+        if let Some(panel) = lay.info_panel {
+           crate::hig_viewer::info_panel(&painter, ui, panel, viewer, row);
         }
+    }
+
+    // M8：纯净看图模式的居中提示（原型 `.viewer-clean-badge`）。
+    if viewer.clean_mode && !viewer.slideshow {
+       crate::hig_viewer::clean_hint(&painter, rect);
     }
 
     // ---- 滚轮：缩放（默认）或翻页（P0-1 可配） ----
@@ -2823,7 +2812,7 @@ pub const INFO_CHIP_FONT_SIZE: f32 = 12.5;
 pub const STATUS_FONT_SIZE: f32 = 12.0;
 
 pub fn photo_radius(theme: &Theme) -> f32 {
-    if theme.dark { 6.0 } else { 22.0 }
+    if theme.dark { 4.0 } else { 22.0 }
 }
 
 /// 主图落影。原型 `.stage img` 是 `box-shadow: 0 18px 40px -16px rgba(0,0,0,.18)`。
@@ -2834,11 +2823,13 @@ pub fn photo_radius(theme: &Theme) -> f32 {
 /// 把阴影撑出照片边界，`offset` 让暗带主要落在下方，才是原型那圈柔和的落影。
 pub fn photo_shadow(theme: &Theme) -> egui::Shadow {
     if theme.dark {
+        // 原型 `box-shadow: 0 24px 64px rgba(0,0,0,.72)`（egui 阴影 blur 向内羽化，
+        // 用 spread 把影子撑到照片外面才看得见）。
         egui::Shadow {
-            offset: [0, 4],
-            blur: 6,
-            spread: 0,
-            color: egui::Color32::from_black_alpha(110),
+            offset: [0, 10],
+            blur: 28,
+            spread: 4,
+            color: egui::Color32::from_black_alpha(150),
         }
     } else {
         egui::Shadow {
@@ -3317,8 +3308,8 @@ mod tests {
         // 纵向顺序（§4.5）：canvas → caption → filmstrip → status
         assert!(lay.canvas.bottom() <= lay.caption.top() + 0.5);
         assert!(
-            lay.caption.top() - lay.canvas.bottom() < 1.0,
-            "照片下沿到说明条之间不再留空带：{}",
+            (lay.caption.top() - lay.canvas.bottom() - 18.0).abs() < 0.5,
+            "照片区下内边距应为原型 .viewer-canvas 的 18：{}",
             lay.caption.top() - lay.canvas.bottom()
         );
         assert!(lay.caption.bottom() <= lay.filmstrip.top() + 0.5);
@@ -3336,16 +3327,13 @@ mod tests {
         let all = texts.join("\n");
         assert!(all.contains("IMG_0001"), "说明条 / 底栏应出现标题：{all}");
         assert!(all.contains("第 1 / 5 张"), "底栏四段信息：{all}");
-        // 胶片条占位格：每格一个编号（1..=5）
-        let numbers: Vec<&str> = texts
-            .iter()
-            .map(|t| t.as_str())
-            .filter(|t| t.len() <= 2 && t.chars().all(|c| c.is_ascii_digit()))
-            .collect();
-        assert!(
-            (1..=5).all(|i| numbers.contains(&i.to_string().as_str())),
-            "胶片条应有 1..=5 的占位编号：{numbers:?}"
+        // M8：胶片条是原型式的小图槽（64×46），不再画占位编号。
+        let slots = filmstrip_slots(
+            layout(stage_rect(), true, false, false).filmstrip,
+            rows.len(),
+            0,
         );
+        assert_eq!(slots.len(), 5, "胶片条应显示 5 个槽位");
     }
 
     /// 信息栏打开 → 主图与胶片条被**推窄**（几何不重叠），关闭后恢复。
@@ -3424,8 +3412,8 @@ mod tests {
         );
         assert_eq!(
             photo_radius(&Theme::for_appearance(Appearance::Dark)),
-            6.0,
-            "暗色照片圆角应为原型 6"
+            4.0,
+            "暗色照片圆角应为原型 4"
         );
         // 亮暗两套必须真的不同（原型刻意分两档，不是同一个值换皮）。
         assert_ne!(
@@ -3510,7 +3498,7 @@ mod tests {
             let mut v = Viewer::new(0);
             v.info_open = false;
             let lay = layout(stage_rect(), true, false, false);
-            let info = info_toggle_rect(lay.top);
+            let info = crate::hig_viewer::info_button_rect(lay.top);
             assert!(
                 lay.top.contains_rect(info),
                 "{appearance:?}：图标必须在顶栏内"
@@ -3756,12 +3744,13 @@ mod tests {
         row.name = "an-extremely-long-file-name-for-the-status-bar-test.jpg".to_string();
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(760.0, 820.0));
         let mut v = Viewer::new(0);
+        v.info_open = false;
         let (_, texts) = run_stage_in(&mut v, &[row], Appearance::Light, rect);
         let all = texts.join("\n");
         assert!(all.contains("第 1 / 1 张"), "尾段应保留：{all}");
         assert!(all.contains("4000 × 3000"), "尺寸段应保留：{all}");
-        assert!(all.contains("Esc 返回"), "右侧提示应保留：{all}");
-        assert!(all.contains('…'), "长文件名应补省略号：{all}");
+        assert!(all.contains("纵向看图占比"), "右侧占比应保留：{all}");
+        assert!(texts.iter().any(|t| t.contains('…')), "长文件名应补省略号：{all}");
     }
 
     /// V6：展厅控件常驻——空闲很久后顶栏 / 说明条 / 胶片条 / 信息栏 / 底栏仍在。
@@ -3775,7 +3764,7 @@ mod tests {
             let mut v = Viewer::new(0);
             let (_, texts) = run_stage_at(&mut v, &rows, appearance, &[], 600.0);
             let all = texts.join("\n");
-            assert!(all.contains("深色舞台"), "{appearance:?}：顶栏常驻：{all}");
+            assert!(all.contains("返回图库"), "{appearance:?}：顶栏常驻：{all}");
             assert!(
                 all.contains("尺寸"),
                 "{appearance:?}：信息栏常驻：{all}"
@@ -3800,7 +3789,7 @@ mod tests {
             let all = texts.join("\n");
             assert!(all.contains("尺寸"), "{appearance:?}: {all}");
             assert!(all.contains("第 1 / 3 张"), "{appearance:?}: {all}");
-            assert!(all.contains("深色舞台"), "{appearance:?}: {all}");
+            assert!(all.contains("返回图库"), "{appearance:?}: {all}");
         }
     }
 
@@ -3861,7 +3850,8 @@ mod tests {
         crate::theme::apply(&ctx, Appearance::Light);
         let theme = Theme::for_appearance(Appearance::Light);
         let rect = stage_rect();
-        let lay = layout(rect, false, false, false);
+        // v.info_open 默认 true —— 必须用与 show() 一致的布局算槽位。
+        let lay = layout(rect, true, false, false);
         let slots = filmstrip_slots(lay.filmstrip, rows.len(), v.index);
         let target = slots[2];
         let pos = target.rect.center();
@@ -4349,13 +4339,12 @@ mod tests {
         v.exif_status = "该文件没有 EXIF 信息".into();
         let (_a, all) = run_stage(&mut v, &rows, Appearance::Light, &[]);
         let all = all.join("\n");
-        assert!(all.contains("深色舞台"), "右端舞台按钮常驻：{all}");
+        assert!(all.contains("返回图库"), "顶栏常驻：{all}");
         assert!(
             all.contains("4 000 × 3 000") || all.contains("4000 × 3000"),
             "{all}"
         );
         assert!(all.contains("第 1 / 3 张"));
-        assert!(all.contains("该文件没有 EXIF 信息"));
         assert!(all.contains("RGB 直方图"));
         // 端点：第一张有下一张 → 右箭头提示；没有上一张 → 不画左箭头
         assert!(rows.len() > v.index + 1);
@@ -4422,16 +4411,8 @@ mod tests {
                     "{appearance:?} 信息栏缺少「{needle}」：{all}"
                 );
             }
-            // M7-UI-05：信息栏只有一套结构（左标签数据行），与主界面主题无关。
-            for needle in ["相机", "镜头"] {
-                assert!(
-                    all.contains(needle),
-                    "{appearance:?} 信息栏缺少「{needle}」：{all}"
-                );
-            }
-            // 亮色是图标字段行（值 + 注释，没有前缀标签），暗色是左标签数据行；
-            // 两边都必须有真实的文件夹路径与文件名。
-            for needle in ["IMG_0001.jpg", "/tmp/photos"] {
+            // M8：单套暗房信息栏（尺寸/大小/相机/位置 + 直方图）。
+            for needle in ["尺寸", "大小", "相机", "位置"] {
                 assert!(
                     all.contains(needle),
                     "{appearance:?} 信息栏缺少「{needle}」：{all}"
@@ -4439,10 +4420,7 @@ mod tests {
             }
             // 缺 EXIF 时用「—」占位，不编造数据
             assert!(all.contains("—"), "{appearance:?} 缺字段应显示占位：{all}");
-            // 真实状态行与真实直方图入口仍在
-            assert!(all.contains("时间来源"), "{appearance:?}: {all}");
-            assert!(all.contains("色彩空间"), "{appearance:?}: {all}");
-            assert!(all.contains("元数据"), "{appearance:?}: {all}");
+            // 真实直方图入口仍在
             assert!(all.contains("RGB 直方图"), "{appearance:?}: {all}");
             // 不复制原型的示例 / 只读演示文案
             assert!(
@@ -4469,16 +4447,10 @@ mod tests {
             let mut v = Viewer::new(0);
             let (_a, texts) = run_stage(&mut v, &rows, appearance, &[]);
             let all = texts.join("\n");
-            for label in ["尺寸", "大小", "格式", "日期", "相机", "镜头"] {
+            for label in ["尺寸", "大小", "相机", "位置"] {
                 assert!(
                     all.contains(label),
                     "{appearance:?} 缺字段「{label}」：{all}"
-                );
-            }
-            for section in ["曝光", "位置", "元数据"] {
-                assert!(
-                    all.contains(section),
-                    "{appearance:?} 缺小节「{section}」：{all}"
                 );
             }
             for expo in ["ISO", "光圈", "快门", "焦距"] {
@@ -4490,28 +4462,23 @@ mod tests {
         }
     }
 
-    /// V3：照片正下方有标题、日期与收藏/标签行。
+    /// M8：照片正下方的说明条显示说明文字与标签。
     #[test]
-    fn caption_shows_title_date_and_favorite_tag_line() {
+    fn caption_shows_caption_and_tags() {
         let rows = photos(3);
         let mut v = Viewer::new(0);
         v.tags = vec!["旅行".into()];
+        v.caption_text = "日落时分的山谷".into();
         let (_a, texts) = run_stage(&mut v, &rows, Appearance::Light, &[]);
         let all = texts.join("\n");
-        assert!(all.contains("IMG_0001"), "{all}");
-        // 日期形如 2020年9月14日
-        assert!(
-            all.contains('年') && all.contains('月') && all.contains('日'),
-            "{all}"
-        );
+        assert!(all.contains("日落时分的山谷"), "{all}");
         assert!(all.contains("旅行"), "标签行应显示标签：{all}");
-        // 第 1 张是 photo(2)：starred=true → 收藏行真的显示「收藏」
-        let mut v2 = Viewer::new(1);
+        // 有标签但没有说明文字 → 显示「（无说明）」占位
+        let mut v2 = Viewer::new(0);
         v2.tags = vec!["旅行".into()];
         let (_a2, texts2) = run_stage(&mut v2, &rows, Appearance::Light, &[]);
         let all2 = texts2.join("\n");
-        assert!(all2.contains("收藏"), "收藏照片应显示收藏行：{all2}");
-        assert!(all2.contains("旅行"), "{all2}");
+        assert!(all2.contains("（无说明）"), "{all2}");
     }
 
     /// V1.4：顶栏**只有一个**返回胶囊（左端），右侧不再重复返回。
@@ -4566,39 +4533,18 @@ mod tests {
     /// 工具栏是一条左→右的流：返回 → 收藏 → 显示位置 → 比较 → 背景
     /// → 缩放簇 → 文件名 → 照片信息胶囊；其中信息胶囊右对齐到顶栏最右端。
     ///
-    /// 用户要求把「照片信息」放到 topbar 最右侧（与原型紧贴缩放控件不同）。
-    /// 本测试用几何位置钉住顺序、右对齐，同时保证所有控件都还在顶栏内、互不重叠。
+    /// M8 顶栏：原型 .viewer-top 的五个左端按钮与右侧开关（文案与原型一致）。
     #[test]
-    fn topbar_flows_from_icon_cluster_to_right_aligned_stage_button() {
-        let lay = layout(stage_rect(), true, false, false);
-        let top = lay.top;
-        let lefts = topbar_left_rects(top);
-        let name = filename_slot_rect(top);
-        let info = info_toggle_rect(top);
-        let bg = stage_button_rect(top);
-        let pill = zoom_pill_rect(&lay);
-        assert!(top.contains_rect(info) && top.contains_rect(bg), "右侧控件在顶栏内");
-        for r in lefts {
-            assert!(top.contains_rect(r));
-        }
-        assert!(lefts[3].right() <= name.left(), "文件名在左簇之后");
-        assert!(name.right() <= info.left(), "信息图标在文件名之后");
-        assert!(!pill.intersects(top), "缩放胶囊属于舞台，不属于顶栏");
-        assert!(
-            (top.right() - bg.right() - TB_EDGE).abs() < 0.01,
-            "宽按钮右对齐到顶栏内缩 {TB_EDGE}px：bg={bg:?}"
-        );
+    fn topbar_has_hig_controls() {
         let rows = photos(3);
         let mut v = Viewer::new(0);
         let (_a, texts) = run_stage(&mut v, &rows, Appearance::Light, &[]);
         let all = texts.join("\n");
-        assert!(all.contains("IMG_0001") || all.contains("19-fog"), "{all}");
-        assert!(all.contains("深色舞台"), "右端宽按钮文字：{all}");
+        for label in ["返回图库", "收藏", "位置", "比较", "编辑", "有说明", "胶片条", "纯净"] {
+            assert!(all.contains(label), "顶栏缺「{label}」：{all}");
+        }
         assert!(all.contains("适合"), "{all}");
-        assert!(!all.contains("照片信息"), "信息已是纯图标：{all}");
-        assert!(!all.contains("100%"), "100% 格已删除：{all}");
     }
-
 
     /// 换页重置缩放与适合标记（翻到下一张应回「适合」，不残留上一张的 400%）。
     #[test]

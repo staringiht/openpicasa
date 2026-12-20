@@ -1044,7 +1044,7 @@ pub fn show(
                     );
                     ui.add_space(5.0);
                     ui.label(
-                        RichText::new("管理文件夹索引：重建、导入导出、清空与恢复。照片文件永远不改动。")
+                        RichText::new("管理关注文件夹的索引、实时进度与存储维护。所有照片原文件绝不写入。")
                             .size(11.5)
                             .color(theme.text_secondary),
                     );
@@ -1252,7 +1252,7 @@ pub fn show(
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
-                        RichText::new("关闭根不删照片；删除索引只删记录")
+                        RichText::new("关闭文件夹不删照片；删除索引仅清记录")
                             .size(11.0)
                             .color(theme.text_disabled),
                     );
@@ -4514,8 +4514,8 @@ mod tests {
     fn mgmt_tab_has_three_pages_sources_maintenance_tasks() {
         assert_eq!(MgmtTab::ALL.len(), 3);
         assert_eq!(MgmtTab::ALL[0], MgmtTab::Sources);
-        assert_eq!(MgmtTab::ALL[1], MgmtTab::Maintenance);
-        assert_eq!(MgmtTab::ALL[2], MgmtTab::Tasks);
+        assert_eq!(MgmtTab::ALL[1], MgmtTab::Tasks);
+        assert_eq!(MgmtTab::ALL[2], MgmtTab::Maintenance);
         assert_eq!(MgmtTab::Sources.label(), "来源");
         assert_eq!(MgmtTab::Maintenance.label(), "维护");
         assert_eq!(MgmtTab::Tasks.label(), "活动");
@@ -4793,7 +4793,7 @@ mod m5r6_tests {
     #[test]
     fn ac_idx_pages_two_pages_and_overview_root_line_format() {
         let labels: Vec<&str> = MgmtTab::ALL.iter().map(|t| t.label()).collect();
-        assert_eq!(labels, ["来源", "维护", "活动"]);
+        assert_eq!(labels, ["来源", "活动", "维护"]);
 
         let mut r = root_of(1, "/photos");
         r.photo_count = 12345;

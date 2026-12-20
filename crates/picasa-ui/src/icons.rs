@@ -106,6 +106,13 @@ pub enum Icon {
     SourceIndexed,
     /// 直接读文件（硬盘轮廓）
     SourceDirect,
+    // ---- M8 HIG：筛选 / 勾选 / 旗标 ----
+    /// 筛选（漏斗）
+    Filter,
+    /// 勾选
+    Check,
+    /// 旗标
+    Flag,
 }
 
 /// 图标路径表：全部来自 Lucide（ISC 许可），见 [`crate::icons_lucide`]。
@@ -159,6 +166,9 @@ pub fn paths(icon: Icon) -> &'static [crate::icons_lucide::SubPath] {
         Icon::Camera => crate::icons_lucide::CAMERA,
         Icon::SourceIndexed => crate::icons_lucide::SOURCE_INDEXED,
         Icon::SourceDirect => crate::icons_lucide::SOURCE_DIRECT,
+        Icon::Filter => crate::icons_lucide::FILTER,
+        Icon::Check => crate::icons_lucide::CHECK,
+        Icon::Flag => crate::icons_lucide::FLAG,
     }
 }
 
@@ -261,7 +271,7 @@ mod tests {
     use super::*;
 
     /// 全部 41 个变体：新增图标时必须同步这里，否则下面的覆盖率测试会漏。
-    const ALL: [Icon; 43] = [
+    const ALL: [Icon; 46] = [
         Icon::Back,
         Icon::AddFolder,
         Icon::Reveal,
@@ -305,6 +315,9 @@ mod tests {
         Icon::Camera,
         Icon::SourceIndexed,
         Icon::SourceDirect,
+        Icon::Filter,
+        Icon::Check,
+        Icon::Flag,
     ];
 
     /// 每个变体都得有路径数据，且点列至少两个点（一个点的「路径」画不出来）。

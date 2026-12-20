@@ -1,0 +1,703 @@
+//! M8 沉浸暗房查看器（对应原型 `m8-apple-hig-redesign.html` 的 `.viewer-screen`）。
+//!
+//! 只在查看器进入暗房时绘制，全部颜色按原型的暗色常量走（`#1c1c1e` 面板、
+//! `#2c2c2e` 卡片、`rgba(245,245,247,…)` 文字）；底下的照片绘制、缩放/平移、
+//! 比较、幻灯片等逻辑仍留在 `viewer.rs`，这里只负责 chrome 的 1:1 外观。
+
+use eframe::egui::{
+    self, Align2, Color32, CursorIcon, Painter, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+};
+use picasa_db::PhotoRow;
+
+use crate::app::hig_library;
+use crate::hig;
+use crate::icons::{self, Icon};
+use crate::viewer::{self, FilmThumb, StageLayout, Viewer, ViewerAction};
+
+fn wt(a: u8) -> Color32 {
+    Color32::from_white_alpha(a)
+}
+
+fn ink(a: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(245, 245, 247, a)
+}
+
+const ORANGE: Color32 = Color32::from_rgb(255, 159, 10);
+
+/// 顶栏按钮的宽度：文字（可选图标）+ 左右 9px 内边距，最小 28。
+fn btn_w(painter: &Painter, label: &str, icon: Option<Icon>) -> f32 {
+    let tw = if label.is_empty() {
+        0.0
+    } else {
+        hig::text_width(painter, label, hig::medium(12.0))
+    };
+    let iw = if icon.is_some() {
+        15.0 + if tw > 0.0 { 5.0 } else { 0.0 }
+    } else {
+        0.0
+    };
+    (tw + iw + 18.0).max(28.0)
+}
+
+/// 原型 `.v-btn`：28 高、圆角 8、12px/500；激活态蓝底蓝字，悬停白 12%。
+fn vbtn(
+    ui: &Ui,
+    painter: &Painter,
+    rect: Rect,
+    label: &str,
+    icon: Option<Icon>,
+    active: bool,
+    id: &str,
+) -> bool {
+    let resp = ui.interact(rect, ui.id().with(("hig-vtop", id)), Sense::click());
+    let bg = if active {
+        Color32::from_rgba_unmultiplied(10, 132, 255, 64)
+    } else if resp.hovered() {
+        Color32::from_white_alpha(31)
+    } else {
+        Color32::TRANSPARENT
+    };
+    if bg != Color32::TRANSPARENT {
+        painter.rect_filled(rect, 8.0, bg);
+    }
+    let fg = if active {
+        Color32::from_rgb(0x40, 0x9c, 0xff)
+    } else {
+        ink(217)
+    };
+    let font = hig::medium(12.0);
+    let tw = if label.is_empty() {
+        0.0
+    } else {
+        hig::text_width(painter, label, font.clone())
+    };
+    let iw = if icon.is_some() {
+        15.0 + if tw > 0.0 { 5.0 } else { 0.0 }
+    } else {
+        0.0
+    };
+    let start = rect.center().x - (tw + iw) / 2.0;
+    if let Some(ic) = icon {
+        let ir = Rect::from_center_size(pos2(start + 7.5, rect.center().y), vec2(15.0, 15.0));
+        icons::draw(painter, ic, ir, fg, 1.6);
+    }
+    if !label.is_empty() {
+        painter.text(
+            pos2(start + iw, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            font,
+            fg,
+        );
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    resp.clicked()
+}
+
+/// 顶栏最右端信息按钮的矩形（纯图标按钮宽 33 = 15 图标 + 18 内距）。
+///
+/// `topbar()` 自右向左排：ⓘ 最先放置，右缘距顶栏右边 16，垂直居中 28 高。
+pub fn info_button_rect(top: Rect) -> Rect {
+    Rect::from_min_size(
+        pos2(top.right() - 16.0 - 33.0, top.center().y - 14.0),
+        vec2(33.0, 28.0),
+    )
+}
+
+/// 顶栏（48 高，`#141416` 左右；底色按原型 `.viewer-top`）。
+pub fn topbar(
+    painter: &Painter,
+    ui: &Ui,
+    lay: &StageLayout,
+    viewer: &Viewer,
+    _row: &PhotoRow,
+    action: &mut Option<ViewerAction>,
+) {
+    let top = lay.top;
+    if top.height() <= 0.0 {
+        return;
+    }
+    painter.rect_filled(top, 0.0, Color32::from_rgba_unmultiplied(20, 20, 22, 235));
+    painter.line_segment(
+        [top.left_bottom(), top.right_bottom()],
+        Stroke::new(1.0, Color32::from_white_alpha(26)),
+    );
+
+    let cy = top.center().y;
+    let h = 28.0_f32;
+    let gap = 6.0_f32;
+
+    // ---- 右端组：有说明 / 胶片条 / 纯净 / ⓘ（自右向左排）----
+    let mut right = top.right() - 16.0;
+    {
+        let mut rbtn = |label: &str, icon: Option<Icon>, active: bool, id: &str, act: ViewerAction| {
+            let w = btn_w(painter, label, icon);
+            let r = Rect::from_min_size(pos2(right - w, cy - h / 2.0), vec2(w, h));
+            right -= w + gap;
+            if vbtn(ui, painter, r, label, icon, active, id) {
+                *action = Some(act);
+            }
+        };
+        rbtn("", Some(Icon::Info), viewer.info_open, "info", ViewerAction::ToggleInfo);
+        rbtn("纯净", None, false, "clean", ViewerAction::ToggleCleanMode);
+        rbtn("胶片条", None, viewer.show_filmstrip, "film", ViewerAction::ToggleFilmstrip);
+        rbtn(
+            if viewer.show_caption { "有说明" } else { "无说明" },
+            None,
+            false,
+            "cap",
+            ViewerAction::ToggleCaption,
+        );
+    }
+
+    // ---- 左端组：返回图库 收藏 位置 比较 编辑 ----
+    let mut x = top.left() + 16.0;
+    {
+        let mut lbtn = |label: &str, icon: Option<Icon>, active: bool, id: &str, act: ViewerAction| {
+            let w = btn_w(painter, label, icon);
+            let r = Rect::from_min_size(pos2(x, cy - h / 2.0), vec2(w, h));
+            x += w + gap;
+            if vbtn(ui, painter, r, label, icon, active, id) {
+                *action = Some(act);
+            }
+        };
+        lbtn("返回图库", Some(Icon::Back), false, "back", ViewerAction::Close);
+        lbtn("收藏", Some(Icon::Heart), _row.starred, "fav", ViewerAction::ToggleFavorite);
+        lbtn("位置", None, false, "reveal", ViewerAction::Reveal);
+        lbtn("比较", None, viewer.compare, "compare", ViewerAction::ToggleCompare);
+        lbtn("编辑", None, false, "edit", ViewerAction::Edit);
+    }
+
+    // ---- 文件名（仅信息栏关闭时显示，右对齐于右端组左侧）----
+    if !viewer.info_open {
+        let max_w = (right - 8.0 - x).max(0.0).min(280.0);
+        if max_w > 30.0 {
+            let nm = hig_library::ellipsize(painter, &_row.name, &hig::regular(12.0), max_w);
+            painter.text(
+                pos2(right - 8.0, cy),
+                Align2::RIGHT_CENTER,
+                nm,
+                hig::regular(12.0),
+                ink(166),
+            );
+        }
+    }
+}
+
+/// 说明条（42 高）：说明 + 标签徽章 + 右端星级。
+pub fn caption(painter: &Painter, lay: &StageLayout, viewer: &Viewer, row: &PhotoRow) {
+    let r = lay.caption;
+    if r.height() <= 0.0 {
+        return;
+    }
+    painter.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(18, 18, 20, 235));
+    painter.line_segment([r.left_top(), r.right_top()], Stroke::new(1.0, wt(20)));
+
+    let cy = r.center().y;
+    let font = hig::regular(12.0);
+    let fg = ink(219);
+
+    // 星级（右端）
+    let star_w = 12.0_f32;
+    let star_gap = 2.0_f32;
+    let stars_total = 5.0 * star_w + 4.0 * star_gap;
+    let stars_left = r.right() - 20.0 - stars_total;
+    for i in 0..5 {
+        let filled = (i as i64) < row.rating;
+        let c = pos2(stars_left + i as f32 * (star_w + star_gap) + star_w / 2.0, cy);
+        let col = if filled { ORANGE } else { wt(70) };
+        icons::draw(
+            painter,
+            Icon::Star,
+            Rect::from_center_size(c, vec2(star_w, star_w)),
+            col,
+            1.5,
+        );
+    }
+
+    // 说明文字
+    let raw = viewer.caption_text.trim();
+    let text = if raw.is_empty() { "（无说明）" } else { raw };
+    let tags_left_limit = stars_left - 10.0;
+    let max_text_w = (tags_left_limit - r.left() - 20.0 - 10.0).max(40.0);
+    let shown = hig_library::ellipsize(painter, text, &font, max_text_w);
+    let tw = hig::text_width(painter, &shown, font.clone());
+    painter.text(pos2(r.left() + 20.0, cy), Align2::LEFT_CENTER, &shown, font, fg);
+
+    // 标签徽章（紧跟说明文字）
+    let mut tx = r.left() + 20.0 + tw + 10.0;
+    for t in &viewer.tags {
+        let bw = hig::badge_width(painter, t, false);
+        if tx + bw > tags_left_limit {
+            break;
+        }
+        let pal = crate::hig::Pal { dark: true };
+        hig::badge(painter, &pal, pos2(tx, cy - 9.0), t, hig::BadgeKind::Neutral, false);
+        tx += bw + 5.0;
+    }
+}
+
+fn fit_inside(rect: Rect, size: egui::Vec2) -> Rect {
+    if size.x <= 0.0 || size.y <= 0.0 {
+        return rect;
+    }
+    let s = (rect.width() / size.x).min(rect.height() / size.y);
+    Rect::from_center_size(rect.center(), size * s)
+}
+
+/// 胶片条（68 高，`#0d0d0f`）：64×46 小图、GAP 8，当前项蓝色 2px 描边。
+pub fn filmstrip(
+    painter: &Painter,
+    ui: &Ui,
+    lay: &StageLayout,
+    viewer: &Viewer,
+    photos: &[PhotoRow],
+    film_thumbs: &[FilmThumb],
+    action: &mut Option<ViewerAction>,
+) {
+    let strip = lay.filmstrip;
+    if strip.height() <= 0.0 {
+        return;
+    }
+    painter.rect_filled(strip, 0.0, Color32::from_rgb(0x0d, 0x0d, 0x0f));
+    painter.line_segment([strip.left_top(), strip.right_top()], Stroke::new(1.0, wt(20)));
+    let _ = photos;
+    let slots = viewer::filmstrip_slots(strip, photos.len(), viewer.index);
+    for slot in &slots {
+        let is_current = slot.index == viewer.index;
+        let resp = ui.interact(
+            slot.rect,
+            ui.id().with(("hig-vfilm", slot.index)),
+            Sense::click(),
+        );
+        let tex = film_thumbs.iter().find(|t| t.index == slot.index).and_then(|t| t.tex);
+        match tex {
+            Some((id, size)) => {
+                let r = fit_inside(slot.rect, size);
+                let tint = Color32::from_white_alpha(if is_current { 255 } else { 133 });
+                painter.image(
+                    id,
+                    r,
+                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                    tint,
+                );
+            }
+            None => {
+                painter.rect_filled(slot.rect, 6.0, wt(14));
+            }
+        }
+        if is_current {
+            painter.rect_stroke(
+                slot.rect,
+                6.0,
+                Stroke::new(2.0, Color32::from_rgb(0x0a, 0x84, 0xff)),
+                StrokeKind::Inside,
+            );
+        } else if resp.hovered() {
+            painter.rect_stroke(
+                slot.rect,
+                6.0,
+                Stroke::new(1.0, wt(60)),
+                StrokeKind::Inside,
+            );
+        }
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if resp.clicked() {
+            *action = Some(ViewerAction::JumpTo(slot.index));
+        }
+    }
+}
+
+/// 底栏（26 高，`#141416`）：左侧尺寸/大小/序号，右侧「纵向看图占比」。
+pub fn statusbar(painter: &Painter, lay: &StageLayout, viewer: &Viewer, row: &PhotoRow, count: usize) {
+    let bar = lay.status;
+    if bar.height() <= 0.0 {
+        return;
+    }
+    painter.rect_filled(bar, 0.0, Color32::from_rgb(0x14, 0x14, 0x16));
+    painter.line_segment([bar.left_top(), bar.right_top()], Stroke::new(1.0, wt(20)));
+
+    let fg = ink(148);
+    let font = hig::regular(11.0);
+    let cy = bar.center().y;
+
+    let dims = match viewer.dims {
+        Some((w, h)) => format!("{w} × {h}"),
+        None => hig_library::dims_text(row),
+    };
+    let left = format!(
+        "{dims} · {} · 第 {} / {} 张",
+        crate::list::human_size(row.size_bytes),
+        viewer.index + 1,
+        count
+    );
+    painter.text(pos2(bar.left() + 16.0, cy), Align2::LEFT_CENTER, left, font.clone(), fg);
+
+    // 纵向看图占比 = 照片区 / 整屏（与原型 JS 的算法一致）。
+    let chrome_h = crate::viewer::TOP_H
+        + crate::viewer::STATUS_H
+        + if lay.caption.height() > 0.0 { crate::viewer::CAPTION_H } else { 0.0 }
+        + if lay.filmstrip.height() > 0.0 { crate::viewer::FILM_H } else { 0.0 };
+    let pct = ((760.0 - chrome_h) / 760.0 * 100.0).round() as i32;
+    painter.text(
+        pos2(bar.right() - 16.0, cy),
+        Align2::RIGHT_CENTER,
+        format!("纵向看图占比 {pct}%"),
+        font,
+        fg,
+    );
+}
+
+/// 浮动缩放胶囊：适合 / − / 读数 / +。
+pub fn zoom_pill(
+    painter: &Painter,
+    ui: &Ui,
+    lay: &StageLayout,
+    viewer: &Viewer,
+    action: &mut Option<ViewerAction>,
+) {
+    let pill = viewer::zoom_pill_rect(lay);
+    let cells = viewer::zoom_pill_cells(pill);
+    painter.rect_filled(pill, pill.height() / 2.0, Color32::from_rgba_unmultiplied(28, 28, 30, 200));
+    painter.rect_stroke(
+        pill,
+        pill.height() / 2.0,
+        Stroke::new(1.0, wt(36)),
+        StrokeKind::Inside,
+    );
+    painter.line_segment(
+        [
+            pos2(cells.divider_x, pill.center().y - 7.0),
+            pos2(cells.divider_x, pill.center().y + 7.0),
+        ],
+        Stroke::new(1.0, wt(64)),
+    );
+
+    let fg = Color32::from_rgb(245, 245, 247);
+    let font = hig::medium(11.5);
+
+    let mut cell = |r: Rect, label: &str, id: &str, act: ViewerAction| {
+        let resp = ui.interact(r.shrink2(vec2(2.0, 3.0)), ui.id().with(("hig-vzoom", id)), Sense::click());
+        if resp.hovered() {
+            painter.rect_filled(r.shrink2(vec2(2.0, 3.0)), 6.0, wt(26));
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        painter.text(r.center(), Align2::CENTER_CENTER, label, font.clone(), fg);
+        if resp.clicked() {
+            *action = Some(act);
+        }
+    };
+    cell(cells.fit, "适合", "fit", ViewerAction::ZoomFit);
+    cell(cells.minus, "−", "minus", ViewerAction::ZoomOut);
+    cell(cells.plus, "+", "plus", ViewerAction::ZoomIn);
+
+    let pct = format!("{}%", (viewer.zoom * 100.0).round() as i32);
+    painter.text(cells.read.center(), Align2::CENTER_CENTER, pct, font, fg);
+}
+
+fn histo(painter: &Painter, rect: Rect, h: &picasa_imaging::Histogram) {
+    const N: usize = 64;
+    let mut peaks = [[0.0_f32; N]; 3];
+    let mut max = 0.0_f32;
+    for c in 0..3 {
+        let src: &[f32; 256] = match c {
+            0 => &h.r,
+            1 => &h.g,
+            _ => &h.b,
+        };
+        for k in 0..N {
+            let a = k * 256 / N;
+            let b = ((k + 1) * 256 / N).min(256);
+            let mut m = 0.0_f32;
+            for i in a..b {
+                if src[i] > m {
+                    m = src[i];
+                }
+            }
+            peaks[c][k] = m;
+            if m > max {
+                max = m;
+            }
+        }
+    }
+    if max <= 0.0 {
+        return;
+    }
+    let colors = [(255u8, 59u8, 48u8), (52, 199, 89), (0, 113, 227)];
+    let bar_w = (rect.width() / N as f32 - 1.0).max(1.0);
+    for c in 0..3 {
+        let (r, g, b) = colors[c];
+        for k in 0..N {
+            let v = peaks[c][k] / max;
+            if v <= 0.0 {
+                continue;
+            }
+            let x = rect.left() + rect.width() * (k as f32 + 0.5) / N as f32;
+            let top = rect.bottom() - v * rect.height();
+            painter.line_segment(
+                [pos2(x, rect.bottom()), pos2(x, top)],
+                Stroke::new(bar_w, Color32::from_rgba_unmultiplied(r, g, b, 40)),
+            );
+        }
+        let pts: Vec<egui::Pos2> = (0..N)
+            .map(|k| {
+                let x = rect.left() + rect.width() * (k as f32 + 0.5) / N as f32;
+                let top = rect.bottom() - (peaks[c][k] / max) * rect.height();
+                pos2(x, top)
+            })
+            .collect();
+        painter.add(egui::Shape::line(
+            pts,
+            Stroke::new(1.3, Color32::from_rgb(r, g, b)),
+        ));
+    }
+}
+
+/// 纯净看图模式提示（顶部居中胶囊）。
+pub fn clean_hint(painter: &Painter, full: Rect) {
+    let text = "纯净看图模式 · 按 Tab 或点击任意位置恢复";
+    let font = hig::regular(11.5);
+    let tw = hig::text_width(painter, text, font.clone());
+    let w = tw + 24.0;
+    let h = 27.0;
+    let r = Rect::from_min_size(pos2(full.center().x - w / 2.0, full.top() + 14.0), vec2(w, h));
+    painter.rect_filled(r, h / 2.0, Color32::from_rgba_unmultiplied(28, 28, 30, 204));
+    painter.rect_stroke(r, h / 2.0, Stroke::new(1.0, wt(36)), StrokeKind::Inside);
+    painter.text(r.center(), Align2::CENTER_CENTER, text, font, ink(230));
+}
+
+/// 右侧「照片信息」栏（288 宽，`#1c1c1e`，无预览图——与原型的 `.viewer-info` 一致）。
+pub fn info_panel(painter: &Painter, ui: &mut Ui, panel: Rect, viewer: &Viewer, row: &PhotoRow) {
+    painter.rect_filled(panel, 0.0, Color32::from_rgb(0x1c, 0x1c, 0x1e));
+    painter.line_segment(
+        [panel.left_top(), panel.left_bottom()],
+        Stroke::new(1.0, wt(26)),
+    );
+    let pal = hig::Pal { dark: true };
+
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(panel)
+            .layout(egui::Layout::top_down(egui::Align::LEFT)),
+    );
+    child.set_clip_rect(panel);
+
+    egui::ScrollArea::vertical()
+        .id_salt("hig-viewer-info")
+        .auto_shrink([false, false])
+        .show(&mut child, |ui| {
+            let base = ui.max_rect().left_top();
+            let x = base.x + 16.0;
+            let w = (panel.width() - 32.0).max(60.0);
+            let mut y = base.y + 16.0;
+            let gap = 14.0_f32;
+            let painter = ui.painter().clone();
+
+            let sub = ink(128); // rgba(245,245,247,.5)
+            let label = Color32::from_rgb(245, 245, 247);
+
+            // ---- 标题 + 日期（+ 已收藏徽章）----
+            let title_w = w - if row.starred { 64.0 } else { 0.0 };
+            let nm = hig_library::ellipsize(&painter, &row.name, &hig::semibold(13.0), title_w);
+            painter.text(
+                pos2(x, y),
+                Align2::LEFT_TOP,
+                nm,
+                hig::semibold(13.0),
+                label,
+            );
+            painter.text(
+                pos2(x, y + 18.0),
+                Align2::LEFT_TOP,
+                &hig_library::date_short(row.eff_taken_at),
+                hig::regular(11.0),
+                ink(166),
+            );
+            if row.starred {
+                let bw = hig::badge_width(&painter, "已收藏", false);
+                hig::badge(
+                    &painter,
+                    &pal,
+                    pos2(x + w - bw, y),
+                    "已收藏",
+                    hig::BadgeKind::Orange,
+                    false,
+                );
+            }
+            y += 36.0 + gap;
+
+            // ---- 说明 ----
+            if !viewer.caption_text.trim().is_empty() {
+                let galley = painter.layout(
+                    viewer.caption_text.clone(),
+                    hig::regular(12.0),
+                    ink(199),
+                    w,
+                );
+                let h = galley.size().y;
+                painter.galley(pos2(x, y), galley, ink(199));
+                y += h + gap;
+            }
+
+            // ---- 标签 + 格式（可换行）----
+            {
+                let mut badges: Vec<(String, hig::BadgeKind)> = viewer
+                    .tags
+                    .iter()
+                    .map(|t| (t.clone(), hig::BadgeKind::Neutral))
+                    .collect();
+                badges.push((
+                    hig_library::format_label(row.format).to_string(),
+                    hig_library::badge_kind_for_format(row.format),
+                ));
+                let mut tx = x;
+                let mut ty = y;
+                for (lab, kind) in &badges {
+                    let bw = hig::badge_width(&painter, lab, false);
+                    if tx + bw > x + w && tx > x {
+                        tx = x;
+                        ty += 23.0;
+                    }
+                    hig::badge(&painter, &pal, pos2(tx, ty), lab, *kind, false);
+                    tx += bw + 5.0;
+                }
+                y = ty + 18.0 + gap;
+            }
+
+            // ---- 曝光四宫格 ----
+            {
+                let ex = &viewer.exif;
+                let or_dash = |o: &Option<String>| {
+                    o.clone()
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| "—".into())
+                };
+                let vals: [(&str, String); 4] = [
+                    ("ISO", or_dash(&ex.iso)),
+                    ("焦距", or_dash(&ex.focal_length)),
+                    ("光圈", or_dash(&ex.f_number)),
+                    ("快门", or_dash(&ex.exposure_time)),
+                ];
+                let cw = (w - 6.0) / 2.0;
+                let ch = 46.0;
+                for (i, (lab, val)) in vals.iter().enumerate() {
+                    let col = i % 2;
+                    let row_i = i / 2;
+                    let cell = Rect::from_min_size(
+                        pos2(x + col as f32 * (cw + 6.0), y + row_i as f32 * (ch + 6.0)),
+                        vec2(cw, ch),
+                    );
+                    painter.rect_filled(cell, 10.0, Color32::from_rgb(0x2c, 0x2c, 0x2e));
+                    painter.rect_stroke(cell, 10.0, Stroke::new(1.0, wt(20)), StrokeKind::Inside);
+                    painter.text(
+                        pos2(cell.left() + 10.0, cell.top() + 7.0),
+                        Align2::LEFT_TOP,
+                        hig_library::ellipsize(&painter, val, &hig::semibold(13.0), cw - 20.0),
+                        hig::semibold(13.0),
+                        label,
+                    );
+                    painter.text(
+                        pos2(cell.left() + 10.0, cell.top() + 26.0),
+                        Align2::LEFT_TOP,
+                        *lab,
+                        hig::regular(10.5),
+                        sub,
+                    );
+                }
+                y += 2.0 * ch + 6.0 + gap;
+            }
+
+            // ---- 键值 inset group ----
+            {
+                let camera = {
+                    let m = viewer.exif.model.clone().filter(|s| !s.trim().is_empty());
+                    match m {
+                        Some(m) => Some(m),
+                        None => viewer.exif.make.clone().filter(|s| !s.trim().is_empty()),
+                    }
+                }
+                .unwrap_or_else(|| "—".into());
+                let rows: [(&str, String); 4] = [
+                    (
+                        "尺寸",
+                        format!(
+                            "{} · {}",
+                            hig_library::dims_text(row),
+                            hig_library::megapixels(row)
+                        ),
+                    ),
+                    ("大小", crate::list::human_size(row.size_bytes)),
+                    ("相机", camera),
+                    ("位置", hig_library::base_name(&row.folder_path).to_string()),
+                ];
+                let row_h = 30.0_f32;
+                let grp_h = row_h * rows.len() as f32 + 8.0;
+                let grp = Rect::from_min_size(pos2(x, y), vec2(w, grp_h));
+                painter.rect_filled(grp, 12.0, Color32::from_rgb(0x2c, 0x2c, 0x2e));
+                painter.rect_stroke(grp, 12.0, Stroke::new(1.0, wt(20)), StrokeKind::Inside);
+                for (i, (lab, val)) in rows.iter().enumerate() {
+                    let ry = y + 4.0 + i as f32 * row_h;
+                    let cyv = ry + row_h / 2.0;
+                    painter.text(
+                        pos2(x + 12.0, cyv),
+                        Align2::LEFT_CENTER,
+                        *lab,
+                        hig::regular(11.5),
+                        sub,
+                    );
+                    let vw = w - 24.0 - 44.0;
+                    painter.text(
+                        pos2(x + w - 12.0, cyv),
+                        Align2::RIGHT_CENTER,
+                        hig_library::ellipsize(&painter, val, &hig::regular(11.5), vw),
+                        hig::regular(11.5),
+                        label,
+                    );
+                    if i + 1 < rows.len() {
+                        painter.line_segment(
+                            [
+                                pos2(x + 12.0, ry + row_h),
+                                pos2(x + w - 12.0, ry + row_h),
+                            ],
+                            Stroke::new(1.0, wt(20)),
+                        );
+                    }
+                }
+                y += grp_h + gap;
+            }
+
+            // ---- RGB 直方图 ----
+            {
+                let card_h = 102.0_f32;
+                let card = Rect::from_min_size(pos2(x, y), vec2(w, card_h));
+                painter.rect_filled(card, 12.0, Color32::from_rgb(0x2c, 0x2c, 0x2e));
+                painter.rect_stroke(card, 12.0, Stroke::new(1.0, wt(20)), StrokeKind::Inside);
+                painter.text(
+                    pos2(x + 12.0, y + 10.0),
+                    Align2::LEFT_TOP,
+                    "RGB 直方图",
+                    hig::semibold(11.0),
+                    sub,
+                );
+                let plot = Rect::from_min_size(pos2(x + 12.0, y + 34.0), vec2(w - 24.0, 58.0));
+                if let Some(h) = viewer.histogram.as_ref() {
+                    histo(&painter, plot, h);
+                } else {
+                    painter.text(
+                        plot.center(),
+                        Align2::CENTER_CENTER,
+                        "暂无直方图",
+                        hig::regular(11.0),
+                        sub,
+                    );
+                }
+                y += card_h + gap;
+            }
+
+            ui.allocate_space(vec2(w, (y - base.y) + 16.0));
+        });
+}

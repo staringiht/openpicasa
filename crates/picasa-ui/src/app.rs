@@ -34,6 +34,9 @@ use crate::toolbar;
 use crate::toolbar::{FilterPanelAction, MoreAction, TopbarAction};
 use crate::viewer::{self, Viewer, ViewerAction};
 
+/// M8：Apple HIG 图库主屏（用 `crate::hig` 的积木重画整页）。
+pub(crate) mod hig_library;
+
 /// 底栏「已用」计时允许的空档（批次切换时 `running` 会短暂为 false）。
 const INDEX_RUN_GAP: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -413,6 +416,10 @@ pub struct OpenPicasaApp {
     add_folder_direct: bool,
     /// 左栏是否显示（顶栏侧栏开关；不进偏好——会话级）
     sidebar_visible: bool,
+    /// M8：右侧检查器是否显示（会话级）
+    inspector_open: bool,
+    /// M8：筛选条是否显示（会话级）
+    filter_bar_open: bool,
     /// 方格模式是否显示文件名（§7.4，默认开；会话级可选项）
     grid_show_filename: bool,
     /// 中区左侧标题/副标题的缓存（`N 张 · 拍摄日期跨度`）。
@@ -772,6 +779,8 @@ impl OpenPicasaApp {
             filter_draft_size_hi: String::new(),
             sort_menu_frame: u64::MAX,
             sidebar_visible: true,
+            inspector_open: true,
+            filter_bar_open: true,
             grid_show_filename: true,
             view_header_title: String::new(),
             view_header_subtitle: String::new(),
@@ -4248,7 +4257,13 @@ impl OpenPicasaApp {
         ctx.request_repaint();
     }
 
+    /// M8：图库主屏（Apple HIG 重设计）。旧版 `draw_library_legacy` 保留作对照。
     fn draw_library(&mut self, ui: &mut egui::Ui) {
+        hig_library::show(self, ui);
+    }
+
+    #[allow(dead_code)]
+    fn draw_library_legacy(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let theme = self.theme;
         // 中区左侧标题可能被任何直接改视图/筛选/搜索的动作改变（不走 reload_dirty），
@@ -5391,6 +5406,25 @@ impl OpenPicasaApp {
                 Some(ViewerAction::Next) => self.nudge_viewer(ui.ctx(), 1),
                 Some(ViewerAction::Prev) => self.nudge_viewer(ui.ctx(), -1),
                 Some(ViewerAction::JumpTo(i)) => self.jump_viewer_to(ui.ctx(), i),
+                Some(ViewerAction::ToggleCaption) => {
+                    if let Some(v) = self.viewer.as_mut() {
+                        v.show_caption = !v.show_caption;
+                        v.request_fit();
+                    }
+                }
+                Some(ViewerAction::ToggleFavorite) => {
+                    let cur = self
+                        .viewer
+                        .as_ref()
+                        .and_then(|v| self.lib.photos.get(v.index))
+                        .map(|p| (p.id, p.starred));
+                    if let Some((id, starred)) = cur {
+                        if let Err(e) = self.lib.batch_set_starred_ids(vec![id], !starred) {
+                            tracing::warn!(error = %e, "查看器收藏切换失败");
+                        }
+                    }
+                }
+                Some(ViewerAction::Edit) => self.open_editor(),
                 Some(ViewerAction::ToggleInfo) => {
                     if let Some(v) = self.viewer.as_mut() {
                         v.toggle_info();
@@ -5587,6 +5621,9 @@ impl OpenPicasaApp {
                     crate::settings::SettingsAction::AddFolder => {
                         // 与顶栏「导入」同一函数：系统选目录 + 同一套 intake 规则。
                         self.add_folder();
+                    }
+                    crate::settings::SettingsAction::OpenShortcuts => {
+                        self.shortcuts_help_open = true;
                     }
                     crate::settings::SettingsAction::SetViewerScrollPage(page) => {
                         self.lib.prefs.viewer_scroll_page = page;

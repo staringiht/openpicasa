@@ -27,6 +27,8 @@ pub mod diagnostics;
 pub mod editor;
 pub mod editor_icons;
 pub mod grid;
+pub mod hig;
+pub mod hig_viewer;
 pub mod icons;
 pub mod icons_lucide;
 pub mod import_task;

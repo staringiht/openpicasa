@@ -40,10 +40,12 @@ pub enum SettingsAction {
     SetAppearance(Appearance),
     /// M6 P0-1：查看器滚轮 = 缩放 / 翻页。
     SetViewerScrollPage(bool),
+    /// 原型「快捷键速查 ›」：打开既有的快捷键速查弹窗。
+    OpenShortcuts,
 }
 
 /// 设置页标题（窗口标题与页内标题**必须是同一句**，测试锁定）。
-pub const SETTINGS_TITLE: &str = "设置";
+pub const SETTINGS_TITLE: &str = "偏好设置";
 
 /// 页内「索引」段落的按钮文案。
 pub const OPEN_INDEX_MANAGER_LABEL: &str = "打开索引管理";
@@ -52,7 +54,7 @@ pub const OPEN_INDEX_MANAGER_LABEL: &str = "打开索引管理";
 pub const ADD_FOLDER_LABEL: &str = "添加关注文件夹…";
 
 /// 外观段落的标题（正式入口只在设置页）。
-pub const APPEARANCE_SECTION: &str = "外观";
+pub const APPEARANCE_SECTION: &str = "外观与交互";
 
 /// 亮色选项文案。
 pub const APPEARANCE_LIGHT_LABEL: &str = "亮色";
@@ -136,7 +138,7 @@ pub fn show(
                             .color(theme.text_primary),
                     );
                     ui.label(
-                        RichText::new("偏好即时生效，随图库一起保存。")
+                        RichText::new("更改即时生效，随本机图库一起保存。")
                             .size(11.5)
                             .color(theme.text_secondary),
                     );
@@ -160,14 +162,14 @@ pub fn show(
             });
             ui.add_space(10.0);
 
-            // ---- 外观 ----
-            setsec(ui, theme, "外观");
+            // ---- 外观与交互 ----
+            setsec(ui, theme, APPEARANCE_SECTION);
             inset_group(ui, theme, |ui| {
                 setrow_ex(
                     ui,
                     theme,
-                    "主题",
-                    "跟随系统时，亮暗切换会立即生效",
+                    "主题外观",
+                    "浅色与深色均遵循 Apple 系统语义色板；跟随系统时立即切换",
                     true,
                     |ui| {
                         let mut pick = None;
@@ -195,7 +197,7 @@ pub fn show(
                     ui,
                     theme,
                     "查看器滚轮",
-                    "触控板或鼠标滚轮在查看器里的行为",
+                    "触控板双指或鼠标滚轮在查看器中的行为",
                     false,
                     |ui| {
                         if let Some(i) = sseg(
@@ -209,31 +211,26 @@ pub fn show(
                 );
             });
 
-            // ---- 图库 ----
-            setsec(ui, theme, "图库");
+            // ---- 图库与索引 ----
+            setsec(ui, theme, "图库与索引");
             inset_group(ui, theme, |ui| {
                 setrow_ex(
                     ui,
                     theme,
                     "关注文件夹",
-                    "新增来源会立即开始后台索引；原照片不会被修改",
-                    false,
+                    "新添加目录立即后台索引；照片目录零写入",
+                    true,
                     |ui| {
                         if tool_button(ui, theme, ADD_FOLDER_LABEL, true) {
                             action = Some(SettingsAction::AddFolder);
                         }
                     },
                 );
-            });
-
-            // ---- 索引 ----
-            setsec(ui, theme, "索引");
-            inset_group(ui, theme, |ui| {
                 setrow_ex(
                     ui,
                     theme,
                     "索引管理",
-                    "来源与进度、失败项排查、排除规则、存储诊断与导入导出",
+                    "来源与实时进度、活动与失败排查、排除规则与存储维护",
                     false,
                     |ui| {
                         if tool_button(ui, theme, OPEN_INDEX_MANAGER_LABEL, false) {
@@ -243,10 +240,31 @@ pub fn show(
                 );
             });
 
-            // ---- 关于 ----
-            setsec(ui, theme, "关于");
+            // ---- 性能与关于 ----
+            setsec(ui, theme, "性能与关于");
             inset_group(ui, theme, |ui| {
-                setrow_ex(ui, theme, "版本", VERSION_LINE, false, |_ui| {});
+                setrow_ex(
+                    ui,
+                    theme,
+                    "后台缩略图引擎",
+                    "独立只读 SQLite 连接 + 4 线程并行解码 · 长图库流畅浏览",
+                    true,
+                    |ui| {
+                        status_badge(ui, theme, "已启用");
+                    },
+                );
+                setrow_ex(
+                    ui,
+                    theme,
+                    "OpenPicasa",
+                    VERSION_LINE,
+                    false,
+                    |ui| {
+                        if plain_link(ui, theme, "快捷键速查 ›") {
+                            action = Some(SettingsAction::OpenShortcuts);
+                        }
+                    },
+                );
             });
             ui.add_space(2.0);
         });
@@ -259,9 +277,40 @@ pub fn show(
 
 /// 版本行（版本号是编译期常量，不撒谎）。
 const VERSION_LINE: &str = concat!(
+    "版本 ",
     env!("CARGO_PKG_VERSION"),
-    " · 本地优先的照片索引与查看器"
+    " · 本地优先 · MIT OR Apache-2.0"
 );
+
+/// 绿色状态徽章（原型 `.apple-badge.green`：胶囊底 + 绿字）。
+fn status_badge(ui: &mut egui::Ui, theme: &Theme, label: &str) {
+    let (fg, bg) = if theme.dark {
+        (
+            egui::Color32::from_rgb(0x30, 0xD1, 0x58),
+            egui::Color32::from_rgba_unmultiplied(48, 209, 88, 38),
+        )
+    } else {
+        (
+            egui::Color32::from_rgb(0x24, 0x8A, 0x3B),
+            egui::Color32::from_rgba_unmultiplied(36, 138, 59, 24),
+        )
+    };
+    egui::Frame::new()
+        .fill(bg)
+        .corner_radius(egui::CornerRadius::same(11))
+        .inner_margin(egui::Margin::symmetric(8, 3))
+        .show(ui, |ui| {
+            ui.label(RichText::new(label).size(11.0).color(fg));
+        });
+}
+
+/// 无边框的蓝色文字按钮（原型 `.plain-link`）。
+fn plain_link(ui: &mut egui::Ui, theme: &Theme, label: &str) -> bool {
+    ui.add(
+        egui::Button::new(RichText::new(label).size(12.0).color(theme.selected)).frame(false),
+    )
+    .clicked()
+}
 
 /// Apple Inset Grouped 分组容器（12 圆角 + 极细边框）。
 fn inset_group(ui: &mut egui::Ui, theme: &Theme, body: impl FnOnce(&mut egui::Ui)) {
@@ -489,7 +538,7 @@ mod tests {
     /// 入口；页内不得出现「演示与数据」。
     #[test]
     fn settings_shell_exposes_index_manager_and_reuses_add_folder() {
-        assert_eq!(SETTINGS_TITLE, "设置");
+        assert_eq!(SETTINGS_TITLE, "偏好设置");
         assert_eq!(OPEN_INDEX_MANAGER_LABEL, "打开索引管理");
         assert!(ADD_FOLDER_LABEL.contains("关注文件夹"));
         // 动作是分开的枚举值：设置页不直接执行任何动作。
@@ -506,7 +555,7 @@ mod tests {
     #[test]
     fn ac_idx_entry_settings_only_carries_the_three_confirmed_sections() {
         // 三件已确认的事各有对应动作。
-        assert_eq!(SETTINGS_TITLE, "设置");
+        assert_eq!(SETTINGS_TITLE, "偏好设置");
         assert_eq!(OPEN_INDEX_MANAGER_LABEL, "打开索引管理");
         assert!(ADD_FOLDER_LABEL.contains("关注文件夹"));
         // 动作枚举里只有这三个（没有「演示」「帮助」「评分」之类）。
@@ -556,7 +605,7 @@ mod tests {
     /// 不再带「清场 / 暗房 / 入口位置未定稿」这类验收期文案。
     #[test]
     fn appearance_is_formal_light_dark_and_system() {
-        assert_eq!(APPEARANCE_SECTION, "外观");
+        assert_eq!(APPEARANCE_SECTION, "外观与交互");
         assert_eq!(APPEARANCE_LIGHT_LABEL, "亮色");
         assert_eq!(APPEARANCE_DARK_LABEL, "暗色");
         assert_eq!(APPEARANCE_SYSTEM_LABEL, "跟随系统");

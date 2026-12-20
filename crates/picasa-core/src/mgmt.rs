@@ -317,7 +317,7 @@ pub enum MgmtTab {
 }
 
 impl MgmtTab {
-    pub const ALL: [Self; 3] = [Self::Sources, Self::Maintenance, Self::Tasks];
+    pub const ALL: [Self; 3] = [Self::Sources, Self::Tasks, Self::Maintenance];
 
     pub fn label(self) -> &'static str {
         match self {

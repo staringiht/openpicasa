@@ -115,8 +115,8 @@ fn ac_idx_tabs_two_pages_in_fixed_order() {
     let labels: Vec<&str> = MgmtTab::ALL.iter().map(|t| t.label()).collect();
     assert_eq!(
         labels,
-        ["来源", "维护", "活动"],
-        "三页顺序是产品定义，不是实现顺序（任务页是 IDX-06 新增的第三个）"
+        ["来源", "活动", "维护"],
+        "三页顺序按原型 m8：来源 / 活动 / 维护"
     );
     assert_eq!(MgmtTab::ALL.len(), 3);
 

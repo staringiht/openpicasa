@@ -3124,3 +3124,49 @@ pub static SOURCE_DIRECT: &[SubPath] = &[
         closed: false,
     },
 ];
+
+/// 原型的筛选图标（三条递减的居中横线，`M4 6h16M7 12h10M10 18h4`）。
+pub static FILTER: &[SubPath] = &[
+    SubPath {
+        pts: &[(0.1667, 0.25), (0.8333, 0.25)],
+        closed: false,
+    },
+    SubPath {
+        pts: &[(0.2917, 0.5), (0.7083, 0.5)],
+        closed: false,
+    },
+    SubPath {
+        pts: &[(0.4167, 0.75), (0.5833, 0.75)],
+        closed: false,
+    },
+];
+
+/// Lucide `check`：筛选条 / 菜单里的勾选。
+pub static CHECK: &[SubPath] = &[SubPath {
+    pts: &[(0.8333, 0.25), (0.375, 0.7083), (0.1667, 0.5)],
+    closed: false,
+}];
+
+/// Lucide `flag`：旗标。
+pub static FLAG: &[SubPath] = &[
+    SubPath {
+        pts: &[
+            (0.1667, 0.625),
+            (0.2083, 0.5833),
+            (0.3333, 0.5417),
+            (0.5, 0.625),
+            (0.6667, 0.7083),
+            (0.8333, 0.625),
+            (0.8333, 0.125),
+            (0.6667, 0.2083),
+            (0.5, 0.125),
+            (0.3333, 0.0417),
+            (0.1667, 0.125),
+        ],
+        closed: true,
+    },
+    SubPath {
+        pts: &[(0.1667, 0.9167), (0.1667, 0.625)],
+        closed: false,
+    },
+];
