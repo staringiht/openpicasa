@@ -4,8 +4,12 @@
 logo.png 是一张白底 1024×1024 的圆形徽标，直接当图标用有两个问题：
   1. 白底是方形的，放到深色停靠栏/面板上会变成一块白方块；
   2. 圆盘只占画布 70%，缩到 24px 时整体偏小，比同排其它图标"瘦一圈"。
-所以这里的处理是：先按非白像素求出圆盘的外接框 → 按圆裁出 alpha（沿用原图已有的
-抗锯齿边缘，再补 1px 覆盖渐变）→ 裁到圆盘外接正方形 + 少量留白 → 面积平均下采样。
+所以这里不再直接用白底圆盘，而是模仿 macOS 自带 Safari 浏览器的图标：
+  · 一块占画布约 80.5% 的白色圆角方形（超椭圆）底板，顶部接近纯白、
+    向下渐变成浅灰，并自带一圈很淡的向下投影；
+  · 从 logo.png 里只取高饱和的彩色 pinwheel（按色度 chroma 取 alpha），
+    居中放到白底板上（约底板宽度的 80%），再给它叠一层柔和投影；
+  · 最后按面积平均下采样到各个尺寸。
 
 面积平均下采样在**预乘 alpha**空间里做，否则透明边缘会出现一圈发黑的脏边。
 
@@ -21,6 +25,7 @@ logo.png 是一张白底 1024×1024 的圆形徽标，直接当图标用有两�
 """
 
 import argparse
+import math
 import os
 import struct
 import sys
@@ -219,6 +224,215 @@ def make_badge(pixels, w, h, margin=MARGIN):
     return side, side, out
 
 
+# --------------------------------------------------------------------------- Safari 风格底板
+
+# 以下比例都是从 macOS 自带的 Safari 图标（256px 导出）上量出来的：
+#   · 白色底板是占画布 80.5% 的圆角方形（超椭圆 |x|^n + |y|^n = 1，n≈4.75）
+#   · 底板自身上白下灰：顶 255 → 底 234 的竖向线性渐变
+#   · 底板外一圈很淡的黑色投影：向下偏移约 0.6% 画布、σ≈1.6% 画布、最深 25%
+#   · 中央徽标约占底板宽度的 80%，徽标自己再向下投一层柔和阴影
+PLATE_RATIO = 0.805
+PLATE_EXPONENT = 4.75
+PLATE_BOTTOM_GRAY = 234.0
+PLATE_SHADOW_OFFSET = 0.006
+PLATE_SHADOW_SIGMA = 0.016
+PLATE_SHADOW_OPACITY = 0.25
+EMBLEM_RATIO = 0.80
+EMBLEM_SHADOW_OFFSET = 0.004
+EMBLEM_SHADOW_SIGMA = 0.008
+EMBLEM_SHADOW_OPACITY = 0.14
+
+
+def _gaussian_mask_blur(mask, w, h, sigma, passes=3):
+    """用 passes 次盒式模糊逼近高斯模糊（纯 Python 标准库）。"""
+    r = max(1, int(round((math.sqrt(12.0 * sigma * sigma / passes + 1.0) - 1.0) / 2.0)))
+    inv = 1.0 / (2 * r + 1)
+    src = list(mask)
+    for _ in range(passes):
+        tmp = [0.0] * (w * h)
+        for y in range(h):
+            row = y * w
+            acc = src[row] * (r + 1) + sum(src[row + 1:row + r + 1])
+            for x in range(w):
+                tmp[row + x] = acc * inv
+                if x + 1 < w:
+                    acc += src[row + min(w - 1, x + 1 + r)] - src[row + max(0, x - r)]
+        out = [0.0] * (w * h)
+        for x in range(w):
+            acc = tmp[x] * (r + 1) + sum(tmp[k * w + x] for k in range(1, r + 1))
+            for y in range(h):
+                out[y * w + x] = acc * inv
+                if y + 1 < h:
+                    acc += tmp[min(h - 1, y + 1 + r) * w + x] - tmp[max(0, y - r) * w + x]
+        src = out
+    return src
+
+
+def make_safari_plate_icon(pixels, w, h):
+    """把 logo.png 里的彩色 pinwheel 重新放到 Safari 风格的白色圆角方底上。
+
+    原图自带的白色圆盘与灰色晕影全部不要：只按色度（max-min）提取彩色徽标，
+    另画一块超椭圆白底板（竖向渐变 + 外阴影），并给徽标叠一层柔和投影。
+    返回 (w, h, RGBA bytearray)，主图尺寸与原图一致（1024）。
+    """
+    if w != h:
+        raise ValueError("logo.png 必须是正方形")
+    N = w
+    total = N * N
+    cx = cy = N / 2.0
+    a = N * PLATE_RATIO / 2.0
+    exp_n = PLATE_EXPONENT
+
+    # ---- 1) 底板覆盖率：超椭圆 |dx/a|^n + |dy/a|^n = 1，边缘按距离解析抗锯齿
+    xf = [abs(x + 0.5 - cx) / a for x in range(N)]
+    xpn = [v ** exp_n for v in xf]
+    xpm = [v ** (exp_n - 1.0) for v in xf]
+    yf = [abs(y + 0.5 - cy) / a for y in range(N)]
+    ypn = [v ** exp_n for v in yf]
+    ypm = [v ** (exp_n - 1.0) for v in yf]
+
+    cov = [0.0] * total
+    for y in range(N):
+        if yf[y] > 1.0:
+            continue
+        ayn = ypn[y]
+        aym = ypm[y]
+        row = y * N
+        for x in range(N):
+            if xf[x] > 1.0:
+                continue
+            f = xpn[x] + ayn
+            if f == 0.0:
+                cov[row + x] = 1.0
+                continue
+            s = f ** (1.0 / exp_n)
+            if s <= 0.985:
+                c = 1.0
+            elif s >= 1.015:
+                c = 0.0
+            else:
+                grad = f ** (1.0 / exp_n - 1.0) * math.hypot(xpm[x], aym) / a
+                c = min(1.0, max(0.0, 0.5 - (s - 1.0) / grad)) if grad > 0 else 0.0
+            cov[row + x] = c
+
+    plate_blur = _gaussian_mask_blur(cov, N, N, PLATE_SHADOW_SIGMA * N)
+    off_p = int(round(PLATE_SHADOW_OFFSET * N))
+
+    # ---- 2) 只取彩色 pinwheel：chroma<=3 视为白底/灰影，chroma>=13 为实色
+    ea = bytearray(total)
+    x0, y0, x1, y1 = w, h, -1, -1
+    for y in range(h):
+        row = y * w
+        for x in range(w):
+            o = (row + x) * 4
+            r, g, b = pixels[o], pixels[o + 1], pixels[o + 2]
+            ch = max(r, g, b) - min(r, g, b)
+            if ch <= 3:
+                continue
+            av = (ch - 3) / 10.0
+            if av > 1.0:
+                av = 1.0
+            ea[row + x] = int(round(av * 255))
+            if av >= 0.5:
+                if x < x0:
+                    x0 = x
+                if x > x1:
+                    x1 = x
+                if y < y0:
+                    y0 = y
+                if y > y1:
+                    y1 = y
+    if x1 < 0:
+        raise ValueError("logo.png 里找不到彩色徽标")
+
+    bw, bh = x1 - x0 + 1, y1 - y0 + 1
+    ecx, ecy = (x0 + x1 + 1) / 2.0, (y0 + y1 + 1) / 2.0
+    scale = EMBLEM_RATIO * 2.0 * a / max(bw, bh)
+
+    xs0, xs1, xw = [0] * N, [0] * N, [0.0] * N
+    ys0, ys1, yw = [0] * N, [0] * N, [0.0] * N
+    for x in range(N):
+        sx = ecx + (x + 0.5 - cx) / scale - 0.5
+        i = int(math.floor(sx))
+        xs0[x], xs1[x], xw[x] = min(max(i, 0), w - 1), min(max(i + 1, 0), w - 1), sx - i
+    for y in range(N):
+        sy = ecy + (y + 0.5 - cy) / scale - 0.5
+        i = int(math.floor(sy))
+        ys0[y], ys1[y], yw[y] = min(max(i, 0), h - 1), min(max(i + 1, 0), h - 1), sy - i
+
+    # 双线性采样（预乘 alpha 空间）：pa 是覆盖率，pr/pg/pb 是预乘后的颜色
+    pa = [0.0] * total
+    pr = [0.0] * total
+    pg = [0.0] * total
+    pb = [0.0] * total
+    for y in range(N):
+        r0, r1, wy = ys0[y] * w, ys1[y] * w, yw[y]
+        out_row = y * N
+        for x in range(N):
+            c0, c1, wx = xs0[x], xs1[x], xw[x]
+            w00, w01 = (1.0 - wy) * (1.0 - wx), (1.0 - wy) * wx
+            w10, w11 = wy * (1.0 - wx), wy * wx
+            i00, i01, i10, i11 = r0 + c0, r0 + c1, r1 + c0, r1 + c1
+            a00, a01 = ea[i00] / 255.0, ea[i01] / 255.0
+            a10, a11 = ea[i10] / 255.0, ea[i11] / 255.0
+            av = w00 * a00 + w01 * a01 + w10 * a10 + w11 * a11
+            if av <= 0.0:
+                continue
+            idx = out_row + x
+            pa[idx] = av
+            o00, o01, o10, o11 = i00 * 4, i01 * 4, i10 * 4, i11 * 4
+            k00, k01, k10, k11 = w00 * a00, w01 * a01, w10 * a10, w11 * a11
+            pr[idx] = k00 * pixels[o00] + k01 * pixels[o01] + k10 * pixels[o10] + k11 * pixels[o11]
+            pg[idx] = k00 * pixels[o00 + 1] + k01 * pixels[o01 + 1] + k10 * pixels[o10 + 1] + k11 * pixels[o11 + 1]
+            pb[idx] = k00 * pixels[o00 + 2] + k01 * pixels[o01 + 2] + k10 * pixels[o10 + 2] + k11 * pixels[o11 + 2]
+
+    emblem_blur = _gaussian_mask_blur(pa, N, N, EMBLEM_SHADOW_SIGMA * N)
+    off_e = int(round(EMBLEM_SHADOW_OFFSET * N))
+
+    # ---- 3) 合成：外阴影 → 白底板 → 徽标阴影 → 徽标（全程预乘 alpha）
+    out = bytearray(total * 4)
+    for y in range(N):
+        t = (y + 0.5 - (cy - a)) / (2.0 * a)
+        t = min(1.0, max(0.0, t))
+        gray = 255.0 - (255.0 - PLATE_BOTTOM_GRAY) * t
+        row = y * N
+        prow_p = (y - off_p) * N if y >= off_p else -1
+        prow_e = (y - off_e) * N if y >= off_e else -1
+        for x in range(N):
+            idx = row + x
+            p = cov[idx]
+            alpha = PLATE_SHADOW_OPACITY * plate_blur[prow_p + x] if prow_p >= 0 else 0.0
+            cr = cg = cb = 0.0
+            if p > 0.0:
+                cr = cg = cb = gray * p
+                alpha = p + alpha * (1.0 - p)
+            if prow_e >= 0:
+                pes = EMBLEM_SHADOW_OPACITY * emblem_blur[prow_e + x]
+                if pes > 0.0:
+                    k = 1.0 - pes
+                    cr *= k
+                    cg *= k
+                    cb *= k
+                    alpha = pes + alpha * k
+            pav = pa[idx]
+            if pav > 0.0:
+                k = 1.0 - pav
+                cr = pr[idx] + cr * k
+                cg = pg[idx] + cg * k
+                cb = pb[idx] + cb * k
+                alpha = pav + alpha * k
+            ai = int(round(alpha * 255.0))
+            if ai <= 0:
+                continue
+            o = idx * 4
+            inv = 1.0 / alpha
+            out[o] = min(255, max(0, int(round(cr * inv))))
+            out[o + 1] = min(255, max(0, int(round(cg * inv))))
+            out[o + 2] = min(255, max(0, int(round(cb * inv))))
+            out[o + 3] = min(255, max(0, ai))
+    return N, N, out
+
+
 # --------------------------------------------------------------------------- 缩放
 
 
@@ -298,7 +512,7 @@ class Logo:
 
     def __init__(self, path):
         w, h, pixels = read_png(path)
-        self.side, self.height, self.badge = make_badge(pixels, w, h)
+        self.side, self.height, self.badge = make_safari_plate_icon(pixels, w, h)
         self._cache = {self.side: self.badge}
 
     def at(self, size):
@@ -360,7 +574,7 @@ def main(argv=None):
         ap.error("至少要给 --hicolor / --iconset / --single 之一")
 
     logo = Logo(args.logo)
-    print(f"源图裁成 {logo.side}×{logo.side}（圆形遮罩 + {MARGIN:.0%} 留白）")
+    print(f"图标画布 {logo.side}×{logo.side}（Safari 风格白色圆角底板 + 投影）")
 
     if args.hicolor:
         sizes = [int(s) for s in args.sizes.split(",") if s.strip()]

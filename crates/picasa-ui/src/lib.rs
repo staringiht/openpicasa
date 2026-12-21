@@ -146,7 +146,7 @@ fn viewport_builder() -> egui::ViewportBuilder {
 }
 
 /// 窗口图标。图来自 `packaging/logo.png`，由 `packaging/make_icons.py --single`
-/// 生成后提交在 `assets/logo-256.png`（已裁圆、透明底、256×256）。
+/// 生成后提交在 `assets/logo-256.png`（Safari 风格白底圆角方形 + 阴影、透明底、256×256）。
 ///
 /// 注意分工：GNOME/Wayland 下停靠栏与概览里的图标走 `.desktop` + app_id
 /// （见 `packaging/make_deb.sh`），**不看**这个；这里管的是 X11/XWayland

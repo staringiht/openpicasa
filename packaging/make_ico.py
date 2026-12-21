@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """从 packaging/logo.png 生成 Windows 用的多尺寸 .ico。
 
-复用 make_icons.py 的 Logo（圆形遮罩 + 留白 + 面积平均下采样），
+复用 make_icons.py 的 Logo（Safari 风格白底圆角方形 + 阴影 + 面积平均下采样），
 再用 Pillow 把 16/24/32/48/64/128/256 七档拼成一个 ICO。
 单独一个文件而不塞进 make_icons.py：那个脚本是纯标准库 SVG/PNG 手写，
 Windows 交付不该把 Pillow 变成它的必需依赖。

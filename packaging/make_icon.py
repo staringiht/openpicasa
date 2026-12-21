@@ -1,7 +1,7 @@
 # 用 Python 标准库生成 OpenPicasa 的应用图标（不引入 Pillow）。
 #
 # 图标源：优先 packaging/logo.png（正式品牌图，与 Linux 侧共用同一份），
-# 由 make_icons.py 裁圆 + 下采样；仓库里没有 logo.png 时才回退下面的自绘图
+# 由 make_icons.py 合成 Safari 风格白色圆角底板 + 下采样；仓库里没有 logo.png 时才回退下面的自绘图
 # （深色圆角底 + 白色「照片」符号，不参考原版 Picasa 图标，02 §8.3 的版权底线）。
 #
 # 用法：python3 packaging/make_icon.py <输出目录>
