@@ -1,0 +1,1426 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenPicasa · 评审修订方案（HTML 原型）</title>
+<style>
+/* ============================================================
+   OpenPicasa · Review Refinement Prototype
+   One self-contained file. No external network requests.
+   Light / dark, focus-visible, generous contrast, simulated photos.
+   ============================================================ */
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --chrome: #f5f5f7;
+  --sidebar: #ffffff;
+  --panel: #f5f5f7;
+  --sheet: #ffffff;
+  --raised: #ffffff;
+  --text: #1d1d1f;
+  --text2: #5f6065;
+  --text3: #6b6b70;
+  --line: rgba(60, 60, 67, .14);
+  --line-soft: rgba(60, 60, 67, .08);
+  --fill: rgba(118, 118, 128, .12);
+  --fill2: rgba(118, 118, 128, .19);
+  --fill3: rgba(118, 118, 128, .28);
+  --blue: #0066cc;
+  --accent-fill: #0066cc;
+  --accent-fill-hover: #0058b3;
+  --on-accent: #ffffff;
+  --blue-tint: #e7f2ff;
+  --blue-ink: #025fbf;
+  --green: #17612c;
+  --green-bg: #eaf7ed;
+  --orange: #8a4500;
+  --orange-bg: #fff0db;
+  --red: #a1211c;
+  --red-bg: #ffebe9;
+  --seg-active: #ffffff;
+  --seg-shadow: 0 1px 3px rgba(0, 0, 0, .13), 0 1px 1px rgba(0, 0, 0, .05);
+  --stage-bg: #e7e7ec;
+  --scrim: rgba(20, 20, 24, .30);
+  --viewer-bg: #f5f5f7;
+  --viewer-bar: #f5f5f7;
+  --viewer-panel: #f5f5f7;
+  --viewer-card: #ffffff;
+  --photo-radius: 22px;
+  --photo-shadow: 0 18px 46px -18px rgba(0, 0, 0, .30), 0 2px 8px rgba(0, 0, 0, .08);
+  --sheet-shadow: 0 30px 90px rgba(0, 0, 0, .22), 0 2px 10px rgba(0, 0, 0, .08);
+  --focus: 0 0 0 2px var(--bg), 0 0 0 4px var(--blue);
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", "Segoe UI", sans-serif;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --chrome: #1c1c1e;
+  --sidebar: #18181a;
+  --panel: #1c1c1e;
+  --sheet: #242427;
+  --raised: #2c2c2e;
+  --text: #f5f5f7;
+  --text2: #c7c7cc;
+  --text3: #a1a1a6;
+  --line: rgba(255, 255, 255, .14);
+  --line-soft: rgba(255, 255, 255, .08);
+  --fill: rgba(118, 118, 128, .25);
+  --fill2: rgba(118, 118, 128, .34);
+  --fill3: rgba(118, 118, 128, .45);
+  --blue: #4ca6ff;
+  --accent-fill: #0a6dd8;
+  --accent-fill-hover: #2c84e8;
+  --on-accent: #ffffff;
+  --blue-tint: #102b48;
+  --blue-ink: #7bbcff;
+  --green: #7ee49a;
+  --green-bg: #12351f;
+  --orange: #ffb84d;
+  --orange-bg: #3a2608;
+  --red: #ff8a80;
+  --red-bg: #3a1414;
+  --seg-active: #48484a;
+  --seg-shadow: 0 1px 3px rgba(0, 0, 0, .36), 0 1px 1px rgba(0, 0, 0, .18);
+  --stage-bg: #0b0b0d;
+  --scrim: rgba(0, 0, 0, .56);
+  --viewer-bg: #000000;
+  --viewer-bar: #1c1c1e;
+  --viewer-panel: #1c1c1e;
+  --viewer-card: #2c2c2e;
+  --photo-radius: 8px;
+  --photo-shadow: 0 22px 60px rgba(0, 0, 0, .72), 0 2px 10px rgba(0, 0, 0, .35);
+  --sheet-shadow: 0 30px 90px rgba(0, 0, 0, .62), 0 2px 10px rgba(0, 0, 0, .30);
+  --focus: 0 0 0 2px var(--bg), 0 0 0 4px #7bbcff;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  min-height: 100vh;
+  background: var(--stage-bg);
+  color: var(--text);
+  font-family: var(--font);
+  -webkit-font-smoothing: antialiased;
+  font-size: 13px;
+  line-height: 1.4;
+}
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+:focus { outline: none; }
+:focus-visible { outline: none; box-shadow: var(--focus); z-index: 3; }
+.ico { width: 16px; height: 16px; flex: none; display: block; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+/* ---------- Prototype control bar ---------- */
+.proto-bar {
+  min-height: 58px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 20px;
+  background: var(--chrome);
+  border-bottom: 1px solid var(--line);
+  position: sticky; top: 0; z-index: 500;
+}
+.proto-brand { display: flex; align-items: center; gap: 9px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.proto-brand i { width: 11px; height: 11px; border-radius: 50%; background: var(--blue); display: block; }
+.proto-brand small { font-weight: 500; color: var(--text2); }
+.proto-tabs { display: flex; gap: 3px; padding: 3px; border-radius: 10px; background: var(--fill); margin-left: 8px; overflow-x: auto; }
+.proto-tabs button { border: 0; background: transparent; height: 28px; padding: 0 11px; border-radius: 8px; color: var(--text2); font-size: 12px; white-space: nowrap; }
+.proto-tabs button:hover { color: var(--text); background: var(--fill); }
+.proto-tabs button.is-active { background: var(--seg-active); color: var(--text); box-shadow: var(--seg-shadow); font-weight: 600; }
+.proto-end { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.proto-theme { display: flex; gap: 2px; padding: 2px; background: var(--fill); border-radius: 9px; }
+.proto-theme button { border: 0; background: transparent; padding: 4px 9px; border-radius: 7px; font-size: 11.5px; color: var(--text2); }
+.proto-theme button.is-active { background: var(--seg-active); color: var(--text); box-shadow: var(--seg-shadow); }
+.proto-note-btn { border: 1px solid var(--line); background: var(--bg); padding: 5px 10px; border-radius: 8px; font-size: 12px; }
+.proto-note-btn:hover { background: var(--fill); }
+.stage { padding: 24px 20px 32px; display: flex; justify-content: center; }
+.app-window {
+  position: relative;
+  width: 1440px; height: 900px;
+  max-width: 100%;
+  background: var(--bg);
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  box-shadow: 0 28px 90px rgba(0,0,0,.22), 0 2px 8px rgba(0,0,0,.08);
+  isolation: isolate;
+}
+:root[data-theme="dark"] .app-window { box-shadow: 0 28px 90px rgba(0,0,0,.65), 0 0 0 1px rgba(255,255,255,.04); }
+
+/* native traffic-light proxy; real app draws them natively */
+.traffic { position: absolute; top: 16px; left: 16px; display: flex; gap: 8px; z-index: 90; }
+.traffic i { width: 12px; height: 12px; border-radius: 50%; display: block; border: .5px solid rgba(0,0,0,.16); }
+.traffic i:nth-child(1) { background: #ff5f57; }
+.traffic i:nth-child(2) { background: #febc2e; }
+.traffic i:nth-child(3) { background: #28c840; }
+
+.screen { display: none; position: absolute; inset: 0; }
+.screen.is-active { display: block; }
+
+/* ---------- Library ---------- */
+.library-screen.is-active {
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  grid-template-rows: 52px minmax(0, 1fr) 30px;
+  background: var(--bg);
+}
+.sidebar { grid-column: 1; grid-row: 1 / 4; position: relative; display: flex; flex-direction: column; min-height: 0; background: var(--sidebar); border-right: 1px solid var(--line); }
+.sidebar-toggle { position: absolute; top: 12px; right: 15px; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 7px; background: transparent; color: var(--text2); }
+.sidebar-toggle:hover { background: var(--fill); color: var(--text); }
+.sb-head { display: flex; align-items: baseline; justify-content: space-between; padding: 62px 16px 5px; }
+.sb-head h1 { font-size: 14px; font-weight: 600; margin: 0; letter-spacing: -.01em; }
+.sb-total { font-size: 11.5px; color: var(--text3); font-variant-numeric: tabular-nums; }
+.sb-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 10px 8px; scrollbar-width: thin; }
+.sb-label-row { display: flex; align-items: center; justify-content: space-between; padding: 12px 8px 3px; color: var(--text3); font-size: 11px; font-weight: 600; letter-spacing: .01em; }
+.sb-add { width: 20px; height: 20px; border: 0; padding: 0; border-radius: 5px; background: transparent; color: var(--text3); display: inline-flex; align-items: center; justify-content: center; }
+.sb-add:hover { background: var(--fill2); color: var(--text); }
+.sb-item { appearance: none; border: 0; width: 100%; height: 30px; padding: 0 8px; border-radius: 7px; background: transparent; display: flex; align-items: center; gap: 8px; text-align: left; color: var(--text); font-size: 13px; }
+.sb-item:hover { background: var(--fill); }
+.sb-item.is-active { background: var(--fill2); font-weight: 600; }
+.sb-item .ico { width: 16px; height: 16px; }
+.sb-item .cnt { margin-left: auto; font-size: 11.5px; color: var(--text3); font-weight: 400; font-variant-numeric: tabular-nums; }
+.ico-blue { color: var(--blue); } .ico-orange { color: var(--orange); } .ico-muted { color: var(--text2); }
+.tree-row { display: flex; align-items: stretch; }
+.tree-chev { width: 22px; flex: none; border: 0; padding: 0; margin: 0; background: transparent; border-radius: 5px; color: var(--text3); display: inline-flex; align-items: center; justify-content: center; }
+.tree-chev:hover { background: var(--fill); color: var(--text); }
+.tree-chev.is-blank { visibility: hidden; }
+.tree-chev .ico { width: 12px; height: 12px; transition: transform .15s ease; }
+.tree-chev[aria-expanded="true"] .ico { transform: rotate(90deg); }
+.tree-row > .sb-item { flex: 1; min-width: 0; }
+.tree-children { padding-left: 19px; }
+.tree-children[hidden] { display: none; }
+.sb-foot { padding: 8px 10px 11px; border-top: 1px solid var(--line-soft); }
+.sb-foot .sb-item { height: 28px; }
+.sb-progress { position: relative; margin-top: 5px; padding: 8px 10px 9px; border-radius: 9px; background: var(--fill); }
+.sb-progress-top { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; }
+.sb-progress-top strong { font-weight: 500; }
+.sb-progress-top .num { color: var(--text3); font-variant-numeric: tabular-nums; margin-left: auto; margin-right: 5px; }
+.sb-progress .x { border: 0; background: transparent; width: 18px; height: 18px; padding: 0; border-radius: 4px; color: var(--text3); display: inline-flex; align-items: center; justify-content: center; }
+.sb-progress .x:hover { background: var(--fill2); color: var(--text); }
+.sb-progress .x .ico { width: 10px; height: 10px; }
+.sb-bar { height: 3px; border-radius: 2px; background: var(--fill3); margin-top: 9px; overflow: hidden; }
+.sb-bar i { display: block; height: 100%; width: 100%; border-radius: 2px; background: var(--green); }
+
+/* ---------- Topbar ---------- */
+.toolbar { grid-column: 2; grid-row: 1; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 14px; background: var(--chrome); border-bottom: 1px solid var(--line); }
+.toolbar-left { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; }
+.crumbs { display: flex; align-items: center; gap: 5px; min-width: 0; white-space: nowrap; font-size: 13px; }
+.crumb-link { border: 0; background: transparent; padding: 3px 4px; margin: 0; border-radius: 5px; color: var(--text2); }
+.crumb-link:hover { background: var(--fill); color: var(--text); }
+.crumb-sep { color: var(--text3); font-size: 12px; }
+.crumb-current { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; }
+.crumb-count { font-size: 12px; color: var(--text3); margin-left: 3px; font-variant-numeric: tabular-nums; }
+.toolbar-center { display: flex; justify-content: center; flex: none; }
+.view-seg, .comp-seg { display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: var(--fill); }
+.view-seg button, .comp-seg button { height: 28px; border: 0; background: transparent; padding: 0 10px; border-radius: 8px; font-size: 12.5px; color: var(--text2); display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.view-seg button:hover, .comp-seg button:hover { color: var(--text); }
+.view-seg button.is-active, .comp-seg button.is-active { background: var(--seg-active); color: var(--text); box-shadow: var(--seg-shadow); font-weight: 600; }
+.view-seg .ico { width: 14px; height: 14px; }
+.toolbar-right { display: flex; align-items: center; gap: 3px; flex: none; }
+.tool-btn { height: 30px; border: 0; background: transparent; border-radius: 8px; padding: 0 7px; color: var(--text2); font-size: 12.5px; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.tool-btn:hover { background: var(--fill); color: var(--text); }
+.tool-btn.is-active { background: var(--blue-tint); color: var(--blue-ink); }
+.tool-btn:disabled { color: var(--text3); opacity: .65; }
+.tool-btn .ico { width: 15px; height: 15px; }
+.tool-icon { width: 28px; height: 30px; border: 0; background: transparent; border-radius: 8px; color: var(--text2); display: inline-flex; align-items: center; justify-content: center; }
+.tool-icon:hover { background: var(--fill); color: var(--text); }
+.toolbar .sep { width: 1px; height: 18px; background: var(--line); margin: 0 3px; flex: none; }
+.pill { height: 30px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 0; border-radius: 999px; padding: 0 12px; font-size: 12.5px; white-space: nowrap; }
+.pill-primary { background: var(--accent-fill); color: var(--on-accent); font-weight: 500; }
+.pill-primary:hover { background: var(--accent-fill-hover); }
+.pill-secondary { background: var(--fill); color: var(--text); }
+.pill-secondary:hover { background: var(--fill2); }
+.pill .ico { width: 15px; height: 15px; }
+.search-box { display: flex; align-items: center; gap: 5px; width: 148px; height: 30px; padding: 0 8px; border-radius: 8px; background: var(--fill); color: var(--text3); }
+.search-box:focus-within { background: var(--raised); box-shadow: 0 0 0 2px var(--blue); }
+.search-box input { width: 100%; min-width: 0; border: 0; background: transparent; outline: 0; color: var(--text); font-size: 12.5px; }
+.search-box input::placeholder { color: var(--text2); opacity: 1; }
+.search-box .ico { width: 14px; height: 14px; }
+
+/* ---------- Library workspace ---------- */
+.workspace { grid-column: 2; grid-row: 2; min-height: 0; display: flex; background: var(--bg); }
+.workspace.no-inspector .inspector { display: none; }
+.canvas { flex: 1; min-width: 0; overflow-y: auto; padding: 16px 22px 32px 24px; background: var(--bg); scrollbar-width: thin; }
+.canvas-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 3px 1px 17px; }
+.month-line { display: flex; align-items: baseline; gap: 8px; }
+.month-line h2 { margin: 0; font-size: 18px; letter-spacing: -.015em; font-weight: 650; }
+.month-line span { color: var(--text3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.scope-switch { display: flex; gap: 3px; padding: 4px; border-radius: 10px; background: var(--fill); }
+.scope-switch button { height: 26px; border: 0; background: transparent; padding: 0 9px; border-radius: 7px; font-size: 11.5px; color: var(--text2); white-space: nowrap; }
+.scope-switch button b { font-weight: 600; font-variant-numeric: tabular-nums; margin-left: 2px; }
+.scope-switch button.is-active { background: var(--seg-active); color: var(--text); box-shadow: var(--seg-shadow); font-weight: 500; }
+.photo-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 22px 16px; align-items: start; }
+.photo-grid[data-view="masonry"] { display: block; columns: 4; column-gap: 16px; }
+.photo-grid[data-view="masonry"] .photo-card { width: 100%; display: inline-block; break-inside: avoid; margin: 0 0 22px; }
+.photo-grid[data-view="masonry"] .thumb { aspect-ratio: var(--ar, 1.33); }
+.photo-grid[data-view="list"] { display: flex; flex-direction: column; gap: 8px; }
+.photo-grid[data-view="list"] .photo-card { display: grid; grid-template-columns: 124px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 13px; padding: 8px 12px 8px 8px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--panel); }
+.photo-grid[data-view="list"] .thumb { grid-row: 1 / 3; width: 124px; aspect-ratio: 4 / 3; }
+.photo-grid[data-view="list"] .photo-name { align-self: end; margin-top: 0; }
+.photo-grid[data-view="list"] .photo-sub { align-self: start; }
+.photo-card { border: 0; background: transparent; padding: 0; text-align: left; color: var(--text); min-width: 0; border-radius: 12px; }
+.photo-card[hidden] { display: none !important; }
+.thumb { display: block; position: relative; width: 100%; aspect-ratio: 4 / 3; border-radius: 12px; background-size: cover; background-position: center; box-shadow: 0 6px 18px -12px rgba(0,0,0,.35); }
+.photo-card:hover .thumb { filter: brightness(1.03); }
+.photo-card.is-selected .thumb { outline: 3px solid var(--blue); outline-offset: 3px; }
+.photo-card:focus-visible { border-radius: 12px; }
+.select-dot { position: absolute; left: 9px; top: 9px; width: 23px; height: 23px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .28); border: 1.5px solid rgba(255, 255, 255, .92); color: transparent; }
+.select-dot .ico { width: 13px; height: 13px; stroke-width: 2.8; }
+.photo-card.is-selected .select-dot { background: var(--blue); border-color: var(--blue); color: #fff; }
+.fav-mark { position: absolute; top: 9px; right: 9px; width: 24px; height: 20px; border-radius: 10px; background: rgba(0,0,0,.48); color: var(--orange); display: flex; align-items: center; justify-content: center; }
+.fav-mark .ico { width: 11px; height: 11px; }
+.photo-name { display: block; margin-top: 8px; font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.photo-sub { display: block; margin-top: 2px; font-size: 11px; color: var(--text3); }
+.grid-empty { padding: 50px 10px; color: var(--text2); font-size: 13px; }
+
+.inspector { width: 304px; flex: none; overflow-y: auto; padding: 16px 20px 22px; background: var(--panel); border-left: 1px solid var(--line); scrollbar-width: thin; }
+.insp-photo { width: 100%; aspect-ratio: 1.5; border-radius: 12px; background-size: cover; background-position: center; margin-bottom: 13px; box-shadow: 0 8px 20px -12px rgba(0,0,0,.4); }
+.insp-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.insp-title h3 { margin: 0; font-size: 14.5px; font-weight: 650; letter-spacing: -.01em; line-height: 1.3; overflow-wrap: anywhere; }
+.insp-date { color: var(--text2); font-size: 12px; margin-top: 3px; }
+.badges { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
+.badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 500; white-space: nowrap; }
+.badge.neutral { background: var(--fill); color: var(--text2); }
+.badge.orange { background: var(--orange-bg); color: var(--orange); }
+.badge.green { background: var(--green-bg); color: var(--green); }
+.badge.red { background: var(--red-bg); color: var(--red); }
+.badge.blue { background: var(--blue-tint); color: var(--blue-ink); }
+.exif-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: 14px; }
+.exif-cell { background: var(--raised); border: 1px solid var(--line-soft); border-radius: 10px; padding: 8px 10px 7px; min-height: 52px; }
+.exif-cell strong { display: block; font-size: 13px; font-weight: 600; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.exif-cell span { display: block; font-size: 10.5px; color: var(--text2); margin-top: 4px; }
+.exif-empty { margin-top: 12px; padding: 11px 12px; border: 1px dashed var(--line); border-radius: 10px; color: var(--text2); font-size: 12px; }
+.kv-group { margin-top: 11px; background: var(--raised); border: 1px solid var(--line-soft); border-radius: 12px; overflow: hidden; }
+.kv-row { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--line-soft); align-items: baseline; }
+.kv-row:last-child { border-bottom: 0; }
+.kv-row dt { margin: 0; color: var(--text2); font-size: 11.5px; }
+.kv-row dd { margin: 0; text-align: right; font-size: 11.5px; font-weight: 550; overflow-wrap: anywhere; }
+.hist-card { margin-top: 11px; padding: 10px 12px 8px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--raised); }
+.hist-card h4 { margin: 0 0 2px; color: var(--text2); font-size: 11px; font-weight: 600; }
+.hist-card svg { display: block; width: 100%; height: 58px; }
+.insp-empty { min-height: 420px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 30px 12px; color: var(--text2); }
+.insp-empty .empty-icon { width: 52px; height: 52px; border-radius: 15px; background: var(--fill); display: flex; align-items: center; justify-content: center; color: var(--text2); margin-bottom: 14px; }
+.insp-empty .empty-icon .ico { width: 25px; height: 25px; }
+.insp-empty strong { color: var(--text); font-size: 13.5px; font-weight: 600; }
+.insp-empty span { font-size: 12px; line-height: 1.5; margin-top: 5px; }
+.insp-empty kbd { margin-top: 14px; }
+
+.statusbar { grid-column: 2; grid-row: 3; display: flex; align-items: center; justify-content: space-between; padding: 0 14px 0 16px; background: var(--chrome); border-top: 1px solid var(--line); color: var(--text2); font-size: 11.5px; }
+.thumb-size { display: flex; align-items: center; gap: 8px; color: var(--text2); font-size: 11px; }
+.thumb-size input { width: 126px; accent-color: var(--blue); height: 14px; }
+.thumb-size output { color: var(--text2); font-variant-numeric: tabular-nums; min-width: 24px; text-align: right; }
+
+/* ---------- Viewer + compare ---------- */
+.viewer-screen.is-active { display: flex; flex-direction: column; background: var(--viewer-bg); }
+.viewer-top { display: flex; align-items: center; justify-content: space-between; height: 48px; flex: none; padding: 0 16px 0 94px; background: var(--viewer-bar); border-bottom: 1px solid var(--line); gap: 10px; }
+.viewer-top-left, .viewer-top-right { display: flex; align-items: center; gap: 6px; }
+.v-btn { height: 28px; border: 0; background: transparent; padding: 0 9px; border-radius: 8px; color: var(--text2); font-size: 12px; font-weight: 500; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.v-btn:hover { background: var(--fill); color: var(--text); }
+.v-btn.is-active { background: var(--blue-tint); color: var(--blue-ink); }
+.v-btn .ico { width: 15px; height: 15px; }
+.v-btn.icon-only { width: 32px; padding: 0; justify-content: center; }
+.viewer-body { flex: 1; min-height: 0; display: flex; background: var(--viewer-bg); }
+.viewer-stage { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.viewer-canvas { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; position: relative; padding: 18px 28px 10px; overflow: hidden; }
+.stage-photo { max-width: 100%; max-height: 100%; height: auto; width: min(100%, 900px); aspect-ratio: 1.62; border-radius: var(--photo-radius); background-size: cover; background-position: center; box-shadow: var(--photo-shadow); transition: transform .2s ease; }
+.viewer-canvas.zoom-larger .stage-photo { transform: scale(1.08); }
+.zoom-pill { position: absolute; right: 22px; bottom: 16px; height: 34px; display: inline-flex; align-items: center; padding: 0 3px; gap: 1px; border-radius: 999px; background: var(--viewer-card); border: 1px solid var(--line); box-shadow: 0 2px 10px rgba(0,0,0,.12); color: var(--text); font-size: 11.5px; }
+.zoom-pill button { height: 26px; min-width: 28px; padding: 0 8px; border: 0; border-radius: 999px; background: transparent; color: inherit; font-size: 11.5px; }
+.zoom-pill button:hover { background: var(--fill); }
+.zoom-pill .readout { min-width: 34px; text-align: center; font-variant-numeric: tabular-nums; }
+.zoom-pill .divider { width: 1px; height: 14px; background: var(--line); margin: 0 2px; }
+.caption-bar { min-height: 46px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 20px; background: var(--viewer-card); border-top: 1px solid var(--line); color: var(--text); font-size: 12px; }
+.caption-bar[hidden] { display: none; }
+.caption-text { flex: 1; min-width: 0; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.caption-tags { display: flex; align-items: center; gap: 5px; flex: none; }
+.stars { display: flex; gap: 1px; flex: none; margin-left: 4px; }
+.star-btn { width: 22px; height: 26px; border: 0; background: transparent; padding: 0; color: var(--text3); display: inline-flex; align-items: center; justify-content: center; border-radius: 5px; }
+.star-btn .ico { width: 15px; height: 15px; }
+.star-btn.on { color: var(--orange); }
+.star-btn:hover { background: var(--fill); }
+.filmstrip { height: 78px; flex: none; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 9px 16px; background: var(--viewer-card); border-top: 1px solid var(--line); overflow: hidden; }
+.filmstrip[hidden] { display: none; }
+.film-cell { width: 64px; height: 46px; padding: 0; border: 2px solid transparent; border-radius: 6px; overflow: hidden; background-size: cover; background-position: center; opacity: .64; flex: none; }
+.film-cell:hover { opacity: .96; }
+.film-cell.is-active { border-color: var(--blue); opacity: 1; }
+.viewer-info { width: 320px; flex: none; overflow-y: auto; padding: 16px 20px 20px; background: var(--viewer-panel); border-left: 1px solid var(--line); scrollbar-width: thin; }
+.viewer-info[hidden] { display: none; }
+.viewer-screen.info-closed .viewer-info { display: none; }
+.viewer-status { height: 30px; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 16px; background: var(--viewer-bar); border-top: 1px solid var(--line); color: var(--text2); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.viewer-status .right { color: var(--text3); }
+.viewer-info .insp-photo { aspect-ratio: 1.65; }
+.compare-panes { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 16px; width: 100%; height: 100%; position: relative; }
+.compare-pane { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 11px; position: relative; }
+.pane-tag { align-self: flex-start; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text2); margin-left: 12px; margin-bottom: -2px; }
+.pane-tag b { color: var(--text); font-weight: 600; }
+.pane-tag .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--blue); display: inline-block; }
+.compare-pane .frame { width: 100%; aspect-ratio: 1.42; border-radius: var(--photo-radius); background-size: cover; background-position: center; box-shadow: var(--photo-shadow); }
+.sync-toggle { border: 1px solid var(--line); background: var(--viewer-card); color: var(--text); box-shadow: 0 4px 16px rgba(0,0,0,.13); height: 34px; padding: 0 10px 0 9px; border-radius: 999px; display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; white-space: nowrap; }
+.sync-toggle .ico { width: 14px; height: 14px; }
+.sync-toggle[aria-checked="true"] { background: var(--blue-tint); color: var(--blue-ink); border-color: transparent; }
+.sync-track { width: 26px; height: 15px; border-radius: 999px; background: var(--fill3); position: relative; margin-left: 2px; transition: background .15s; }
+.sync-track:after { content: ""; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.28); transition: transform .15s; }
+.sync-toggle[aria-checked="true"] .sync-track { background: var(--blue); }
+.sync-toggle[aria-checked="true"] .sync-track:after { transform: translateX(11px); }
+.compare-info { width: 338px; }
+.compare-heading { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 11px; }
+.compare-heading h3 { margin: 0; font-size: 15px; font-weight: 650; }
+.compare-heading span { color: var(--text3); font-size: 11px; }
+.compare-table-wrap { background: var(--raised); border: 1px solid var(--line-soft); border-radius: 12px; overflow: hidden; }
+.compare-table { width: 100%; border-collapse: collapse; font-size: 11.5px; table-layout: fixed; }
+.compare-table th, .compare-table td { text-align: left; vertical-align: top; padding: 8px 9px; border-bottom: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+.compare-table tr:last-child td { border-bottom: 0; }
+.compare-table thead th { padding-top: 10px; padding-bottom: 8px; font-size: 10.5px; font-weight: 600; color: var(--text2); }
+.compare-table thead th:first-child { width: 64px; color: var(--text3); font-weight: 500; }
+.compare-table tbody th { width: 64px; font-weight: 500; color: var(--text2); }
+.compare-table td { color: var(--text); font-weight: 500; }
+.photo-labels { display: flex; flex-direction: column; gap: 3px; margin-bottom: 2px; }
+.photo-labels strong { font-size: 11.5px; font-weight: 600; }
+.photo-labels small { color: var(--text3); font-size: 10.5px; }
+
+/* ---------- Backdrop + sheets (settings / index / progress / shortcuts) ---------- */
+.modal-screen.is-active { display: block; }
+.backdrop { position: absolute; inset: 0; overflow: hidden; background: var(--viewer-bg); }
+.backdrop-tiles { position: absolute; inset: -18px; display: grid; grid-template-columns: repeat(6, 1fr); grid-auto-rows: 226px; gap: 10px; transform: scale(1.04); filter: blur(2px) saturate(.85); opacity: .9; }
+.bd-tile { border-radius: 12px; background-size: cover; background-position: center; }
+.backdrop-scrim { position: absolute; inset: 0; background: var(--scrim); }
+.sheet { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: var(--sheet); color: var(--text); border: 1px solid var(--line); border-radius: 24px; box-shadow: var(--sheet-shadow); max-height: 830px; overflow-y: auto; z-index: 5; }
+.sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.sheet-head h2 { margin: 0; font-size: 22px; line-height: 1.2; letter-spacing: -.025em; font-weight: 650; }
+.sheet-head p { margin: 6px 0 0; color: var(--text2); font-size: 12px; }
+.close-btn { width: 30px; height: 30px; border: 0; background: transparent; border-radius: 50%; color: var(--text2); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.close-btn:hover { background: var(--fill); color: var(--text); }
+.close-btn .ico { width: 17px; height: 17px; }
+.settings-sheet { width: 846px; padding: 26px 30px 28px; }
+.settings-section { margin-top: 20px; }
+.settings-label { margin: 0 0 7px 2px; font-size: 11.5px; font-weight: 600; color: var(--text2); }
+.settings-group { background: var(--raised); border: 1px solid var(--line-soft); border-radius: 14px; overflow: hidden; }
+.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 13px 16px; border-bottom: 1px solid var(--line-soft); }
+.setting-row:last-child { border-bottom: 0; }
+.setting-row .txt { min-width: 0; }
+.setting-row .title { font-size: 13px; font-weight: 600; }
+.setting-row .desc { margin-top: 3px; font-size: 11.5px; color: var(--text2); line-height: 1.5; }
+.setting-row .control { flex: none; display: flex; align-items: center; gap: 8px; }
+.setting-row .link { border: 0; padding: 0; background: transparent; color: var(--blue); font-size: 12.5px; font-weight: 500; }
+.setting-row .link:hover { text-decoration: underline; }
+.link-btn { color: var(--blue-ink); background: var(--blue-tint); padding: 5px 9px; border-radius: 7px; border: 0; font-size: 12px; font-weight: 500; }
+.link-btn:hover { background: var(--fill2); color: var(--text); }
+.app-about-line { display: flex; align-items: center; gap: 9px; }
+.app-mark { width: 26px; height: 26px; border-radius: 7px; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 650; font-size: 13px; background: var(--accent-fill); }
+.app-about-line .title { font-size: 13px; }
+.app-about-line .version { color: var(--text3); font-size: 11px; margin-left: 4px; }
+
+.index-sheet { width: 1052px; padding: 24px 30px 18px; }
+.index-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 18px 0 16px; }
+.index-toolbar .left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.index-table-wrap { border-top: 1px solid var(--line-soft); }
+.index-cols, .index-row { display: grid; grid-template-columns: minmax(0, 1.45fr) 170px minmax(0, 1.15fr) 156px; column-gap: 16px; align-items: center; }
+.index-cols { padding: 10px 10px 8px; color: var(--text3); font-size: 11px; font-weight: 600; }
+.index-row { padding: 13px 10px; border-top: 1px solid var(--line-soft); min-height: 78px; }
+.source-cell { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.source-icon { width: 34px; height: 34px; border-radius: 8px; background: var(--fill); color: var(--text2); display: flex; align-items: center; justify-content: center; flex: none; }
+.source-icon .ico { width: 17px; height: 17px; }
+.source-text { min-width: 0; }
+.source-text strong { display: block; font-size: 13px; font-weight: 600; }
+.source-text span { display: block; margin-top: 3px; font-size: 11px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.status-line { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.status-dot { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 500; }
+.status-dot:before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.status-dot.green { color: var(--green); }
+.status-dot.orange { color: var(--orange); }
+.status-dot.muted { color: var(--text2); }
+.status-line small { color: var(--text3); font-size: 10.5px; }
+.progress-cell strong { font-size: 12px; font-weight: 500; }
+.progress-cell span { display: block; color: var(--text2); font-size: 11px; margin-top: 3px; }
+.action-cell { display: flex; justify-content: flex-end; align-items: center; gap: 9px; }
+.row-action { border: 0; background: transparent; color: var(--blue); font-size: 11.5px; padding: 3px 1px; border-radius: 4px; }
+.row-action:hover { text-decoration: underline; }
+.row-action:disabled { color: var(--text3); text-decoration: none; }
+.row-more { width: 24px; height: 24px; border: 0; background: transparent; border-radius: 6px; color: var(--text2); display: inline-flex; align-items: center; justify-content: center; }
+.row-more:hover { background: var(--fill); color: var(--text); }
+.index-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 12px; border-top: 1px solid var(--line-soft); color: var(--text2); font-size: 11px; }
+
+.progress-sheet { width: 420px; padding: 22px 22px 20px; }
+.progress-sheet .sheet-head h2 { font-size: 17px; }
+.progress-body { margin-top: 17px; }
+.ready-card { display: flex; gap: 11px; align-items: flex-start; padding: 13px 13px; border-radius: 13px; background: var(--green-bg); color: var(--green); }
+.ready-card .ready-icon { width: 26px; height: 26px; border-radius: 50%; background: var(--green); color: var(--bg); display: flex; align-items: center; justify-content: center; flex: none; margin-top: 1px; }
+.ready-card .ready-icon .ico { width: 15px; height: 15px; stroke-width: 2.6; }
+.ready-card strong { display: block; font-size: 13px; font-weight: 650; }
+.ready-card span { display: block; margin-top: 3px; font-size: 11.5px; line-height: 1.45; }
+.progress-note { margin: 12px 1px 0; font-size: 11.5px; color: var(--text2); line-height: 1.55; }
+.progress-progressline { margin-top: 15px; height: 4px; border-radius: 2px; background: var(--fill3); overflow: hidden; }
+.progress-progressline i { display: block; width: 100%; height: 100%; background: var(--green); }
+.progress-actions { display: flex; align-items: center; gap: 8px; margin-top: 18px; }
+.more-wrap { position: relative; margin-left: auto; }
+.more-menu { position: absolute; right: 0; top: calc(100% + 5px); min-width: 140px; padding: 4px; background: var(--sheet); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--sheet-shadow); z-index: 30; }
+.more-menu[hidden] { display: none; }
+.menu-item { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 7px 9px; border-radius: 6px; font-size: 12px; color: var(--text); }
+.menu-item:hover { background: var(--fill); }
+.menu-item.danger { color: var(--red); }
+
+.shortcuts-sheet { width: 780px; padding: 26px 30px 24px; }
+.shortcut-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px 28px; margin-top: 18px; }
+.shortcut-group h3 { margin: 0 0 6px 2px; font-size: 11.5px; font-weight: 600; color: var(--text2); }
+.shortcut-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 29px; border-bottom: 1px solid var(--line-soft); padding: 2px 2px; font-size: 12px; }
+.shortcut-row:last-child { border-bottom: 0; }
+.shortcut-row .keys { color: var(--text2); font-size: 11.5px; white-space: nowrap; }
+kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 22px; padding: 0 6px; border-radius: 5px; border: 1px solid var(--line); background: var(--fill); color: var(--text); font-family: var(--font); font-size: 11px; font-weight: 500; line-height: 1; }
+.callout { margin-top: 17px; padding: 10px 12px; border-radius: 10px; background: var(--blue-tint); color: var(--blue-ink); font-size: 11.5px; line-height: 1.65; }
+.callout strong { color: var(--text); font-weight: 600; }
+.sheet-footnote { color: var(--text3); font-size: 11px; margin-top: 16px; line-height: 1.5; }
+
+.toast { position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 12px); background: #1d1d1f; color: #fff; padding: 9px 16px; border-radius: 999px; font-size: 12.5px; box-shadow: 0 8px 28px rgba(0,0,0,.28); opacity: 0; pointer-events: none; transition: opacity .15s, transform .15s; z-index: 2000; max-width: 80vw; text-align: center; }
+:root[data-theme="dark"] .toast { background: #f5f5f7; color: #1d1d1f; }
+.toast.is-show { opacity: 1; transform: translate(-50%, 0); }
+
+.notes-drawer { position: fixed; right: 0; top: 58px; bottom: 0; width: min(440px, 92vw); background: var(--sheet); border-left: 1px solid var(--line); box-shadow: -20px 0 60px rgba(0,0,0,.2); z-index: 800; transform: translateX(104%); transition: transform .22s ease; overflow-y: auto; padding: 22px 22px 28px; }
+.notes-drawer.is-open { transform: translateX(0); }
+.notes-drawer h2 { margin: 0 0 4px; font-size: 18px; letter-spacing: -.02em; }
+.notes-drawer p.lead { color: var(--text2); font-size: 12px; line-height: 1.55; margin: 0 0 17px; }
+.note-block { border-top: 1px solid var(--line-soft); padding: 12px 0 2px; }
+.note-block h3 { margin: 0 0 5px; font-size: 12.5px; font-weight: 650; }
+.note-block p { margin: 0; color: var(--text2); font-size: 11.5px; line-height: 1.6; }
+.notes-close { float: right; }
+.note-tag { display: inline-block; font-size: 10px; color: var(--text3); margin-left: 4px; }
+
+@media (max-width: 1220px) {
+  .toolbar { gap: 4px; padding: 0 10px; }
+  .tool-btn { padding: 0 5px; font-size: 11.5px; }
+  .search-box { width: 112px; }
+  .toolbar-right .sep { display: none; }
+  .crumbs { font-size: 12px; }
+}
+@media (max-width: 1020px) {
+  .tool-btn.label-hide-narrow { display: none; }
+  .app-window { height: 900px; }
+  .toolbar-center .view-seg button span { display: none; }
+  .inspector { width: 270px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
+</style>
+</head>
+<body>
+<header class="proto-bar" aria-label="原型控制">
+  <div class="proto-brand"><i></i><span>OpenPicasa <small>· 评审修订方案</small></span></div>
+  <nav class="proto-tabs" aria-label="原型屏幕">
+    <button type="button" data-goto="library" class="is-active">图库</button>
+    <button type="button" data-goto="viewer">查看器</button>
+    <button type="button" data-goto="compare">并排比较</button>
+    <button type="button" data-goto="settings">偏好设置</button>
+    <button type="button" data-goto="index">索引管理</button>
+    <button type="button" data-goto="progress">索引进度</button>
+    <button type="button" data-goto="shortcuts">快捷键</button>
+  </nav>
+  <div class="proto-end">
+    <div class="proto-theme" role="group" aria-label="原型主题">
+      <button type="button" data-proto-theme="light" class="is-active">浅色</button>
+      <button type="button" data-proto-theme="dark">深色</button>
+    </div>
+    <button type="button" class="proto-note-btn" id="notes-btn" aria-expanded="false" aria-controls="notes-drawer">方案说明</button>
+  </div>
+</header>
+
+<main class="stage">
+  <div class="app-window" id="app-window">
+    <div class="traffic" aria-hidden="true"><i></i><i></i><i></i></div>
+
+    <!-- ==================== 图库 ==================== -->
+    <section class="screen library-screen is-active" data-screen="library" aria-label="图库主屏">
+      <aside class="sidebar" aria-label="侧栏">
+        <button type="button" class="sidebar-toggle" data-toast="侧栏开关：点击可收起侧栏（原型演示）" aria-label="隐藏侧边栏" title="隐藏侧边栏" data-icon="sidebar"></button>
+        <div class="sb-head"><h1>本机图库</h1><span class="sb-total">679 张</span></div>
+        <div class="sb-scroll">
+          <div class="sb-label-row">图库</div>
+          <button type="button" class="sb-item sb-fixed" data-fixed="all"><span data-icon="photos" class="ico-blue ico-slot"></span>所有照片<span class="cnt">679</span></button>
+          <button type="button" class="sb-item sb-fixed" data-fixed="recent"><span data-icon="clock" class="ico-blue ico-slot"></span>最近更改</button>
+          <button type="button" class="sb-item sb-fixed" data-fixed="fav"><span data-icon="starFill" class="ico-orange ico-slot"></span>已收藏<span class="cnt">5</span></button>
+          <div class="sb-label-row">文件夹<button type="button" class="sb-add" data-toast="添加文件夹…" aria-label="添加文件夹" title="添加文件夹" data-icon="plus"></button></div>
+          <div id="folder-tree" aria-label="文件夹树"></div>
+        </div>
+        <div class="sb-foot">
+          <button type="button" class="sb-item" data-toast="照片托盘已打开（原型演示）"><span data-icon="tray" class="ico-muted ico-slot"></span>照片托盘<span class="cnt">3</span></button>
+          <div class="sb-progress" role="status" aria-label="索引已完成，679 张">
+            <div class="sb-progress-top"><strong>索引已完成</strong><span class="num">679</span><button type="button" class="x" data-toast="索引进度已关闭（索引开始时会再次出现）" aria-label="关闭索引进度" title="关闭索引进度" data-icon="close"></button></div>
+            <div class="sb-bar"><i></i></div>
+          </div>
+        </div>
+      </aside>
+
+      <header class="toolbar" aria-label="图库工具栏">
+        <div class="toolbar-left">
+          <nav class="crumbs" aria-label="当前位置">
+            <button type="button" class="crumb-link" id="crumb-root">图库</button>
+            <span class="crumb-sep" aria-hidden="true">›</span>
+            <span class="crumb-current" id="crumb-current">外拍</span>
+            <span class="crumb-count" id="crumb-count">40 张</span>
+          </nav>
+        </div>
+        <div class="toolbar-center">
+          <div class="view-seg" role="group" aria-label="视图">
+            <button type="button" data-view-btn="grid" class="is-active" aria-pressed="true"><span data-icon="grid"></span>方格</button>
+            <button type="button" data-view-btn="masonry" aria-pressed="false"><span data-icon="masonry"></span>瀑布</button>
+            <button type="button" data-view-btn="list" aria-pressed="false"><span data-icon="list"></span>列表</button>
+          </div>
+        </div>
+        <div class="toolbar-right">
+          <button type="button" class="tool-btn" id="fav-btn" aria-pressed="true"><span data-icon="heartFill"></span>收藏</button>
+          <button type="button" class="tool-btn" id="edit-btn"><span data-icon="edit"></span>编辑</button>
+          <button type="button" class="tool-btn label-hide-narrow" data-toast="开始幻灯片（原型演示）"><span data-icon="slideshow"></span>幻灯片</button>
+          <span class="sep" aria-hidden="true"></span>
+          <button type="button" class="pill pill-secondary" data-toast="打开系统文件夹选择器…"><span data-icon="plus"></span>添加文件夹</button>
+          <label class="search-box"><span data-icon="search"></span><input type="search" id="search-input" placeholder="搜索照片…" aria-label="搜索照片"></label>
+          <button type="button" class="tool-btn" data-toast="排序：拍摄日期（最新在前）"><span data-icon="sort"></span>排序</button>
+          <button type="button" class="tool-btn" data-toast="筛选：评分、RAW / HEIC…"><span data-icon="filter"></span>筛选</button>
+          <button type="button" class="tool-btn is-active" id="inspector-toggle" aria-pressed="true"><span data-icon="info"></span>检查器</button>
+          <button type="button" class="tool-icon" data-toast="更多操作：包含子文件夹、打开查看器…" aria-label="更多操作" title="更多操作"><span data-icon="more"></span></button>
+        </div>
+      </header>
+
+      <div class="workspace" id="library-workspace">
+        <section class="canvas" id="canvas" aria-label="照片">
+          <div class="canvas-top">
+            <div class="month-line"><h2 id="month-title">2026 年 3 月</h2><span id="canvas-count">40 张照片</span></div>
+            <div class="scope-switch" role="group" aria-label="文件夹范围">
+              <button type="button" data-scope="direct" class="is-active" aria-pressed="true">仅本文件夹 <b>40</b></button>
+              <button type="button" data-scope="subtree" aria-pressed="false">含子文件夹 <b>84</b></button>
+            </div>
+          </div>
+          <div class="photo-grid" id="photo-grid" data-view="grid" aria-label="照片列表"></div>
+        </section>
+        <aside class="inspector" id="inspector" aria-label="照片信息"></aside>
+      </div>
+
+      <footer class="statusbar">
+        <span id="status-count">40 张照片</span>
+        <label class="thumb-size">缩略图 <input type="range" min="22" max="512" value="244" aria-label="缩略图大小" oninput="this.nextElementSibling.textContent = this.value + ' px'" /><output>244 px</output></label>
+      </footer>
+    </section>
+
+    <!-- ==================== 查看器 ==================== -->
+    <section class="screen viewer-screen" data-screen="viewer" id="viewer" aria-label="查看器">
+      <header class="viewer-top" aria-label="查看器工具栏">
+        <div class="viewer-top-left">
+          <button type="button" class="v-btn" data-action="close-viewer"><span data-icon="chevronLeft"></span>返回图库</button>
+          <button type="button" class="v-btn is-active" data-action="toggle-favorite"><span data-icon="heartFill"></span>收藏</button>
+          <button type="button" class="v-btn" data-toast="已在访达中显示文件"><span data-icon="reveal"></span>在访达中显示</button>
+          <button type="button" class="v-btn" data-action="start-compare">比较</button>
+          <button type="button" class="v-btn" data-toast="打开编辑台（原型演示）">编辑</button>
+        </div>
+        <div class="viewer-top-right">
+          <button type="button" class="v-btn is-active" data-action="toggle-caption" aria-pressed="true">说明</button>
+          <button type="button" class="v-btn is-active" data-action="toggle-film" aria-pressed="true">胶片条</button>
+          <button type="button" class="v-btn" data-toast="纯看图模式：隐藏全部栏（Tab）">纯净</button>
+          <button type="button" class="v-btn icon-only is-active" data-action="toggle-info" aria-label="照片信息" aria-pressed="true" title="照片信息 (I)"><span data-icon="info"></span></button>
+        </div>
+      </header>
+      <div class="viewer-body">
+        <div class="viewer-stage">
+          <div class="viewer-canvas" id="viewer-canvas">
+            <div class="stage-photo" id="viewer-photo" role="img" aria-label="照片预览"></div>
+            <div class="zoom-pill" role="group" aria-label="缩放">
+              <button type="button" data-zoom="fit">适合</button><span class="divider"></span><button type="button" data-zoom="out" aria-label="缩小">−</button><span class="readout" id="zoom-readout">49%</span><button type="button" data-zoom="in" aria-label="放大">+</button>
+            </div>
+          </div>
+          <div class="caption-bar" id="caption-bar">
+            <span class="caption-text" id="caption-text"></span>
+            <div class="caption-tags" id="caption-tags"></div>
+            <div class="stars" id="viewer-stars" role="group" aria-label="评分"></div>
+          </div>
+          <div class="filmstrip" id="filmstrip" aria-label="胶片条"></div>
+        </div>
+        <aside class="viewer-info" id="viewer-info" aria-label="照片信息"></aside>
+      </div>
+      <footer class="viewer-status"><span id="viewer-status-left"></span><span class="right"></span></footer>
+    </section>
+
+    <!-- ==================== 并排比较 ==================== -->
+    <section class="screen viewer-screen" data-screen="compare" id="compare" aria-label="并排比较">
+      <header class="viewer-top" aria-label="比较工具栏">
+        <div class="viewer-top-left">
+          <button type="button" class="v-btn" data-goto="library"><span data-icon="chevronLeft"></span>返回图库</button>
+          <button type="button" class="v-btn is-active" data-action="toggle-favorite"><span data-icon="heartFill"></span>收藏</button>
+          <button type="button" class="v-btn" data-toast="已在访达中显示文件"><span data-icon="reveal"></span>在访达中显示</button>
+          <button type="button" class="v-btn is-active">比较</button>
+          <button type="button" class="v-btn" data-toast="打开编辑台（原型演示）">编辑</button>
+        </div>
+        <div class="viewer-top-right">
+          <button type="button" class="v-btn" data-toast="说明条开关">说明</button>
+          <button type="button" class="v-btn is-active" data-action="toggle-film" aria-pressed="true">胶片条</button>
+          <button type="button" class="v-btn" data-toast="纯看图模式：隐藏全部栏（Tab）">纯净</button>
+          <button type="button" class="v-btn icon-only is-active" data-action="toggle-info" aria-label="照片信息" aria-pressed="true" title="照片信息 (I)"><span data-icon="info"></span></button>
+        </div>
+      </header>
+      <div class="viewer-body">
+        <div class="viewer-stage">
+          <div class="viewer-canvas">
+            <div class="compare-panes" id="compare-panes">
+              <div class="compare-pane">
+                <div class="pane-tag"><span class="dot"></span><b>当前（左）</b><span id="compare-left-name"></span></div>
+                <div class="frame" id="compare-left-photo" role="img" aria-label="当前照片预览"></div>
+              </div>
+              <button type="button" class="sync-toggle" id="sync-toggle" role="switch" aria-checked="true"><span data-icon="sync"></span>同步缩放<span class="sync-track" aria-hidden="true"></span></button>
+              <div class="compare-pane">
+                <div class="pane-tag"><span class="dot" style="background:var(--text2)"></span><b>对比（右）</b><span id="compare-right-name"></span></div>
+                <div class="frame" id="compare-right-photo" role="img" aria-label="对比照片预览"></div>
+              </div>
+            </div>
+            <div class="zoom-pill" role="group" aria-label="缩放"><button type="button" data-zoom="fit">适合</button><span class="divider"></span><button type="button" data-zoom="out" aria-label="缩小">−</button><span class="readout" id="zoom-readout-compare">31%</span><button type="button" data-zoom="in" aria-label="放大">+</button></div>
+          </div>
+          <div class="filmstrip" id="filmstrip-compare" aria-label="胶片条"></div>
+        </div>
+        <aside class="viewer-info compare-info" id="compare-info" aria-label="对比信息"></aside>
+      </div>
+      <footer class="viewer-status"><span id="compare-status-left"></span><span class="right"></span></footer>
+    </section>
+
+    <!-- ==================== 偏好设置 ==================== -->
+    <section class="screen modal-screen settings-screen" data-screen="settings" aria-label="偏好设置">
+      <div class="backdrop" aria-hidden="true"><div class="backdrop-tiles"></div><div class="backdrop-scrim"></div></div>
+      <div class="sheet settings-sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <div class="sheet-head">
+          <div><h2 id="settings-title">偏好设置</h2><p>更改立即生效，只保存在本机。</p></div>
+          <button type="button" class="close-btn" data-goto="library" aria-label="关闭偏好设置" data-icon="close"></button>
+        </div>
+        <div class="settings-section">
+          <div class="settings-label">外观</div>
+          <div class="settings-group">
+            <div class="setting-row">
+              <div class="txt"><div class="title">主题外观</div><div class="desc">跟随系统时，会随 macOS 的浅色 / 深色模式自动切换。</div></div>
+              <div class="control"><div class="comp-seg theme-seg" role="group" aria-label="主题外观">
+                <button type="button" data-theme-choice="system">跟随系统</button><button type="button" data-theme-choice="light" class="is-active">浅色</button><button type="button" data-theme-choice="dark">深色</button>
+              </div></div>
+            </div>
+            <div class="setting-row">
+              <div class="txt"><div class="title">查看器滚轮</div><div class="desc">在查看器中滚动鼠标时的行为。</div></div>
+              <div class="control"><div class="comp-seg" role="group" aria-label="查看器滚轮" data-seg-group="wheel"><button type="button" class="is-active">缩放</button><button type="button">翻页</button></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="settings-section">
+          <div class="settings-label">图库与索引</div>
+          <div class="settings-group">
+            <div class="setting-row">
+              <div class="txt"><div class="title">关注文件夹</div><div class="desc">添加文件夹后，OpenPicasa 会在后台建立索引。不会修改、移动或删除原文件。</div></div>
+              <div class="control"><button type="button" class="pill pill-primary" data-toast="打开系统文件夹选择器…"><span data-icon="plus"></span>添加文件夹…</button></div>
+            </div>
+            <div class="setting-row">
+              <div class="txt"><div class="title">索引管理</div><div class="desc">查看照片来源、索引进度与缩略图占用。</div></div>
+              <div class="control"><button type="button" class="pill pill-secondary" data-goto="index">打开索引管理</button></div>
+            </div>
+          </div>
+        </div>
+        <div class="settings-section">
+          <div class="settings-label">关于</div>
+          <div class="settings-group">
+            <div class="setting-row">
+              <div class="app-about-line"><span class="app-mark" aria-hidden="true">O</span><div><div class="title">OpenPicasa <span class="version">版本 0.7.9</span></div><div class="desc">仅在本机处理你的照片 · MIT OR Apache-2.0</div></div></div>
+              <div class="control"><button type="button" class="link" data-goto="shortcuts">快捷键速查 ›</button></div>
+            </div>
+          </div>
+        </div>
+        <div class="sheet-footnote">所有改动即时生效。主题切换可在上面的三个选项中选择；缩略图和索引都只保存在本机。</div>
+      </div>
+    </section>
+
+    <!-- ==================== 索引管理 ==================== -->
+    <section class="screen modal-screen index-screen" data-screen="index" aria-label="索引管理">
+      <div class="backdrop" aria-hidden="true"><div class="backdrop-tiles"></div><div class="backdrop-scrim"></div></div>
+      <div class="sheet index-sheet" role="dialog" aria-modal="true" aria-labelledby="index-title">
+        <div class="sheet-head">
+          <div><h2 id="index-title">索引管理</h2><p>管理本机照片的索引、缩略图和磁盘占用。只读原文件，从不修改。</p></div>
+          <button type="button" class="close-btn" data-goto="library" aria-label="关闭索引管理" data-icon="close"></button>
+        </div>
+        <div class="index-toolbar">
+          <div class="left">
+            <button type="button" class="pill pill-primary" data-toast="打开系统文件夹选择器…"><span data-icon="plus"></span>添加文件夹</button>
+            <button type="button" class="pill pill-secondary" data-toast="选择要导入的索引文件…">导入索引…</button>
+            <button type="button" class="pill pill-secondary" data-toast="选择索引的导出位置…">导出索引…</button>
+          </div>
+          <div class="comp-seg" role="group" aria-label="索引管理分页" data-index-tabs><button type="button" class="is-active">来源</button><button type="button">活动</button><button type="button">维护</button></div>
+        </div>
+        <div class="index-table-wrap">
+          <div class="index-cols"><span>来源</span><span>状态</span><span>索引</span><span style="text-align:right">操作</span></div>
+          <div id="index-rows"></div>
+        </div>
+        <div class="index-foot"><span>5 个来源 · 已索引 679 张 · 缩略图占用 28.3 MB · 更新于 2 分钟前</span><span>关闭文件夹不会删除照片或索引；删除索引只清本地记录。</span></div>
+      </div>
+    </section>
+
+    <!-- ==================== 索引进度 ==================== -->
+    <section class="screen modal-screen progress-screen" data-screen="progress" aria-label="索引进度">
+      <div class="backdrop" aria-hidden="true"><div class="backdrop-tiles"></div><div class="backdrop-scrim"></div></div>
+      <div class="sheet progress-sheet" role="dialog" aria-modal="true" aria-labelledby="progress-title">
+        <div class="sheet-head"><h2 id="progress-title">索引进度</h2><button type="button" class="close-btn" data-goto="library" aria-label="关闭索引进度" data-icon="close"></button></div>
+        <div class="progress-body">
+          <div class="ready-card"><span class="ready-icon" aria-hidden="true"><span data-icon="check"></span></span><div><strong>照片已就绪</strong><span>679 张照片已索引。最近更新于 2 分钟前。</span></div></div>
+          <p class="progress-note">没有正在进行的索引任务。开始新的索引或继续已暂停的任务时，这个进度卡会再次自动出现。</p>
+          <div class="progress-progressline" aria-hidden="true"><i></i></div>
+          <div class="progress-actions">
+            <button type="button" class="pill pill-primary" data-goto="index">打开索引管理</button>
+            <button type="button" class="pill pill-secondary" data-toast="打开系统文件夹选择器…">添加文件夹…</button>
+            <div class="more-wrap">
+              <button type="button" class="tool-icon" id="progress-more" aria-label="更多操作" aria-expanded="false" aria-haspopup="menu" title="更多操作"><span data-icon="more"></span></button>
+              <div class="more-menu" id="progress-menu" role="menu" hidden><button type="button" class="menu-item danger" role="menuitem" data-toast="删除索引需要二次确认；确认框会说明影响范围">删除索引…</button></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 快捷键 ==================== -->
+    <section class="screen modal-screen shortcuts-screen" data-screen="shortcuts" aria-label="快捷键速查">
+      <div class="backdrop" aria-hidden="true"><div class="backdrop-tiles"></div><div class="backdrop-scrim"></div></div>
+      <div class="sheet shortcuts-sheet" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title">
+        <div class="sheet-head"><div><h2 id="shortcuts-title">键盘快捷键</h2><p>按 `?` 随时打开这份速查表。</p></div><button type="button" class="close-btn" data-goto="library" aria-label="关闭快捷键速查" data-icon="close"></button></div>
+        <div class="shortcut-grid">
+          <div class="shortcut-group"><h3>浏览与选择</h3>
+            <div class="shortcut-row"><span>打开查看器</span><span class="keys"><kbd>Enter</kbd></span></div>
+            <div class="shortcut-row"><span>全选 / 取消选择</span><span class="keys"><kbd>⌘A</kbd> / <kbd>⌘D</kbd></span></div>
+            <div class="shortcut-row"><span>反选</span><span class="keys"><kbd>⇧⌘I</kbd></span></div>
+            <div class="shortcut-row"><span>移到照片托盘</span><span class="keys"><kbd>⌥⌘T</kbd></span></div>
+            <div class="shortcut-row"><span>包含子文件夹</span><span class="keys"><kbd>⇧⌘R</kbd></span></div>
+            <div class="shortcut-row"><span>搜索照片</span><span class="keys"><kbd>⌘F</kbd></span></div>
+            <div class="shortcut-row"><span>打开偏好设置</span><span class="keys"><kbd>⌘,</kbd></span></div>
+          </div>
+          <div class="shortcut-group"><h3>评分与视图</h3>
+            <div class="shortcut-row"><span>评分 / 清除评分</span><span class="keys"><kbd>0</kbd>–<kbd>5</kbd></span></div>
+            <div class="shortcut-row"><span>切换旗标</span><span class="keys"><kbd>P</kbd></span></div>
+            <div class="shortcut-row"><span>缩略图放大 / 缩小</span><span class="keys"><kbd>⌘+</kbd> / <kbd>⌘−</kbd></span></div>
+            <div class="shortcut-row"><span>缩略图恢复默认大小</span><span class="keys"><kbd>⌘0</kbd></span></div>
+            <div class="shortcut-row"><span>全屏</span><span class="keys"><kbd>F11</kbd></span></div>
+            <div class="shortcut-row"><span>打开快捷键速查</span><span class="keys"><kbd>?</kbd></span></div>
+          </div>
+          <div class="shortcut-group"><h3>查看器</h3>
+            <div class="shortcut-row"><span>上一张 / 下一张</span><span class="keys"><kbd>←</kbd> / <kbd>→</kbd></span></div>
+            <div class="shortcut-row"><span>适合窗口</span><span class="keys"><kbd>PageDown</kbd></span></div>
+            <div class="shortcut-row"><span>放大 / 缩小</span><span class="keys"><kbd>+</kbd> / <kbd>−</kbd></span></div>
+            <div class="shortcut-row"><span>实际大小 100%</span><span class="keys"><kbd>1</kbd></span></div>
+            <div class="shortcut-row"><span>照片信息</span><span class="keys"><kbd>I</kbd></span></div>
+            <div class="shortcut-row"><span>胶片条</span><span class="keys"><kbd>F</kbd></span></div>
+            <div class="shortcut-row"><span>并排比较</span><span class="keys"><kbd>C</kbd></span></div>
+            <div class="shortcut-row"><span>切换背景</span><span class="keys"><kbd>Space</kbd></span></div>
+            <div class="shortcut-row"><span>纯净模式</span><span class="keys"><kbd>Tab</kbd></span></div>
+            <div class="shortcut-row"><span>返回图库</span><span class="keys"><kbd>Esc</kbd></span></div>
+          </div>
+          <div class="shortcut-group"><h3>其它</h3>
+            <div class="shortcut-row"><span>在访达中显示</span><span class="keys"><kbd>⌘↩</kbd></span></div>
+            <div class="shortcut-row"><span>移到废纸篓（需确认）</span><span class="keys"><kbd>Delete</kbd></span></div>
+            <div class="shortcut-row"><span>关闭菜单 / 弹层</span><span class="keys"><kbd>Esc</kbd></span></div>
+            <div class="shortcut-row"><span>平台保留：隐藏应用</span><span class="keys"><kbd>⌘H</kbd></span></div>
+            <div class="shortcut-row"><span>平台保留：显示简介</span><span class="keys"><kbd>⌘I</kbd></span></div>
+          </div>
+        </div>
+        <div class="callout"><strong>平台快捷键已统一让路：</strong> ⌘H 留给 macOS「隐藏应用」，⌘I 留给系统「显示简介」。反选改为 <kbd>⇧⌘I</kbd>，送到照片托盘改为 <kbd>⌥⌘T</kbd>。</div>
+        <div class="sheet-footnote">快捷键速查表是本次方案的实际键位，不是示意：所有自定义按键都不再占用系统约定。按住 <kbd>?</kbd> 以外的输入框时不会触发单键快捷键。</div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<aside class="notes-drawer" id="notes-drawer" aria-label="方案说明" aria-hidden="true">
+  <button type="button" class="close-btn notes-close" id="notes-close" aria-label="关闭方案说明" data-icon="close"></button>
+  <h2>评审修订方案</h2>
+  <p class="lead">保留现有 Apple HIG 暗房与本地图库的骨架；这次先修语义、焦点和可读性，不换品牌皮肤。以下对应评审里的问题编号。</p>
+  <div class="note-block"><h3>说话算数的范围 <span class="note-tag">F3 · F21</span></h3><p>面包屑只画一次；文件夹行只显示直属照片，箭头只展开下级。标题旁用「仅本文件夹 40 / 含子文件夹 84」把范围写明，不再让用户猜。</p></div>
+  <div class="note-block"><h3>选中与检查器同一条规则 <span class="note-tag">F4 · F5 · F6</span></h3><p>没选中就没有假预览：检查器显示空态，顶栏收藏/编辑同步禁用。选中后才显示照片与元数据；「位置」改成「所在文件夹」；空 EXIF 折叠成一行。</p></div>
+  <div class="note-block"><h3>比较页展示两份事实 <span class="note-tag">F14 · F15 · F17</span></h3><p>右侧信息栏换成双列对比表（当前/对比），左右各自标注，不用再猜数据属于哪张；中缝升级为带开关的「同步缩放」。</p></div>
+  <div class="note-block"><h3>可读性和可操作 <span class="note-tag">F2 · F7</span></h3><p>三级文字从 45% 墨色改为可读的 5.x:1 以上中性色；关键按钮补文字、aria-label 与 focus-visible 焦点环。原型中的颜色都按 sRGB alpha 合成算过对比度。</p></div>
+  <div class="note-block"><h3>文案像图库，不像数据库 <span class="note-tag">F8 · F9 · F10 · F18</span></h3><p>设置页改写成「后台生成缩略图，不卡界面」；进度卡空闲有索引时显示「照片已就绪」而不是「暂无索引任务」；删除索引收进 ⋯ 危险菜单；从未索引的卷显示「未索引」，不写「恢复」。</p></div>
+  <div class="note-block"><h3>把 ⌘H / ⌘I 还给 macOS <span class="note-tag">F19</span></h3><p>托盘改 <kbd>⌥⌘T</kbd>，反选改 <kbd>⇧⌘I</kbd>。快捷键页可直接核对。</p></div>
+  <div class="note-block"><h3>其它一并收口 <span class="note-tag">F11–F13 · F16 · F23–F24</span></h3><p>去掉「纵向看图占比」内部指标；说明条上的星标可点击/可键盘评分；有说明开关有真实状态；索引管理宽度改为弹性，窄窗也能滚动完整内容。</p></div>
+</aside>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+/* ---------------- Icons ---------------- */
+const ICONS = {
+  sidebar: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>',
+  grid: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
+  masonry: '<rect x="4" y="4" width="4.3" height="16" rx="1.3"/><rect x="9.8" y="4" width="4.3" height="11" rx="1.3"/><rect x="15.6" y="4" width="4.3" height="14" rx="1.3"/>',
+  list: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1" fill="currentColor" stroke="none"/>',
+  heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8Z"/>',
+  heartFill: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8Z" fill="currentColor" stroke="none"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+  slideshow: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="m10 8 5 3-5 3Z" fill="currentColor" stroke="none"/><path d="M8 21h8M12 17v4"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  sort: '<path d="M8 4v16M4 8l4-4 4 4M16 20V4M12 16l4 4 4-4"/>',
+  filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".8" fill="currentColor" stroke="none"/>',
+  more: '<circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/>',
+  chevronDown: '<path d="m6 9 6 6 6-6"/>',
+  chevronRight: '<path d="m9 6 6 6-6 6"/>',
+  chevronLeft: '<path d="m15 6-6 6 6 6"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
+  photos: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8" cy="9" r="1.3" fill="currentColor" stroke="none"/><path d="m4 17 5-4 4 3 3-2 4 4"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  star: '<path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.2 1 5.9-5.2-2.7-5.2 2.7 1-5.9L3.5 9.7l5.9-.9Z"/>',
+  starFill: '<path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.2 1 5.9-5.2-2.7-5.2 2.7 1-5.9L3.5 9.7l5.9-.9Z" fill="currentColor" stroke="currentColor"/>',
+  flag: '<path d="M5 21V4M5 4h11l-1.5 4L16 12H5"/>',
+  check: '<path d="m5 12 4.5 4.5L19 7"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  sync: '<path d="M20 11a8 8 0 0 0-14-4L3 10M4 13a8 8 0 0 0 14 4l3-3"/><path d="M3 5v5h5M21 19v-5h-5"/>',
+  reveal: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="m10 11 4 3-4 3Z" fill="currentColor" stroke="none"/>',
+  tray: '<path d="M4 13h4l2 3h4l2-3h4"/><path d="M5 5h14l2 8v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5Z"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8" cy="9" r="1.4" fill="currentColor" stroke="none"/><path d="m4 17 5-4 4 3 3-2 4 4"/>'
+};
+function icon(name, cls = '') {
+  return '<svg class="ico ' + cls + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + (ICONS[name] || '') + '</svg>';
+}
+function hydrateIcons(root = document) {
+  root.querySelectorAll('[data-icon]').forEach(el => {
+    const name = el.getAttribute('data-icon');
+    if (!name) return;
+    const cls = el.classList.contains('ico-slot') ? 'ico ' + (el.classList.contains('ico-blue') ? 'ico-blue' : el.classList.contains('ico-orange') ? 'ico-orange' : el.classList.contains('ico-muted') ? 'ico-muted' : '') : '';
+    el.innerHTML = icon(name, cls);
+    el.removeAttribute('data-icon');
+    el.setAttribute('aria-hidden', 'true');
+  });
+}
+
+/* ---------------- Synthetic photo art (inline SVGs, no external images) ---------------- */
+function artSvg(scene, uid) {
+  scene = ((scene % 8) + 8) % 8;
+  uid = String(uid).replace(/[^a-zA-Z0-9_-]/g, '');
+  const g1 = 'g1_' + uid, g2 = 'g2_' + uid;
+  const common = `xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice"`;
+  if (scene === 0) { // misty ridge
+    return `<svg ${common}><defs><linearGradient id="${g1}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#bfd6e4"/><stop offset=".55" stop-color="#e8dcc6"/><stop offset="1" stop-color="#8a6d4e"/></linearGradient><linearGradient id="${g2}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9b6a4b"/><stop offset="1" stop-color="#3d2c27"/></linearGradient></defs><rect width="400" height="300" fill="url(#${g1})"/><circle cx="295" cy="96" r="35" fill="#fff4d6" opacity=".85"/><path d="M0 168 70 120 136 158 215 99 286 147 354 125 400 153V300H0Z" fill="#78627a" opacity=".55"/><path d="M0 197 66 158 130 195 196 153 266 193 326 174 400 200V300H0Z" fill="#4c4c60" opacity=".8"/><path d="M0 326V231q60-24 126 1t147-8q64-16 127 4V326Z" fill="url(#${g2})"/><path d="M0 247q80-12 153 3t146-2q52-10 101 2" stroke="#d4b787" stroke-width="2" fill="none" opacity=".34"/></svg>`;
+  }
+  if (scene === 1) { // old town at dusk
+    return `<svg ${common}><defs><linearGradient id="${g1}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3c3f63"/><stop offset=".55" stop-color="#c9846d"/><stop offset="1" stop-color="#e8b778"/></linearGradient></defs><rect width="400" height="300" fill="url(#${g1})"/><circle cx="318" cy="93" r="24" fill="#ffe5a8" opacity=".9"/><path d="M0 300V178l56-28 41 26v-52h39v44l40-20 33 19v-46h44v42l45-27 47 24v-88h31v-32h20v37h25v93Z" fill="#433b46"/><path d="M0 300V214l70-21 54 27v-51h35v48l71-25 42 22v-57h45v39l43-20 40 18v91Z" fill="#634c45" opacity=".9"/><g fill="#ffd38a" opacity=".82"><rect x="108" y="170" width="8" height="12"/><rect x="125" y="170" width="8" height="12"/><rect x="215" y="156" width="8" height="12"/><rect x="264" y="168" width="8" height="12"/><rect x="310" y="160" width="8" height="13"/><rect x="72" y="231" width="9" height="12"/><rect x="175" y="222" width="9" height="13"/></g><path d="M0 300v-46q93-19 185 4t215-7v49Z" fill="#271f28" opacity=".72"/></svg>`;
+  }
+  if (scene === 2) { // lake afternoon
+    return `<svg ${common}><defs><linearGradient id="${g1}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9bc4dc"/><stop offset=".56" stop-color="#e8dcc0"/></linearGradient><linearGradient id="${g2}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#586b78"/><stop offset="1" stop-color="#b9cbd1"/></linearGradient></defs><rect width="400" height="300" fill="url(#${g1})"/><path d="M0 143 70 105l51 29 54-50 66 51 45-30 54 35 60-26V166H0Z" fill="#70808c" opacity=".8"/><rect y="157" width="400" height="143" fill="url(#${g2})"/><path d="M0 186q83-12 155 3t176-5q43-6 69-1" stroke="#edf0ec" stroke-width="2" fill="none" opacity=".54"/><path d="M0 228q74-11 146 2t180-4q53-6 74-1" stroke="#edf0ec" stroke-width="2" fill="none" opacity=".28"/><path d="M0 300v-64l68-28 54 26 60-30 43 28 62-25 61 34 52-16v75Z" fill="#2e4835"/><path d="M38 300v-94m17 95v-111m18 108v-78m53 84v-84m17 81v-64m149 62v-74m17 79v-100m18 95v-64" stroke="#1f3226" stroke-width="4" opacity=".8"/></svg>`;
+  }
+  if (scene === 3) { // pine forest
+    return `<svg ${common}><defs><linearGradient id="${g1}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#526f61"/><stop offset=".6" stop-color="#9fae7d"/><stop offset="1" stop-color="#263c2c"/></linearGradient></defs><rect width="400" height="300" fill="url(#${g1})"/><path d="M260 0 160 300H400V0Z" fill="#fff2c5" opacity=".18"/><g fill="#1c2f22"><polygon points="0,300 109,28 176,300"/><polygon points="150,300 254,10 328,300"/><polygon points="270,300 350,62 400,220 400,300"/></g><g fill="#335541" opacity=".85"><polygon points="62,300 127,90 198,300"/><polygon points="196,300 262,72 307,300"/><polygon points="320,300 365,132 400,260 400,300"/></g><rect y="262" width="400" height="38" fill="#624a31"/><path d="M176 300 200 258l26 42Z" fill="#b99a69" opacity=".65"/><circle cx="202" cy="45" r="28" fill="#fff3cc" opacity=".38"/></svg>`;
+  }
+  if (scene === 4) { // lighthouse by sea
+    return `<svg ${common}><defs><linearGradient id="${g1}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6ab5d4"/><stop offset=".55" stop-color="#e9e7d2"/></linearGradient></defs><rect width="400" height="300" fill="url(#${g1})"/><circle cx="95" cy="70" r="23" fill="#fff3c8" opacity=".88"/><path d="M0 171q53-12 102 1t107-2q64-15 112 0t79 3v127H0Z" fill="#4aa1b4"/><path d="M0 201q62-10 123 3t138-2q71-11 139 4" stroke="#d7eef0" stroke-width="2" fill="none" opacity=".65"/><path d="M0 236q51-8 117 4t128-1q72-12 155 1" stroke="#d7eef0" stroke-width="1.6" fill="none" opacity=".38"/><path d="M0 300v-37l90-8 91 14 104-10 115 4v37Z" fill="#4c5b49"/><polygon points="274,225 286,145 302,145 316,225" fill="#e9dfcd"/><rect x="281" y="169" width="28" height="17" fill="#c45b42"/><rect x="282" y="192" width="26" height="13" fill="#c45b42"/><rect x="278" y="138" width="32" height="8" fill="#554c45"/><rect x="283" y="119" width="23" height="20" fill="#fff1b5"/><path d="M278 119 295 103l17 16Z" fill="#554c45"/><path d="M295 119 245 94m50 25 46-28" stroke="#fff1b5" stroke-width="3" opacity=".5"/></svg>`;
+  }
+  if (scene === 5) { // still life pears on table
+    return `<svg ${common}><defs><linearGradient id="${g1}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4a3e33"/><stop offset="1" stop-color="#1e1a18"/></linearGradient></defs><rect width="400" height="300" fill="url(#${g1})"/><path d="M0 273 118 228l155 15 127-37v94H0Z" fill="#9b7552"/><path d="M228 192q28-36 64-12 38 22 16 68-21 43-63 26-39-16-17-82Z" fill="#cd9f3e"/><path d="M214 181q13-22 28-2" stroke="#4c3524" stroke-width="6" fill="none" stroke-linecap="round"/><circle cx="108" cy="207" r="44" fill="#b66e3d"/><path d="M83 185q-17 35 13 65" stroke="#e3b37b" stroke-width="4" fill="none" opacity=".45"/><path d="M287 143v-22" stroke="#687f45" stroke-width="6" stroke-linecap="round"/><path d="M289 125q42-24 65 5-32 22-65-5Z" fill="#7fa05c"/><path d="M72 162q-20-32 10-59 10 36 7 57Z" fill="#a1bc7a" opacity=".8"/></svg>`;
+  }
+  if (scene === 6) { // lanterns at night
+    return `<svg ${common}><defs><linearGradient id="${g1}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#111d35"/><stop offset=".65" stop-color="#42324f"/><stop offset="1" stop-color="#111116"/></linearGradient><radialGradient id="${g2}"><stop offset="0" stop-color="#ffd27d" stop-opacity=".85"/><stop offset="1" stop-color="#ffd27d" stop-opacity="0"/></radialGradient></defs><rect width="400" height="300" fill="url(#${g1})"/><path d="M0 300V183l72-16 60 20v-57h58v37l69-27 57 26v-47h57v61l50-26v146Z" fill="#141a28"/><g fill="#ffc35c"><circle cx="140" cy="190" r="6"/><circle cx="206" cy="174" r="5"/><circle cx="268" cy="195" r="6"/><circle cx="345" cy="171" r="5"/><circle cx="104" cy="223" r="4"/></g><g fill="url(#${g2})"><circle cx="140" cy="190" r="43"/><circle cx="206" cy="174" r="34"/><circle cx="268" cy="195" r="42"/><circle cx="345" cy="171" r="35"/></g><path d="M0 300v-74q80-18 144-4t130 0q80-13 126 6v72Z" fill="#17243a"/><path d="M130 254q10-12 20 0m33-23q10-12 20 0m39 13q9-10 18 0m32-15q10-12 20 0" stroke="#ffcb73" stroke-width="3" fill="none" opacity=".55"/></svg>`;
+  }
+  // 7 snowy distance
+  return `<svg ${common}><defs><linearGradient id="${g1}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#90b8d8"/><stop offset=".52" stop-color="#d5e0e2"/><stop offset="1" stop-color="#8ba6ae"/></linearGradient></defs><rect width="400" height="300" fill="url(#${g1})"/><circle cx="308" cy="75" r="26" fill="#fff4d8" opacity=".75"/><path d="M0 203 84 128l37 33 50-68 74 78 41-29 114 79v79H0Z" fill="#76848f"/><path d="m84 128 37 33 24-32 8 19 18-24 74 78 41-29-16-9-16 19-61-65-8 19-10-16-12 14Z" fill="#eef3f3" opacity=".85"/><path d="M0 241 88 179l66 50 68-59 102 83 76-30v77H0Z" fill="#485765"/><path d="M0 300v-35q90-16 157 4t150 6q52-9 93 0v25Z" fill="#e3ebec" opacity=".72"/></svg>`;
+}
+function photoBackground(scene, uid) {
+  // Single quotes so this value can be embedded inside double-quoted style="..." attributes.
+  return `url('data:image/svg+xml,${encodeURIComponent(artSvg(scene, uid)).replace(/'/g, '%27')}')`;
+}
+function histSvg(seed) {
+  const s = (seed % 5) || 1;
+  const paths = [
+    `<path d="M4 54 C ${30+s*4} 50, ${62-s*3} 20, ${102+s*2} 32 S ${165+s*2} 43, ${230+s*3} 50 S ${270-s*4} 50, 280 52" fill="none" stroke="#e35d5d" stroke-width="1.7"/>`,
+    `<path d="M4 50 C ${38-s*2} 46, ${70+s*3} 30, ${116-s*2} 38 S ${180-s*3} 46, ${240+s*4} 48 S 270 49, 280 50" fill="none" stroke="#41a34e" stroke-width="1.7"/>`,
+    `<path d="M4 52 C ${28+s*5} 48, ${55+s*3} 8, ${94+s*2} 26 S ${150+s*4} 44, ${208-s*2} 51 S 265 50, 280 51" fill="none" stroke="#3e80dc" stroke-width="1.7"/>`
+  ];
+  return `<svg viewBox="0 0 284 58" preserveAspectRatio="none" aria-hidden="true"><g opacity=".16" fill="#6e7a86">${Array.from({length:31},(_,i)=>`<rect x="${4+i*9}" y="${50-((i*s*7)%22)}" width="5" height="${8+((i*s*7)%22)}" rx="1"/>`).join('')}</g>${paths.join('')}</svg>`;
+}
+
+/* ---------------- Data ---------------- */
+const PHOTOS = [
+  { name: '晨雾里的山脊.jpg', date: '2026-03-18', fmt: 'JPEG', size: '3.6 MB', dims: '4032 × 3024', mp: '12.2 MP', iso: '100', focal: '35 mm', aperture: 'f/4.0', shutter: '1/250 s', cam: 'Fujifilm X-T5', rating: 4, fav: true, scene: 0, ar: 1.44, folder: '外拍',
+    caption: '清晨的薄雾顺着山脊散开，远山只剩下一层淡淡的影子。', tags: ['山野', '清晨'] },
+  { name: '老城黄昏.jpg', date: '2026-03-17', fmt: 'JPEG', size: '3.1 MB', dims: '3648 × 2736', mp: '10.0 MP', iso: '200', focal: '50 mm', aperture: 'f/2.8', shutter: '1/125 s', cam: 'Fujifilm X-T5', rating: 3, fav: false, scene: 1, ar: 1.34, folder: '外拍',
+    caption: '黄昏的老城，窗户里一盏一盏亮起暖色灯光。', tags: ['街巷', '黄昏'] },
+  { name: '湖岸的午后.jpg', date: '2026-03-16', fmt: 'JPEG', size: '4.2 MB', dims: '4032 × 2688', mp: '10.8 MP', iso: '125', focal: '23 mm', aperture: 'f/5.6', shutter: '1/400 s', cam: 'Fujifilm X-T5', rating: 5, fav: true, scene: 2, ar: 1.50, folder: '外拍',
+    caption: '湖面很静，风把树影拉得很长。', tags: ['湖水', '午后'] },
+  { name: '松林小径.jpg', date: '2026-03-16', fmt: 'HEIC', size: '1.9 MB', dims: '3024 × 4032', mp: '12.2 MP', iso: '400', focal: '35 mm', aperture: 'f/2.0', shutter: '1/160 s', cam: 'iPhone 16 Pro', rating: 3, fav: false, scene: 3, ar: 1.18, folder: '外拍',
+    caption: '松林里只有脚步声和穿过枝叶的光。', tags: ['松林', '小径'] },
+  { name: '灯塔与海.jpg', date: '2026-03-15', fmt: 'JPEG', size: '2.8 MB', dims: '3840 × 2560', mp: '9.8 MP', iso: '125', focal: '28 mm', aperture: 'f/8.0', shutter: '1/640 s', cam: 'Sony A7C II', rating: 4, fav: false, scene: 4, ar: 1.50, folder: '外拍',
+    caption: '海风很大，灯塔白得有些晃眼。', tags: ['海', '灯塔'] },
+  { name: '窗边的梨.jpg', date: '2026-03-14', fmt: 'JPEG', size: '1.7 MB', dims: '2736 × 3648', mp: '10.0 MP', iso: '640', focal: '56 mm', aperture: 'f/2.0', shutter: '1/80 s', cam: 'Fujifilm X-T5', rating: 2, fav: false, scene: 5, ar: 1.20, folder: '外拍',
+    caption: '午后的果盘，光是唯一的主角。', tags: ['静物', '午后'] },
+  { name: '夜里的灯笼.jpg', date: '2026-03-13', fmt: 'JPEG', size: '3.9 MB', dims: '3840 × 2560', mp: '9.8 MP', iso: '1600', focal: '23 mm', aperture: 'f/1.8', shutter: '1/60 s', cam: 'iPhone 16 Pro', rating: 4, fav: true, scene: 6, ar: 1.49, folder: '外拍',
+    caption: '夜里的灯笼倒映在水面上，风一吹就碎了。', tags: ['夜景', '灯笼'] },
+  { name: '远山的雪线.jpg', date: '2026-03-12', fmt: 'JPEG', size: '3.0 MB', dims: '4032 × 2520', mp: '10.2 MP', iso: '64', focal: '70 mm', aperture: 'f/6.3', shutter: '1/800 s', cam: 'Sony A7C II', rating: 5, fav: true, scene: 7, ar: 1.56, folder: '外拍',
+    caption: '雪线把山分成两半，一半是冬天，一半是春天。', tags: ['雪山', '远景'] },
+  { name: '雨后的石板路.jpg', date: '2026-03-11', fmt: 'JPEG', size: '2.6 MB', dims: '3648 × 2736', mp: '10.0 MP', iso: '400', focal: '35 mm', aperture: 'f/2.8', shutter: '1/100 s', cam: 'Fujifilm X-T5', rating: 3, fav: false, scene: 1, ar: 1.33, folder: '外拍',
+    caption: '雨后的小街，路灯在积水里又亮了一次。', tags: ['街巷', '雨后'] },
+  { name: '林间光束.jpg', date: '2026-03-10', fmt: 'JPEG', size: '3.4 MB', dims: '3840 × 2560', mp: '9.8 MP', iso: '320', focal: '35 mm', aperture: 'f/2.8', shutter: '1/200 s', cam: 'Sony A7C II', rating: 4, fav: false, scene: 3, ar: 1.48, folder: '外拍',
+    caption: '光从树缝里落下来，像一条安静的路。', tags: ['松林', '光束'] },
+  { name: '清晨的湖.jpg', date: '2026-03-09', fmt: 'HEIC', size: '2.1 MB', dims: '3024 × 4032', mp: '12.2 MP', iso: '80', focal: '24 mm', aperture: 'f/1.8', shutter: '1/500 s', cam: 'iPhone 16 Pro', rating: 4, fav: true, scene: 2, ar: 1.20, folder: '外拍',
+    caption: '湖边的清晨，连风都还没有醒。', tags: ['湖水', '清晨'] },
+  { name: '橘子与陶盘.jpg', date: '2026-03-08', fmt: 'JPEG', size: '2.0 MB', dims: '2736 × 3648', mp: '10.0 MP', iso: '500', focal: '56 mm', aperture: 'f/2.2', shutter: '1/100 s', cam: 'Fujifilm X-T5', rating: 0, fav: false, scene: 5, ar: 1.21, folder: '外拍',
+    caption: '桌上的橘子，下午四点的光。', tags: ['静物', '橙'] }
+];
+const FOLDERS = [
+  { id: 'waipai', name: '外拍', depth: 0, direct: 40, subtree: 84, expanded: true, children: [
+      { id: 'jingdu', name: '京都', depth: 1, direct: 28, subtree: 28, children: [] },
+      { id: 'haibian', name: '海边', depth: 1, direct: 16, subtree: 16, children: [] }
+    ] },
+  { id: 'vangogh', name: '梵高', depth: 0, direct: 40, subtree: 40, children: [] },
+  { id: 'paper', name: 'pap.er', depth: 0, direct: 141, subtree: 141, children: [] },
+  { id: 'unnamed', name: '未命名文件夹', depth: 0, direct: 458, subtree: 458, children: [] },
+  { id: 'expansion', name: 'Expansion', depth: 0, direct: 0, subtree: 0, offline: true, children: [] }
+];
+let flatFolderMap = {};
+function flattenFolders(list) { list.forEach(f => { flatFolderMap[f.id] = f; if (f.children) flattenFolders(f.children); }); }
+flattenFolders(FOLDERS);
+
+const INDEX_ROWS = [
+  { name: '外拍', path: '/Users/starinight/Pictures/外拍', status: '正常', statusKind: 'green', detail: '监视中', progress: '40 张 · 缩略图 2.4 MB', time: '2 分钟前', action: '刷新' },
+  { name: '梵高', path: '/Users/starinight/Documents/梵高', status: '正常', statusKind: 'green', detail: '监视中', progress: '40 张 · 缩略图 2.7 MB', time: '2 分钟前', action: '刷新' },
+  { name: 'pap.er', path: '/Users/starinight/Pictures/pap.er', status: '正常', statusKind: 'green', detail: '监视中', progress: '141 张 · 缩略图 5.6 MB', time: '3 分钟前', action: '刷新' },
+  { name: '未命名文件夹', path: '/Users/starinight/Downloads/未命名文件夹', status: '正常', statusKind: 'green', detail: '监视中', progress: '458 张 · 缩略图 17.6 MB', time: '5 分钟前', action: '刷新' },
+  { name: 'Expansion', path: '/Volumes/Expansion', status: '离线 · 未索引', statusKind: 'orange', detail: '磁盘未接入', progress: '未索引 · 0 张', time: '从未', action: '连接磁盘后建立索引', disabled: true }
+];
+
+/* ---------------- State ---------------- */
+const state = {
+  screen: 'library',
+  themeChoice: 'light',
+  view: 'grid',
+  folderId: 'waipai',
+  scope: 'direct',
+  selected: 0,
+  viewerIndex: 0,
+  compareIndex: 1,
+  compareSync: true,
+  captionOn: true,
+  filmOn: true,
+  infoOn: true,
+  inspectorOn: true,
+  zoomPct: 49,
+  zoomPctCompare: 31,
+  query: '',
+  folderExpanded: { waipai: true }
+};
+
+/* ---------------- Utilities ---------------- */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('is-show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('is-show'), 2300);
+}
+function currentFolder() { return flatFolderMap[state.folderId] || FOLDERS[0]; }
+function currentPhoto() { return PHOTOS[state.selected === null ? 0 : state.selected]; }
+
+/* ---------------- Theme ---------------- */
+function updateThemeUI() {
+  const html = document.documentElement;
+  html.dataset.theme = state.themeChoice === 'dark' ? 'dark' : 'light';
+  $$('[data-proto-theme]').forEach(b => b.classList.toggle('is-active', b.dataset.protoTheme === state.themeChoice));
+  $$('[data-theme-choice]').forEach(b => b.classList.toggle('is-active', b.dataset.themeChoice === state.themeChoice));
+}
+function setThemeChoice(choice) {
+  state.themeChoice = choice === 'system' ? 'light' : choice;
+  updateThemeUI();
+  toast(choice === 'system' ? '跟随系统：演示原型按浅色显示' : choice === 'dark' ? '已切换到深色外观' : '已切换到浅色外观');
+}
+function initTheme() {
+  $$('[data-proto-theme]').forEach(b => b.addEventListener('click', () => setThemeChoice(b.dataset.protoTheme)));
+  $$('[data-theme-choice]').forEach(b => b.addEventListener('click', () => setThemeChoice(b.dataset.themeChoice)));
+  // segmented generic controls (wheel behaviour / index tabs)
+  $$('[data-seg-group]').forEach(group => group.addEventListener('click', e => {
+    const btn = e.target.closest('button'); if (!btn) return;
+    group.querySelectorAll('button').forEach(b => b.classList.toggle('is-active', b === btn));
+    if (group.dataset.segGroup === 'wheel') toast('查看器滚轮：' + btn.textContent);
+  }));
+  $$('[data-index-tabs] button').forEach(btn => btn.addEventListener('click', () => {
+    $$('[data-index-tabs] button').forEach(b => b.classList.toggle('is-active', b === btn));
+    toast('索引管理：' + btn.textContent + '页（原型只展示来源列表）');
+  }));
+  updateThemeUI();
+}
+
+/* ---------------- Folder tree ---------------- */
+function renderTree() {
+  const host = $('#folder-tree'); host.innerHTML = '';
+  function treeRow(f) {
+    const wrap = document.createElement('div');
+    const row = document.createElement('div'); row.className = 'tree-row';
+    const hasKids = f.children && f.children.length > 0;
+    const expanded = !!state.folderExpanded[f.id];
+    if (hasKids) {
+      const chev = document.createElement('button');
+      chev.type = 'button'; chev.className = 'tree-chev';
+      chev.setAttribute('aria-expanded', String(expanded));
+      chev.setAttribute('aria-label', (expanded ? '折叠 ' : '展开 ') + f.name + ' 的下级文件夹');
+      chev.title = expanded ? '折叠下级文件夹' : '展开下级文件夹';
+      chev.innerHTML = icon('chevronRight');
+      chev.addEventListener('click', e => {
+        e.stopPropagation();
+        state.folderExpanded[f.id] = !state.folderExpanded[f.id];
+        renderTree();
+        toast((state.folderExpanded[f.id] ? '已展开 ' : '已折叠 ') + '「' + f.name + '」的下级文件夹；当前照片不变');
+      });
+      row.appendChild(chev);
+    } else {
+      const blank = document.createElement('span'); blank.className = 'tree-chev is-blank'; blank.setAttribute('aria-hidden', 'true'); blank.innerHTML = icon('chevronRight'); row.appendChild(blank);
+    }
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sb-item' + (state.folderId === f.id ? ' is-active' : '');
+    btn.setAttribute('aria-current', state.folderId === f.id ? 'page' : 'false');
+    if (f.offline) btn.title = '离线 · 从未建立索引';
+    btn.innerHTML = icon('folder', state.folderId === f.id ? 'ico-blue' : 'ico-muted') + '<span>' + f.name + '</span>' + (f.offline ? '<span class="cnt">离线</span>' : '<span class="cnt">' + f.direct + '</span>');
+    btn.addEventListener('click', () => selectFolder(f.id));
+    row.appendChild(btn); wrap.appendChild(row);
+    if (hasKids && expanded) {
+      const kids = document.createElement('div'); kids.className = 'tree-children';
+      f.children.forEach(c => kids.appendChild(treeRow(c)));
+      wrap.appendChild(kids);
+    }
+    return wrap;
+  }
+  FOLDERS.forEach(f => host.appendChild(treeRow(f)));
+}
+function selectFolder(id) {
+  const f = flatFolderMap[id];
+  if (!f) return;
+  state.folderId = id;
+  // do not change expansion state: clicking the row never expands/collapses children
+  renderTree(); updateFolderUI();
+  toast('选中「' + f.name + '」：仅显示这个文件夹直接包含的 ' + f.direct + ' 张照片');
+}
+function updateFolderUI() {
+  const f = currentFolder();
+  $('#crumb-current').textContent = f.name;
+  const count = state.scope === 'direct' ? f.direct : f.subtree;
+  $('#crumb-count').textContent = count + ' 张';
+  $('#canvas-count').textContent = count + ' 张照片';
+  $('#status-count').textContent = count + ' 张照片';
+  const directBtn = $('[data-scope="direct"]'), subBtn = $('[data-scope="subtree"]');
+  if (directBtn) directBtn.innerHTML = '仅本文件夹 <b>' + f.direct + '</b>';
+  if (subBtn) subBtn.innerHTML = '含子文件夹 <b>' + f.subtree + '</b>';
+  directBtn.classList.toggle('is-active', state.scope === 'direct'); directBtn.setAttribute('aria-pressed', String(state.scope === 'direct'));
+  subBtn.classList.toggle('is-active', state.scope === 'subtree'); subBtn.setAttribute('aria-pressed', String(state.scope === 'subtree'));
+  // The prototype only has one synthetic photo set; header counts still make the scope explicit.
+  const monthTitle = $('#month-title'); if (monthTitle) monthTitle.textContent = f.name === '外拍' ? '2026 年 3 月' : (f.name === '梵高' ? '梵高作品' : f.name);
+}
+
+/* ---------------- Grid ---------------- */
+function renderGrid() {
+  const grid = $('#photo-grid'); grid.innerHTML = '';
+  // keep only cached photos; filtering by search text is real.
+  const q = state.query.trim().toLowerCase();
+  const shown = PHOTOS.map((p, i) => ({ p, i })).filter(x => !q || x.p.name.toLowerCase().includes(q) || x.p.tags.some(t => t.includes(q)));
+  if (!shown.length) {
+    grid.innerHTML = '<div class="grid-empty">没有符合条件的照片。清空搜索再试。</div>';
+    return;
+  }
+  for (const { p, i } of shown) {
+    const card = document.createElement('button');
+    card.type = 'button'; card.className = 'photo-card' + (state.selected === i ? ' is-selected' : '');
+    card.dataset.id = i; card.setAttribute('aria-pressed', String(state.selected === i));
+    card.setAttribute('aria-label', p.name + '，' + p.fmt + '，' + p.size + (state.selected === i ? '，已选中' : ''));
+    card.style.setProperty('--ar', p.ar);
+    card.innerHTML = '<span class="thumb" role="img" aria-label="' + p.name + ' 的预览" style="background-image:' + photoBackground(p.scene, 'card' + i) + '"><span class="select-dot" aria-hidden="true">' + icon('check') + '</span>' + (p.fav ? '<span class="fav-mark" aria-hidden="true">' + icon('heartFill') + '</span>' : '') + '</span><span class="photo-name">' + p.name + '</span><span class="photo-sub">' + p.fmt + ' · ' + p.size + '</span>';
+    card.addEventListener('click', () => selectPhoto(i));
+    card.addEventListener('dblclick', () => { state.viewerIndex = i; state.selected = i; renderAll(); showScreen('viewer'); });
+    grid.appendChild(card);
+  }
+  grid.dataset.view = state.view;
+  $$('[data-view-btn]').forEach(b => { const on = b.dataset.viewBtn === state.view; b.classList.toggle('is-active', on); b.setAttribute('aria-pressed', String(on)); });
+}
+function selectPhoto(i) {
+  state.selected = i;
+  $$('#photo-grid .photo-card').forEach(c => { const on = Number(c.dataset.id) === i; c.classList.toggle('is-selected', on); c.setAttribute('aria-pressed', String(on)); });
+  renderInspector($('#inspector'), i);
+  updateSelectionActions();
+  // keep viewer/compare data in sync if we come back
+  state.viewerIndex = i;
+}
+
+/* ---------------- Inspector ---------------- */
+function renderInspector(host, i) {
+  if (!host) return;
+  if (i === null || i === undefined) {
+    host.innerHTML = '<div class="insp-empty" role="status"><span class="empty-icon">' + icon('image') + '</span><strong>未选择照片</strong><span>点选一张照片，查看它的尺寸、相机、标签与直方图。</span><kbd>↑↓</kbd></div>';
+    return;
+  }
+  const p = PHOTOS[i];
+  const hasExif = p.iso && p.iso !== '—';
+  const exif = hasExif ? '<div class="exif-grid">' +
+    '<div class="exif-cell"><strong>' + p.iso + '</strong><span>ISO</span></div>' +
+    '<div class="exif-cell"><strong>' + p.focal + '</strong><span>焦距</span></div>' +
+    '<div class="exif-cell"><strong>' + p.aperture + '</strong><span>光圈</span></div>' +
+    '<div class="exif-cell"><strong>' + p.shutter + '</strong><span>快门</span></div></div>' :
+    '<div class="exif-empty">无相机 / 曝光信息 · 这张照片只有基本尺寸。</div>';
+  host.innerHTML = '<div class="insp-photo" style="background-image:' + photoBackground(p.scene, 'insp' + i) + '" role="img" aria-label="' + p.name + ' 的预览"></div>' +
+    '<div class="insp-title"><h3>' + p.name + '</h3>' + (p.fav ? '<span class="badge orange">已收藏</span>' : '') + '</div>' +
+    '<div class="insp-date">' + p.date + '</div>' +
+    '<div class="badges"><span class="badge neutral">' + p.fmt + '</span>' + p.tags.map(t => '<span class="badge neutral">' + t + '</span>').join('') + '</div>' +
+    exif +
+    '<dl class="kv-group">' +
+      '<div class="kv-row"><dt>尺寸</dt><dd>' + p.dims + ' · ' + p.mp + '</dd></div>' +
+      '<div class="kv-row"><dt>大小</dt><dd>' + p.size + '</dd></div>' +
+      '<div class="kv-row"><dt>相机</dt><dd>' + p.cam + '</dd></div>' +
+      '<div class="kv-row"><dt>所在文件夹</dt><dd>' + p.folder + '</dd></div>' +
+    '</dl>' +
+    '<div class="hist-card"><h4>RGB 直方图</h4>' + histSvg(i + 2) + '</div>';
+  if (host.id === 'viewer-info') {
+    // smaller preview in the viewer rail
+    // (kept same structure so selection/metadata stay aligned)
+  }
+}
+function updateSelectionActions() {
+  const sel = state.selected;
+  const fav = $('#fav-btn'), edit = $('#edit-btn');
+  if (fav) {
+    const on = sel !== null && PHOTOS[sel].fav;
+    fav.disabled = sel === null; edit.disabled = sel === null;
+    fav.setAttribute('aria-pressed', String(!!on));
+    fav.innerHTML = icon(on ? 'heartFill' : 'heart') + '收藏';
+    fav.classList.toggle('is-active', !!on);
+  }
+  $$('.viewer-top, .viewer-top-right').forEach(top => {
+    // no-op: viewer favorite buttons are refreshed in renderViewer
+  });
+}
+
+/* ---------------- Viewer + compare ---------------- */
+function renderStars() {
+  const host = $('#viewer-stars'); if (!host) return;
+  const p = PHOTOS[state.viewerIndex];
+  host.innerHTML = '';
+  for (let n = 1; n <= 5; n++) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'star-btn' + (n <= p.rating ? ' on' : '');
+    b.setAttribute('aria-label', '评 ' + n + ' 星'); b.setAttribute('aria-pressed', String(n <= p.rating));
+    b.title = n + ' 星'; b.innerHTML = icon(n <= p.rating ? 'starFill' : 'star');
+    b.addEventListener('click', e => { e.stopPropagation(); p.rating = (p.rating === n ? 0 : n); renderStars(); toast('已为「' + p.name + '」评分：' + p.rating + ' 星'); });
+    host.appendChild(b);
+  }
+}
+function renderFilmstrip(host, active) {
+  host.innerHTML = '';
+  PHOTOS.forEach((p, i) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'film-cell' + (i === active ? ' is-active' : '');
+    b.style.backgroundImage = photoBackground(p.scene, 'film' + i);
+    b.setAttribute('aria-label', '第 ' + (i + 1) + ' 张：' + p.name); b.title = p.name;
+    b.addEventListener('click', () => { if (host.id === 'filmstrip-compare') { state.compareIndex = i; renderCompare(); } else { state.viewerIndex = i; state.selected = i; renderViewer(); renderGrid(); } });
+    host.appendChild(b);
+  });
+}
+function renderViewer() {
+  const p = PHOTOS[state.viewerIndex];
+  const photo = $('#viewer-photo'); photo.style.backgroundImage = photoBackground(p.scene, 'hero' + state.viewerIndex); photo.setAttribute('aria-label', p.name + ' 的照片预览');
+  $('#caption-text').textContent = p.caption || '（无说明）';
+  $('#caption-tags').innerHTML = p.tags.map(t => '<span class="badge neutral">' + t + '</span>').join('');
+  renderStars();
+  renderInspector($('#viewer-info'), state.viewerIndex);
+  $('#viewer-status-left').textContent = p.dims + ' · ' + p.size + ' · 第 ' + (state.viewerIndex + 1) + ' / 40 张';
+  renderFilmstrip($('#filmstrip'), state.viewerIndex);
+  $('#caption-bar').hidden = !state.captionOn;
+  $('#filmstrip').hidden = !state.filmOn;
+  $('#viewer-info').hidden = !state.infoOn;
+  $('#viewer').classList.toggle('info-closed', !state.infoOn);
+  $('#viewer-canvas').classList.toggle('zoom-larger', state.zoomPct > 60);
+  $('#zoom-readout').textContent = state.zoomPct + '%';
+  const favBtn = $('#viewer .v-btn[data-action="toggle-favorite"]');
+  if (favBtn) favBtn.classList.toggle('is-active', p.fav);
+  const captionBtn = $('#viewer [data-action="toggle-caption"]'); if (captionBtn) { captionBtn.classList.toggle('is-active', state.captionOn); captionBtn.setAttribute('aria-pressed', String(state.captionOn)); }
+  const filmBtn = $('#viewer [data-action="toggle-film"]'); if (filmBtn) { filmBtn.classList.toggle('is-active', state.filmOn); filmBtn.setAttribute('aria-pressed', String(state.filmOn)); }
+  const infoBtn = $('#viewer [data-action="toggle-info"]'); if (infoBtn) { infoBtn.classList.toggle('is-active', state.infoOn); infoBtn.setAttribute('aria-pressed', String(state.infoOn)); }
+}
+function renderCompare() {
+  const l = PHOTOS[state.viewerIndex], r = PHOTOS[state.compareIndex];
+  $('#compare-left-name').textContent = l.name; $('#compare-right-name').textContent = r.name;
+  $('#compare-left-photo').style.backgroundImage = photoBackground(l.scene, 'cl' + state.viewerIndex);
+  $('#compare-right-photo').style.backgroundImage = photoBackground(r.scene, 'cr' + state.compareIndex);
+  const rows = [
+    ['文件名', l.name, r.name], ['日期', l.date, r.date], ['尺寸', l.dims + ' · ' + l.mp, r.dims + ' · ' + r.mp], ['大小', l.size, r.size], ['相机', l.cam, r.cam], ['ISO', l.iso, r.iso], ['曝光', l.focal + ' · ' + l.aperture + ' · ' + l.shutter, r.focal + ' · ' + r.aperture + ' · ' + r.shutter]
+  ];
+  $('#compare-info').innerHTML = '<div class="compare-heading"><h3>对比信息</h3><span>两张照片，两份事实</span></div>' +
+    '<div class="compare-table-wrap"><table class="compare-table"><thead><tr><th scope="col"></th><th scope="col"><div class="photo-labels"><strong>当前（左）</strong><small>' + l.fmt + '</small></div></th><th scope="col"><div class="photo-labels"><strong>对比（右）</strong><small>' + r.fmt + '</small></div></th></tr></thead><tbody>' +
+    rows.map(([k, a, b]) => '<tr><th scope="row">' + k + '</th><td>' + a + '</td><td>' + b + '</td></tr>').join('') + '</tbody></table></div>' +
+    '<div class="hist-card"><h4>直方图对照</h4>' + histSvg(state.viewerIndex + 2) + '</div>';
+  renderFilmstrip($('#filmstrip-compare'), state.viewerIndex);
+  $('#filmstrip-compare').hidden = !state.filmOn;
+  $('#compare').classList.toggle('info-closed', !state.infoOn);
+  $('#compare-info').hidden = !state.infoOn;
+  $('#compare-status-left').textContent = '当前 ' + l.dims + ' · ' + l.size + '   |   对比 ' + r.dims + ' · ' + r.size + ' · 第 ' + (state.viewerIndex + 1) + ' / 40 张';
+  $('#zoom-readout-compare').textContent = state.zoomPctCompare + '%';
+  const sync = $('#sync-toggle'); sync.setAttribute('aria-checked', String(state.compareSync));
+  $('#compare .v-btn[data-action="toggle-film"]').classList.toggle('is-active', state.filmOn);
+  $('#compare .v-btn[data-action="toggle-info"]').classList.toggle('is-active', state.infoOn);
+}
+
+/* ---------------- Index rows ---------------- */
+function renderIndexRows() {
+  const host = $('#index-rows'); if (!host) return;
+  host.innerHTML = INDEX_ROWS.map(r => {
+    const st = r.statusKind === 'green' ? 'green' : 'orange';
+    return '<div class="index-row">' +
+      '<div class="source-cell"><span class="source-icon">' + icon('folder') + '</span><div class="source-text"><strong>' + r.name + '</strong><span title="' + r.path + '">' + r.path + '</span></div></div>' +
+      '<div class="status-line"><span class="status-dot ' + st + '">' + r.status + '</span><small>' + r.detail + ' · 最近索引 ' + r.time + '</small></div>' +
+      '<div class="progress-cell"><strong>' + r.progress + '</strong><span>' + (r.time === '从未' ? '连接磁盘后可建立索引' : '索引进度已完成') + '</span></div>' +
+      '<div class="action-cell"><button type="button" class="row-action" ' + (r.disabled ? 'disabled title="磁盘未接入"' : '') + ' data-toast="' + (r.disabled ? '接入磁盘后建立索引' : '刷新「' + r.name + '」的索引状态（原型演示）') + '">' + r.action + '</button><button type="button" class="row-more" aria-label="' + r.name + ' 的更多操作" title="更多操作" data-toast="更多操作：重命名、移除、重建…">' + icon('more') + '</button></div>' +
+    '</div>';
+  }).join('');
+}
+
+/* ---------------- Modals / screens ---------------- */
+function renderBackdrops() {
+  $$('.backdrop-tiles').forEach((el, bi) => {
+    el.innerHTML = '';
+    for (let i = 0; i < 24; i++) {
+      const d = document.createElement('div'); d.className = 'bd-tile';
+      d.style.backgroundImage = photoBackground((i * 3 + bi) % 8, 'bd' + bi + '_' + i);
+      el.appendChild(d);
+    }
+  });
+}
+function showScreen(name) {
+  state.screen = name;
+  $$('.screen').forEach(s => s.classList.toggle('is-active', s.dataset.screen === name));
+  $$('.proto-tabs button').forEach(b => b.classList.toggle('is-active', b.dataset.goto === name));
+  try { history.replaceState(null, '', '#' + name); } catch (_) {}
+  if (name === 'library') { renderTree(); updateFolderUI(); renderGrid(); renderInspector($('#inspector'), state.selected); updateSelectionActions(); }
+  if (name === 'viewer') renderViewer();
+  if (name === 'compare') renderCompare();
+  if (name === 'index') renderIndexRows();
+  if (name === 'progress') { const menu = $('#progress-menu'); if (menu) menu.hidden = true; $('#progress-more')?.setAttribute('aria-expanded', 'false'); }
+  if (name === 'settings') { /* theme segs already active via updateThemeUI */ }
+  // scroll app window to top? keep
+}
+
+/* ---------------- Events ---------------- */
+function initEvents() {
+  $$('.proto-tabs button').forEach(b => b.addEventListener('click', () => showScreen(b.dataset.goto)));
+  $$('[data-goto]').forEach(el => el.addEventListener('click', e => { e.preventDefault(); showScreen(el.dataset.goto); }));
+  $('#notes-btn').addEventListener('click', () => {
+    const d = $('#notes-drawer'); const open = !d.classList.contains('is-open');
+    d.classList.toggle('is-open', open); d.setAttribute('aria-hidden', String(!open)); $('#notes-btn').setAttribute('aria-expanded', String(open));
+  });
+  $('#notes-close').addEventListener('click', () => { $('#notes-drawer').classList.remove('is-open'); $('#notes-drawer').setAttribute('aria-hidden', 'true'); $('#notes-btn').setAttribute('aria-expanded', 'false'); });
+
+  // generic toast buttons
+  document.body.addEventListener('click', e => {
+    const t = e.target.closest('[data-toast]');
+    if (t) { toast(t.dataset.toast); if (t.id !== 'progress-more') return; }
+  });
+  // buttons may be dynamically added with data-icon; hydrate them after render
+  document.body.addEventListener('click', e => {
+    const more = e.target.closest('#progress-more');
+    if (more) { const m = $('#progress-menu'); const open = m.hidden; m.hidden = !open; more.setAttribute('aria-expanded', String(open)); }
+    if (!e.target.closest('.more-wrap')) { const m = $('#progress-menu'); if (m && !m.hidden) m.hidden = true; }
+  });
+
+  // sidebar fixed items
+  $$('.sb-fixed').forEach(b => b.addEventListener('click', () => {
+    $$('.sb-fixed').forEach(x => x.classList.toggle('is-active', x === b));
+    if (b.dataset.fixed === 'all') { state.folderId = 'waipai'; renderTree(); updateFolderUI(); }
+    toast(b.textContent.replace(/\d+/g, '').trim() + '（原型演示）');
+  }));
+  // scope switch
+  $$('[data-scope]').forEach(b => b.addEventListener('click', () => {
+    state.scope = b.dataset.scope; updateFolderUI();
+    toast(state.scope === 'direct' ? '仅本文件夹：只显示直属照片' : '含子文件夹：包含下级文件夹的照片（本次会话）');
+  }));
+  // view switch
+  $$('[data-view-btn]').forEach(b => b.addEventListener('click', () => {
+    state.view = b.dataset.viewBtn; $('#photo-grid').dataset.view = state.view;
+    $$('[data-view-btn]').forEach(x => { const on = x.dataset.viewBtn === state.view; x.classList.toggle('is-active', on); x.setAttribute('aria-pressed', String(on)); });
+    toast('视图：' + b.textContent.trim());
+  }));
+  // search
+  $('#search-input').addEventListener('input', e => { state.query = e.target.value; renderGrid(); });
+  // inspector toggle
+  $('#inspector-toggle').addEventListener('click', () => {
+    state.inspectorOn = !state.inspectorOn;
+    $('#library-workspace').classList.toggle('no-inspector', !state.inspectorOn);
+    $('#inspector-toggle').classList.toggle('is-active', state.inspectorOn);
+    $('#inspector-toggle').setAttribute('aria-pressed', String(state.inspectorOn));
+  });
+  // canvas clear selection (click empty area)
+  $('#canvas').addEventListener('click', e => {
+    if (e.target.closest('.photo-card') || e.target.closest('.scope-switch')) return;
+    clearSelection();
+  });
+  function clearSelection() {
+    state.selected = null;
+    $$('#photo-grid .photo-card').forEach(c => { c.classList.remove('is-selected'); c.setAttribute('aria-pressed', 'false'); });
+    renderInspector($('#inspector'), null); updateSelectionActions();
+  }
+  // topbar favourite / edit
+  $('#fav-btn').addEventListener('click', () => { if (state.selected === null) return; const p = PHOTOS[state.selected]; p.fav = !p.fav; updateSelectionActions(); renderGrid(); renderInspector($('#inspector'), state.selected); toast(p.fav ? '已收藏「' + p.name + '」' : '已取消收藏'); });
+  $('#edit-btn').addEventListener('click', () => { if (state.selected === null) return; toast('打开编辑台（原型演示）'); });
+
+  // viewer actions
+  document.addEventListener('click', e => {
+    const actionEl = e.target.closest('[data-action]'); if (!actionEl) return;
+    const screen = actionEl.closest('.screen'); if (!screen || screen.dataset.screen !== 'viewer' && screen.dataset.screen !== 'compare') return;
+    const action = actionEl.dataset.action;
+    if (action === 'close-viewer') { showScreen('library'); }
+    if (action === 'toggle-favorite') { const p = PHOTOS[state.viewerIndex]; p.fav = !p.fav; renderViewer(); renderGrid(); renderInspector($('#inspector'), state.selected); toast(p.fav ? '已收藏' : '已取消收藏'); }
+    if (action === 'toggle-caption' && screen.dataset.screen === 'viewer') { state.captionOn = !state.captionOn; renderViewer(); toast(state.captionOn ? '说明条：显示' : '说明条：隐藏'); }
+    if (action === 'toggle-film') { state.filmOn = !state.filmOn; if (screen.dataset.screen === 'viewer') renderViewer(); else renderCompare(); }
+    if (action === 'toggle-info') { state.infoOn = !state.infoOn; if (screen.dataset.screen === 'viewer') renderViewer(); else renderCompare(); }
+    if (action === 'start-compare') { state.compareIndex = (state.viewerIndex + 1) % PHOTOS.length; showScreen('compare'); }
+  });
+  // zoom buttons (both viewer and compare)
+  document.addEventListener('click', e => {
+    const zb = e.target.closest('[data-zoom]'); if (!zb) return;
+    const isCompare = !!zb.closest('#compare');
+    if (zb.dataset.zoom === 'fit') { state[isCompare ? 'zoomPctCompare' : 'zoomPct'] = isCompare ? 31 : 49; }
+    if (zb.dataset.zoom === 'in') state[isCompare ? 'zoomPctCompare' : 'zoomPct'] = Math.min(400, state[isCompare ? 'zoomPctCompare' : 'zoomPct'] + 10);
+    if (zb.dataset.zoom === 'out') state[isCompare ? 'zoomPctCompare' : 'zoomPct'] = Math.max(5, state[isCompare ? 'zoomPctCompare' : 'zoomPct'] - 10);
+    if (isCompare) renderCompare(); else renderViewer();
+  });
+  $('#sync-toggle').addEventListener('click', () => { state.compareSync = !state.compareSync; renderCompare(); toast(state.compareSync ? '同步缩放：开启' : '同步缩放：关闭'); });
+  // filmstrip built dynamically; its buttons have own listeners (no data-toast)
+  // Keyboard shortcuts (prototype-level)
+  document.addEventListener('keydown', e => {
+    const tag = (e.target && e.target.tagName) || '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (e.key === 'Escape') { if ($('#notes-drawer').classList.contains('is-open')) { $('#notes-close').click(); } else if (state.screen !== 'library') { showScreen('library'); } else if (state.selected !== null) { clearSelection(); } return; }
+    if ((e.metaKey || e.ctrlKey) && e.key === ',') { e.preventDefault(); showScreen('settings'); return; }
+    if (e.key === '?') { e.preventDefault(); showScreen('shortcuts'); return; }
+    if (state.screen === 'viewer' || state.screen === 'compare') {
+      if (e.key === 'Escape') { showScreen('library'); return; }
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { const step = e.key === 'ArrowRight' ? 1 : -1; state.viewerIndex = Math.max(0, Math.min(PHOTOS.length - 1, state.viewerIndex + step)); if (state.screen === 'viewer') { state.selected = state.viewerIndex; renderViewer(); } else renderCompare(); return; }
+      if (e.key.toLowerCase() === 'i' && state.screen === 'viewer') { state.infoOn = !state.infoOn; renderViewer(); return; }
+      if (e.key.toLowerCase() === 'f' && state.screen === 'viewer') { state.filmOn = !state.filmOn; renderViewer(); return; }
+      if (e.key.toLowerCase() === 'c' && state.screen === 'viewer') { state.compareIndex = (state.viewerIndex + 1) % PHOTOS.length; showScreen('compare'); return; }
+      if (e.key === ' ') { e.preventDefault(); toast('切换舞台背景（原型演示）'); return; }
+    }
+    if (state.screen === 'library') {
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); toast('移到废纸篓需要确认；确认后可撤销（方案中）'); }
+      if (/^[0-5]$/.test(e.key) && state.selected !== null) { PHOTOS[state.selected].rating = Number(e.key); renderInspector($('#inspector'), state.selected); toast('已为当前照片评分：' + e.key + ' 星'); }
+      if (e.key.toLowerCase() === 'p' && state.selected !== null) { PHOTOS[state.selected].fav = !PHOTOS[state.selected].fav; renderGrid(); renderInspector($('#inspector'), state.selected); updateSelectionActions(); }
+    }
+  });
+}
+
+/* ---------------- Boot ---------------- */
+function renderAll() {
+  hydrateIcons();
+  renderBackdrops();
+  renderTree();
+  updateFolderUI();
+  renderGrid();
+  renderInspector($('#inspector'), state.selected);
+  updateSelectionActions();
+  renderIndexRows();
+  renderViewer();
+  renderCompare();
+  updateThemeUI();
+}
+function boot() {
+  hydrateIcons();
+  initTheme();
+  initEvents();
+  renderAll();
+  const initial = location.hash.replace(/^#/, '');
+  showScreen(document.querySelector('.screen[data-screen="' + initial + '"]') ? initial : 'library');
+}
+boot();
+</script>
+</body>
+</html>
