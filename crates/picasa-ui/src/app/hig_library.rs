@@ -4,7 +4,8 @@
 //!
 //! ```text
 //! ┌────────────┬──────────────────────────────────────────────────┐
-//! │ 侧栏 236   │ 顶栏 52（侧栏开关 / 面包屑 | 分段视图 | 右侧按钮）│
+//! │ 侧栏 236   │ 顶栏 52（面包屑 | 分段视图 | 右侧按钮）            │
+//! │ （含开关） │                                                  │
 //! │ 图库/时间  ├──────────────────────────────┬───────────────────┤
 //! │ 相册/标签  │ 筛选 chip 条（有筛选时 38）  │ 检查器 280        │
 //! │ 文件夹     │ 照片画布（网格/瀑布/列表）   │ 预览/EXIF/直方图  │
@@ -60,8 +61,8 @@ const CELL_STEP: f32 = 2.0;
 /// 与查看器顶栏的 `TB_PAD` 保持同一安全边界，避免压住关闭/最小化/最大化按钮。
 const WINDOW_CONTROLS_CLEARANCE: f32 = if cfg!(target_os = "macos") { 80.0 } else { 0.0 };
 
-/// 顶栏左端起始留白。侧栏显示时顶栏本来就从侧栏右边开始（红绿灯覆在侧栏留白上）；
-/// 侧栏隐藏时顶栏铺满全窗，必须再让开原生交通灯。
+/// 顶栏左端（面包屑 / 标题）起始留白。侧栏显示时顶栏本来就从侧栏右边开始
+/// （红绿灯覆在侧栏顶部留白上）；侧栏隐藏时顶栏铺满全窗，必须再让开原生交通灯。
 fn toolbar_left_pad(sidebar_visible: bool) -> f32 {
     14.0 + if sidebar_visible { 0.0 } else { WINDOW_CONTROLS_CLEARANCE }
 }
@@ -554,6 +555,15 @@ fn sb_group_header_collapsible(
     resp.clicked()
 }
 
+/// 侧栏开关按钮的矩形：放在侧栏顶部 52px 留白的右端（垂直居中）。
+/// 靠右是为了避开 macOS 原生红绿灯（它们占左侧 x≈14..74）。
+fn sidebar_toggle_rect(full: Rect) -> Rect {
+    Rect::from_min_size(
+        pos2(full.right() - 16.0 - 28.0, full.top() + (52.0 - 28.0) * 0.5),
+        vec2(28.0, 28.0),
+    )
+}
+
 /// 侧栏主体；返回本帧产生的动作（外部统一 apply）。
 fn sidebar(
     app: &mut OpenPicasaApp,
@@ -573,6 +583,14 @@ fn sidebar(
         ],
         sepline(pal),
     );
+    // 侧栏开关（从顶栏搬到侧栏）：点击后收起本栏；侧栏隐藏时按钮也一起隐藏，
+    // 可从顶栏「⋯」菜单里的「显示侧边栏」重新打开。
+    let toggle_rect = sidebar_toggle_rect(full);
+    let toggle_resp = hig::icon_button(ui, pal, toggle_rect, Icon::SidebarToggle, false, true);
+    let toggle_resp = hig::hover_tip(&toggle_resp, "隐藏侧边栏");
+    if toggle_resp.clicked() {
+        app.sidebar_visible = false;
+    }
     // 顶部 52 留给原生红绿灯
     let top = full.top() + 52.0;
     painter.text(
@@ -995,7 +1013,8 @@ fn sidebar(
 }
 
 // =====================================================================
-// 顶栏（52px）：侧栏开关 / 面包屑 ｜ 分段视图 ｜ 收藏 · 编辑 · 幻灯片 · 添加文件夹 · 搜索 · 筛选 · 检查器 · 更多
+// 顶栏（52px）：面包屑 ｜ 分段视图 ｜ 收藏 · 编辑 · 幻灯片 · 添加文件夹 · 搜索 · 筛选 · 检查器 · 更多
+// 侧栏开关已搬进侧栏顶部（见 `sidebar_toggle_rect`）；侧栏隐藏后用「⋯」菜单恢复。
 // =====================================================================
 
 fn filter_is_active(app: &OpenPicasaApp) -> bool {
@@ -1070,19 +1089,8 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
             };
             let seg_w = hig::segmented_width(&painter, &seg_items, 12.0);
 
-            // ---------- 左侧：侧栏开关 ----------
-            let sb_rect = Rect::from_min_size(
-                pos2(rect.left() + toolbar_left_pad(app.sidebar_visible), cy - 14.0),
-                vec2(28.0, 28.0),
-            );
-            let sb_resp = hig::icon_button(ui, pal, sb_rect, Icon::SidebarToggle, false, true);
-            let sb_resp = hig::hover_tip(&sb_resp, "显示或隐藏侧边栏");
-            if sb_resp.clicked() {
-                app.sidebar_visible = !app.sidebar_visible;
-            }
-
-            // ---------- 面包屑 ----------
-            let crumb_left = sb_rect.right() + 8.0;
+            // ---------- 左侧：面包屑 / 标题（侧栏开关已搬进侧栏，这里从原按钮的位置开始） ----------
+            let crumb_left = rect.left() + toolbar_left_pad(app.sidebar_visible);
             let crumb_right = (right_left - 10.0 - seg_w - 8.0).max(crumb_left + 24.0);
             let f_link = hig::regular(13.0);
             let f_title = hig::semibold(15.0);
@@ -3677,6 +3685,12 @@ fn menus(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) {
             let mut rows = vec![
                 MenuRow::new("索引管理…").shortcut("来源/维护"),
                 MenuRow::new("偏好设置…").shortcut("⌘,"),
+                // 侧栏开关搬进侧栏后，侧栏隐藏时按钮也一起不见了——这里留一个恢复入口。
+                MenuRow::new(if app.sidebar_visible {
+                    "隐藏侧边栏"
+                } else {
+                    "显示侧边栏"
+                }),
                 MenuRow::new("包含子文件夹")
                     .shortcut("⌘⇧R")
                     .sep()
@@ -3686,7 +3700,7 @@ fn menus(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) {
                     .shortcut(format!("v{}", env!("CARGO_PKG_VERSION"))),
             ];
             if !app.lib.recurse_available() {
-                rows[2].enabled = false;
+                rows[3].enabled = false;
             }
             (210.0, rows)
         }
@@ -3730,8 +3744,9 @@ fn menus(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) {
                     app.index_mgr.open_at(&app.mgmt);
                 }
                 1 => app.settings_open = true,
-                2 => app.toggle_recurse(),
-                3 => {
+                2 => app.sidebar_visible = !app.sidebar_visible,
+                3 => app.toggle_recurse(),
+                4 => {
                     let idx = app.lib.current.or_else(|| {
                         app.lib.selection.iter().next().and_then(|id| {
                             app.lib.photos.iter().position(|p| p.id == *id)
@@ -3741,7 +3756,7 @@ fn menus(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) {
                         app.open_viewer(idx);
                     }
                 }
-                4 => {
+                5 => {
                     app.lib.toast = Some((
                         crate::copy_text::about_text(env!("CARGO_PKG_VERSION")),
                         7.0,
@@ -3761,18 +3776,43 @@ fn menus(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) {
 mod m8_library_fix_tests {
     use super::*;
 
-    /// 回归（运行反馈）：侧栏隐藏时顶栏铺满全窗，侧栏开关压在 macOS 红绿灯上。
-    /// 红绿灯横向约占 x=14..74，侧栏开关必须从 x>=94 开始；侧栏显示时顶栏
-    /// 本来就在侧栏右侧，不额外缩进，避免 236px 侧栏 ＋ 80px 空白浪费标题空间。
+    /// 回归（运行反馈 / 布局调整）：侧栏隐藏时顶栏铺满全窗，面包屑 / 标题
+    /// 左缘必须让开 macOS 红绿灯。红绿灯横向约占 x=14..74，所以从 x>=94 开始；
+    /// 侧栏显示时顶栏本来就在侧栏右侧，不额外缩进，避免浪费标题空间。
     #[test]
-    fn topbar_sidebar_toggle_clears_macos_window_controls() {
+    fn topbar_crumb_clears_macos_window_controls_when_sidebar_hidden() {
         assert_eq!(toolbar_left_pad(true), 14.0);
         let hidden = toolbar_left_pad(false);
         if cfg!(target_os = "macos") {
-            assert!(hidden >= 94.0, "侧栏开关左缘 {hidden} 压到 macOS 红绿灯");
+            assert!(hidden >= 94.0, "顶栏面包屑左缘 {hidden} 压到 macOS 红绿灯");
         } else {
             assert_eq!(hidden, 14.0, "非 macOS 没有内嵌红绿灯，不应留额外空白");
         }
+    }
+
+    /// 用户要求：把顶栏最左侧的侧栏开关搬进侧栏（顶部右端，避开 macOS 红绿灯）；
+    /// 原位置让给旁边的面包屑 / 文件目录。侧栏隐藏后按钮也跟着隐藏，
+    /// 所以「⋯」菜单里必须有「显示侧边栏」恢复入口。
+    #[test]
+    fn sidebar_toggle_lives_in_sidebar_and_menu_can_restore_it() {
+        let src = include_str!("hig_library.rs");
+        let code = &src[..src.find("#[cfg(test)]").unwrap()];
+        let sb = &code[code.find("fn sidebar(").unwrap()..code.find("fn filter_is_active(").unwrap()];
+        assert!(sb.contains("Icon::SidebarToggle"), "侧栏开关必须画在侧栏里");
+        assert_eq!(
+            code.matches("Icon::SidebarToggle").count(),
+            1,
+            "顶栏不应再画侧栏开关（全文件只留侧栏这一处）"
+        );
+        assert!(sb.contains("app.sidebar_visible = false;"), "点侧栏里的开关应隐藏侧栏");
+        assert!(code.contains("\"显示侧边栏\""), "侧栏隐藏后必须有恢复入口");
+        assert!(code.contains("app.sidebar_visible = !app.sidebar_visible,"), "菜单项应切换侧栏可见性");
+        // 侧栏里的开关不能压住 macOS 红绿灯（x≈14..74），并且落在侧栏内。
+        let full = Rect::from_min_size(pos2(0.0, 0.0), vec2(SIDEBAR_W, 800.0));
+        let r = sidebar_toggle_rect(full);
+        assert!(r.left() >= 74.0 + 12.0, "侧栏开关压到 macOS 红绿灯：{r:?}");
+        assert!(r.right() <= SIDEBAR_W - 16.0 + 0.01, "开关超出侧栏右缘：{r:?}");
+        assert!(r.top() >= 0.0 && r.bottom() <= 52.0, "开关应在侧栏顶部 52px 留白内：{r:?}");
     }
 
     /// 回归（运行反馈）：点顶栏「⋯」的那一帧不能把刚打开的弹层当成「点了外面」关掉。
