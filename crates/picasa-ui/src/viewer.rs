@@ -526,6 +526,10 @@ pub struct Viewer {
     pub compare_tex: Option<(i64, TextureHandle, Vec2)>,
     /// 已排队等待的比较图 photo_id（防重复排队）。
     pub compare_requested: Option<i64>,
+    /// 比较对象（右侧图）的 EXIF 摘要：m9 对比信息表用。
+    pub compare_exif: picasa_imaging::ExifSummary,
+    /// 比较对象（右侧图）的直方图：m9 对比信息「直方图 · 右」用。
+    pub compare_histogram: Option<picasa_imaging::Histogram>,
     /// M6 P1 S8：比较时右图是否跟着左图缩放/平移。
     ///
     /// 用户裁决（2026-11-29）「默认锁上」；解锁只在本次会话内保留，
@@ -645,6 +649,8 @@ impl Viewer {
             compare: false,
             compare_tex: None,
             compare_requested: None,
+            compare_exif: Default::default(),
+            compare_histogram: None,
             compare_sync: true,
             compare_rel: 1.0,
             compare_pan: Vec2::ZERO,
@@ -720,6 +726,8 @@ impl Viewer {
         self.histogram = None;
         self.compare_tex = None;
         self.compare_requested = None;
+        self.compare_exif = Default::default();
+        self.compare_histogram = None;
         // 换页后右图恢复到适屏；否则上一张的放大倍数会带到下一张。
         self.compare_rel = 1.0;
         self.compare_pan = Vec2::ZERO;
@@ -1346,21 +1354,23 @@ pub fn show(
                 stage_ink_soft(bg),
             );
         }
-        // 窗格角标：当前 / 对比
+        // m9：窗格上方的「● 当前（左） 文件名」/「● 对比（右） 文件名」标签。
         if chrome_visible {
-            compare_badge(
+            compare_label(
                 &painter,
-                pane.left_top() + vec2(10.0, 10.0),
-                "当前",
+                pane.left_top() + vec2(16.0, 14.0),
+                "当前（左）",
                 row,
                 right_ink,
+                theme.selected,
             );
             if let Some(next) = photos.get(viewer.index + 1) {
-                compare_badge(
+                compare_label(
                     &painter,
-                    right.left_top() + vec2(10.0, 10.0),
-                    "对比",
+                    right.left_top() + vec2(16.0, 14.0),
+                    "对比（右）",
                     next,
+                    right_ink,
                     right_ink,
                 );
             }
@@ -1378,51 +1388,63 @@ pub fn show(
             ],
             Stroke::new(1.0, seam),
         );
-        // M6 P1 S8：中缝圆心的同步锁（34 px）。上锁 = accent 实心，
-        // 解锁 = 半透明描边，点一下互相切换。
+        // m9：中缝的「⇄ 同步缩放」胶囊开关（替换旧的圆形同步锁）。
         if chrome_visible {
-            let lock_c = pos2(lay.canvas.center().x, lay.canvas.top() + 24.0);
-            let lock_r = 17.0;
-            let lock_rect = Rect::from_center_size(lock_c, Vec2::splat(lock_r * 2.0));
-            let lock_resp = ui.interact(lock_rect, ui.scope_id().with("cmp-sync"), Sense::click());
-            if lock_resp.clicked() {
+            let on = viewer.compare_sync;
+            let pal = crate::hig::Pal::new(theme);
+            let font = crate::hig::medium(11.5);
+            let tw = painter
+                .layout_no_wrap("同步缩放".to_string(), font.clone(), theme.text_primary)
+                .size()
+                .x;
+            let pw = 12.0 + 14.0 + 6.0 + tw + 8.0 + 30.0 + 10.0;
+            let ph = 30.0_f32;
+            let pc = lay.canvas.center();
+            let pill = Rect::from_center_size(pc, vec2(pw, ph));
+            let resp = ui.interact(pill, ui.scope_id().with("cmp-sync"), Sense::click());
+            let hov = resp.hovered();
+            painter.rect_filled(pill, ph / 2.0, pal.bg_elevated());
+            painter.rect_stroke(
+                pill,
+                ph / 2.0,
+                Stroke::new(1.0, if hov { pal.line() } else { pal.line_soft() }),
+                egui::StrokeKind::Inside,
+            );
+            let ink = if on {
+                theme.accent_ink
+            } else {
+                theme.text_secondary
+            };
+            let mut ix = pill.left() + 12.0;
+            let cy = pc.y;
+            let a = Stroke::new(1.5, ink);
+            // ⇄ 双箭头（图标库没有换向图标，自绘）
+            painter.line_segment([pos2(ix, cy - 2.5), pos2(ix + 11.0, cy - 2.5)], a);
+            painter.line_segment([pos2(ix + 11.0, cy - 2.5), pos2(ix + 8.0, cy - 5.0)], a);
+            painter.line_segment([pos2(ix + 11.0, cy - 2.5), pos2(ix + 8.0, cy + 0.0)], a);
+            painter.line_segment([pos2(ix, cy + 2.5), pos2(ix + 11.0, cy + 2.5)], a);
+            painter.line_segment([pos2(ix, cy + 2.5), pos2(ix + 3.0, cy + 0.0)], a);
+            painter.line_segment([pos2(ix, cy + 2.5), pos2(ix + 3.0, cy + 5.0)], a);
+            ix += 14.0 + 6.0;
+            painter.text(pos2(ix, cy), Align2::LEFT_CENTER, "同步缩放", font, ink);
+            ix += tw + 8.0;
+            // 开关 30×17
+            let sw = Rect::from_min_size(pos2(ix, cy - 8.5), vec2(30.0, 17.0));
+            if on {
+                painter.rect_filled(sw, 8.5, theme.selected);
+                painter.circle_filled(pos2(sw.right() - 8.5, cy), 6.5, Color32::WHITE);
+            } else {
+                painter.rect_filled(sw, 8.5, pal.fill());
+                painter.circle_filled(pos2(sw.left() + 8.5, cy), 6.5, Color32::WHITE);
+            }
+            if resp.clicked() {
                 // 解锁这一下先继承主图视野，再由 app 层翻 `compare_sync`。
                 if viewer.compare_sync {
                     viewer.unlock_compare(fit);
                 }
                 action = Some(ViewerAction::ToggleCompareSync);
             }
-            let on = viewer.compare_sync;
-            if on {
-                painter.circle_filled(lock_c, lock_r, theme.selected);
-            } else {
-                painter.circle_filled(lock_c, lock_r, Color32::from_black_alpha(120));
-                painter.circle_stroke(
-                    lock_c,
-                    lock_r,
-                    Stroke::new(1.0, Color32::from_white_alpha(150)),
-                );
-            }
-            // 锁形自绘：锁体（圆角方）+ 锁梁（半圆）。图标库里没有 Lock。
-            let body = Rect::from_center_size(lock_c + vec2(0.0, 2.5), vec2(11.0, 8.5));
-            let ink = if on {
-                if theme.dark { theme.accent_ink } else { Color32::WHITE }
-            } else {
-                Color32::from_white_alpha(220)
-            };
-            painter.rect_filled(body, 2.0, ink);
-            let arc_c = lock_c + vec2(0.0, -3.0);
-            let arc_r = 4.0;
-            let mut pts = Vec::new();
-            for i in 0..=12 {
-                let a = std::f32::consts::PI * (i as f32 / 12.0);
-                pts.push(pos2(
-                    arc_c.x - arc_r * a.cos(),
-                    arc_c.y - arc_r * a.sin() - 1.5,
-                ));
-            }
-            painter.add(egui::Shape::line(pts, Stroke::new(1.6, ink)));
-            lock_resp.clone().on_hover_text(if on {
+            resp.on_hover_text(if on {
                 "右图跟随左图缩放/平移（点击改为各自缩放）"
             } else {
                 "右图各自缩放：滚轮放大、拖动平移（点击改回跟随）"
@@ -1537,7 +1559,13 @@ pub fn show(
        crate::hig_viewer::statusbar(&painter, &lay, viewer, theme, row, photos.len());
        crate::hig_viewer::zoom_pill(&painter, ui, &lay, viewer, theme, &mut action);
         if let Some(panel) = lay.info_panel {
-           crate::hig_viewer::info_panel(&painter, ui, panel, viewer, theme, row);
+            if compare_active
+                && let Some(next) = photos.get(viewer.index + 1)
+            {
+                crate::hig_viewer::compare_info_panel(&painter, ui, panel, viewer, theme, row, next);
+            } else {
+                crate::hig_viewer::info_panel(&painter, ui, panel, viewer, theme, row);
+            }
         }
     }
 
@@ -2744,25 +2772,33 @@ pub fn compare_rect(rel: f32, pan: Vec2, right: Rect, csize: Vec2) -> Rect {
     Rect::from_center_size(right.center() + pan, csize * czoom)
 }
 
-fn compare_badge(
+/// m9 对比窗格标签：`● 当前（左） 文件名`（圆点 + 角色 + 文件名）。
+fn compare_label(
     painter: &egui::Painter,
     at: egui::Pos2,
     kind: &str,
     row: &PhotoRow,
     ink: Color32,
+    dot: Color32,
 ) {
-    let text = format!("{kind} · {}", display_title(row));
-    let galley =
-        painter.layout_no_wrap(text, FontId::new(10.5, egui::FontFamily::Proportional), ink);
-    let rect = Rect::from_min_size(at, galley.size() + vec2(14.0, 6.0));
-    // 浅色舞台上用浅底深字，深色舞台沿用深底浅字。
-    let bg = if is_bright(ink) {
-        Color32::from_black_alpha(110)
-    } else {
-        Color32::from_white_alpha(215)
-    };
-    painter.rect_filled(rect, 4.0, bg);
-    painter.galley(rect.min + vec2(7.0, 3.0), galley, ink);
+    let cy = at.y + 7.0;
+    painter.circle_filled(pos2(at.x + 4.0, cy), 3.5, dot);
+    let mut x = at.x + 13.0;
+    let g1 = painter.layout_no_wrap(
+        kind.to_string(),
+        FontId::new(11.0, egui::FontFamily::Proportional),
+        ink,
+    );
+    let w1 = g1.size().x;
+    painter.galley(pos2(x, at.y), g1, ink);
+    x += w1 + 8.0;
+    let soft = ink.gamma_multiply(0.62);
+    let g2 = painter.layout_no_wrap(
+        display_title(row),
+        FontId::new(11.0, egui::FontFamily::Proportional),
+        soft,
+    );
+    painter.galley(pos2(x, at.y + 0.5), g2, soft);
 }
 
 /// `object-fit: cover` 的 UV 子矩形：保持图片比例、按目标框**裁切**而不是内缩。

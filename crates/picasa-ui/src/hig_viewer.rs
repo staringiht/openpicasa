@@ -857,6 +857,239 @@ pub fn info_panel(
         });
 }
 
+/// m9 对比信息：字段表（当前（左）/ 对比（右）两列，差异行高亮）+ 左右直方图。
+pub fn compare_info_panel(
+    painter: &Painter,
+    ui: &mut Ui,
+    panel: Rect,
+    viewer: &Viewer,
+    theme: &Theme,
+    left: &PhotoRow,
+    right: &PhotoRow,
+) {
+    let pal = hig::Pal::new(theme);
+    painter.rect_filled(panel, 0.0, pal.bg_secondary());
+    painter.line_segment(
+        [panel.left_top(), panel.left_bottom()],
+        Stroke::new(1.0, wt(theme, 26)),
+    );
+
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(panel)
+            .layout(egui::Layout::top_down(egui::Align::LEFT)),
+    );
+    child.set_clip_rect(panel);
+
+    egui::ScrollArea::vertical()
+        .id_salt("hig-compare-info")
+        .auto_shrink([false, false])
+        .show(&mut child, |ui| {
+            let base = ui.max_rect().left_top();
+            let x = base.x + 18.0;
+            let w = (ui.available_width() - 36.0).max(60.0);
+            let mut y = base.y + 16.0;
+            let gap = 12.0_f32;
+            let painter = ui.painter().clone();
+
+            // ---- 头：对比信息 / 两张照片，两份事实 ----
+            painter.text(
+                pos2(x, y),
+                Align2::LEFT_TOP,
+                "对比信息",
+                hig::semibold(13.0),
+                pal.label(),
+            );
+            painter.text(
+                pos2(x + w, y + 2.0),
+                Align2::RIGHT_TOP,
+                "两张照片，两份事实",
+                hig::regular(10.5),
+                pal.text2(),
+            );
+            y += 20.0 + gap;
+
+            // ---- 字段表 ----
+            let le = &viewer.exif;
+            let re = &viewer.compare_exif;
+            let opt = |v: &Option<String>| v.clone().filter(|s| !s.trim().is_empty());
+            let expo = |e: &picasa_imaging::ExifSummary| -> String {
+                let mut parts: Vec<String> = Vec::new();
+                if let Some(v) = opt(&e.focal_length) {
+                    parts.push(v);
+                }
+                if let Some(v) = opt(&e.f_number) {
+                    parts.push(v);
+                }
+                if let Some(v) = opt(&e.exposure_time) {
+                    parts.push(v);
+                }
+                parts.join(" · ")
+            };
+            let cam = |e: &picasa_imaging::ExifSummary| -> String {
+                opt(&e.model).or_else(|| opt(&e.make)).unwrap_or_default()
+            };
+            let rows: [(&str, String, String); 7] = [
+                ("文件名", left.name.clone(), right.name.clone()),
+                (
+                    "日期",
+                    hig_library::date_short(left.eff_taken_at),
+                    hig_library::date_short(right.eff_taken_at),
+                ),
+                (
+                    "尺寸",
+                    hig_library::dims_text(left),
+                    hig_library::dims_text(right),
+                ),
+                (
+                    "大小",
+                    crate::list::human_size(left.size_bytes),
+                    crate::list::human_size(right.size_bytes),
+                ),
+                ("相机", cam(le), cam(re)),
+                (
+                    "ISO",
+                    opt(&le.iso).unwrap_or_default(),
+                    opt(&re.iso).unwrap_or_default(),
+                ),
+                ("曝光", expo(le), expo(re)),
+            ];
+
+            let col0 = 54.0_f32;
+            let colw = ((w - col0) / 2.0).max(40.0);
+            let head_h = 40.0_f32;
+            let head = Rect::from_min_size(pos2(x, y), vec2(w, head_h));
+            painter.rect_filled(
+                head,
+                egui::CornerRadius {
+                    nw: 12,
+                    ne: 12,
+                    sw: 0,
+                    se: 0,
+                },
+                pal.raised(),
+            );
+            painter.text(
+                pos2(x + 10.0, y + head_h / 2.0),
+                Align2::LEFT_CENTER,
+                "字段",
+                hig::regular(10.5),
+                pal.text2(),
+            );
+            for (i, (lab, fmt_row)) in [("当前（左）", left), ("对比（右）", right)]
+                .iter()
+                .enumerate()
+            {
+                let cx = x + col0 + i as f32 * colw + 6.0;
+                painter.text(
+                    pos2(cx, y + 7.0),
+                    Align2::LEFT_TOP,
+                    *lab,
+                    hig::medium(11.0),
+                    pal.label(),
+                );
+                painter.text(
+                    pos2(cx, y + 23.0),
+                    Align2::LEFT_TOP,
+                    hig_library::format_label(fmt_row.format),
+                    hig::regular(9.5),
+                    pal.text2(),
+                );
+            }
+            let card_top = y;
+            y += head_h;
+
+            for (i, (lab, l, r)) in rows.iter().enumerate() {
+                let diff = l != r;
+                let vcolor = if diff { theme.accent_ink } else { pal.label() };
+                let ltext = if l.trim().is_empty() { "—".to_string() } else { l.clone() };
+                let rtext = if r.trim().is_empty() { "—".to_string() } else { r.clone() };
+                let lg = painter.layout(ltext, hig::medium(11.0), vcolor, colw - 10.0);
+                let rg = painter.layout(rtext, hig::medium(11.0), vcolor, colw - 10.0);
+                let rh = lg.size().y.max(rg.size().y).max(16.0) + 14.0;
+                let rowrect = Rect::from_min_size(pos2(x, y), vec2(w, rh));
+                if diff {
+                    painter.rect_filled(rowrect, 0.0, theme.accent_soft);
+                }
+                painter.text(
+                    pos2(x + 10.0, y + rh / 2.0),
+                    Align2::LEFT_CENTER,
+                    *lab,
+                    hig::regular(11.0),
+                    pal.text2(),
+                );
+                painter.galley(pos2(x + col0 + 6.0, y + 7.0), lg, vcolor);
+                painter.galley(pos2(x + col0 + colw + 6.0, y + 7.0), rg, vcolor);
+                if i + 1 < rows.len() {
+                    painter.line_segment(
+                        [pos2(x, y + rh), pos2(x + w, y + rh)],
+                        Stroke::new(1.0, pal.line_soft()),
+                    );
+                }
+                y += rh;
+            }
+            let card = Rect::from_min_max(pos2(x, card_top), pos2(x + w, y));
+            painter.rect_stroke(
+                card,
+                12.0,
+                Stroke::new(1.0, pal.line_soft()),
+                egui::StrokeKind::Inside,
+            );
+            y += gap;
+
+            // ---- 直方图 · 左 / 直方图 · 右 ----
+            {
+                let hw = ((w - 10.0) / 2.0).max(40.0);
+                let hh = 78.0_f32;
+                for (i, (lab, hist)) in [
+                    ("直方图 · 左", viewer.histogram.as_ref()),
+                    ("直方图 · 右", viewer.compare_histogram.as_ref()),
+                ]
+                .iter()
+                .enumerate()
+                {
+                    let card = Rect::from_min_size(
+                        pos2(x + i as f32 * (hw + 10.0), y),
+                        vec2(hw, hh),
+                    );
+                    painter.rect_filled(card, 10.0, pal.raised());
+                    painter.rect_stroke(
+                        card,
+                        10.0,
+                        Stroke::new(1.0, pal.line_soft()),
+                        egui::StrokeKind::Inside,
+                    );
+                    painter.text(
+                        pos2(card.left() + 10.0, card.top() + 8.0),
+                        Align2::LEFT_TOP,
+                        *lab,
+                        hig::semibold(10.0),
+                        pal.text2(),
+                    );
+                    let plot = Rect::from_min_size(
+                        pos2(card.left() + 10.0, card.top() + 26.0),
+                        vec2(hw - 20.0, 44.0),
+                    );
+                    match hist {
+                        Some(h) => histo(&painter, plot, h),
+                        None => {
+                            painter.text(
+                                plot.center(),
+                                Align2::CENTER_CENTER,
+                                "暂无直方图",
+                                hig::regular(10.0),
+                                pal.text3(),
+                            );
+                        }
+                    }
+                }
+                y += hh + gap;
+            }
+
+            ui.allocate_space(vec2(w, (y - base.y) + 16.0));
+        });
+}
+
 /// 相机型号（model 优先，其次 make；空 → —）。
 fn exif_camera(viewer: &Viewer) -> String {
     viewer

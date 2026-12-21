@@ -3576,6 +3576,14 @@ impl OpenPicasaApp {
                             );
                             v.compare_tex =
                                 Some((photo_id, tex, vec2(size[0] as f32, size[1] as f32)));
+                            // m9 对比信息：右图直方图（与主图同一算法，无预计算时现场算）。
+                            v.compare_histogram = Some(match hist {
+                                Some(h) => h,
+                                None => {
+                                    let hs = picasa_imaging::resize_to_fit(&img, 512);
+                                    picasa_imaging::histogram(&hs)
+                                }
+                            });
                         }
                         continue;
                     }
@@ -5626,8 +5634,22 @@ impl OpenPicasaApp {
                 .map(|row| row.id);
             id.and_then(|id| self.exif_for(id))
         };
+        // m9 对比信息：右侧比较对象的 EXIF（短锁读索引库）。
+        let compare_exif = self
+            .viewer
+            .as_ref()
+            .filter(|v| v.compare && v.compare_available(self.lib.photos.len()))
+            .and_then(|v| self.lib.photos.get(v.index + 1))
+            .map(|r| (r.id, self.exif_for(r.id)))
+            .unwrap_or((0, None));
         let viewer_direct = self.lib.direct_root.is_some();
         if let Some(v) = self.viewer.as_mut() {
+            if v.compare && v.compare_available(self.lib.photos.len())
+                && let Some(next) = self.lib.photos.get(v.index + 1)
+            {
+                let (summary, _) = viewer::exif_view(next, compare_exif.1.as_ref());
+                v.compare_exif = summary;
+            }
             if let Some(row) = self.lib.photos.get(v.index) {
                 viewer::ensure_loaded(v, row, &self.service, viewer_exif.as_ref(), viewer_direct);
                 // 并排比较（M4 #11 / M5-VW-10）：只在**真的存在下一张**时排队右侧图。
