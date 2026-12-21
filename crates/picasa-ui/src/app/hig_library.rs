@@ -184,7 +184,7 @@ pub(crate) fn show(app: &mut OpenPicasaApp, ui: &mut egui::Ui) {
     }
     let narrow = ui.available_width() < 920.0;
 
-    // ① 左栏（毛玻璃）
+    // ① 左栏（毛玻璃）：底色与顶栏对调（用户要求）——用原顶栏的 glass_bg
     if app.sidebar_visible {
         let mut actions: Vec<crate::sidebar::SidebarAction> = Vec::new();
         egui::Panel::left("hig-sidebar-panel")
@@ -193,7 +193,7 @@ pub(crate) fn show(app: &mut OpenPicasaApp, ui: &mut egui::Ui) {
             .show_separator_line(false)
             .frame(
                 egui::Frame::new()
-                    .fill(pal.glass_sidebar())
+                    .fill(pal.glass_bg())
                     .inner_margin(egui::Margin::ZERO),
             )
             .show(ui, |ui| {
@@ -1047,7 +1047,8 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
         .show_separator_line(false)
         .frame(
             egui::Frame::new()
-                .fill(pal.glass_bg())
+                // 与侧栏底色对调（用户要求）：顶栏改用原侧栏的 glass_sidebar
+                .fill(pal.glass_sidebar())
                 .inner_margin(egui::Margin::ZERO),
         )
         .show(ui, |ui| {
@@ -3831,6 +3832,26 @@ mod m8_library_fix_tests {
         assert!(!f.contains("blue_tint"), "active 不应再用蓝色 Tinted");
         assert!(!f.contains("pal.blue()"), "active 图标不应再用蓝色");
         assert!(f.contains("active || hovered"), "active 应与 hover 同用主文字色");
+    }
+
+    /// 用户要求：topbar 与 sidebar 的底色对调——顶栏用原侧栏的 glass_sidebar，
+    /// 侧栏用原顶栏的 glass_bg（其它面板不受影响）。
+    #[test]
+    fn topbar_and_sidebar_background_tokens_are_swapped() {
+        let src = include_str!("hig_library.rs");
+        let code = &src[..src.find("#[cfg(test)]").unwrap()];
+        let panel_block = |needle: &str| {
+            let start = code.find(needle).expect("panel 必须存在");
+            let rest = &code[start..];
+            let end = rest.find(".show(ui,").expect("panel 应有 .show(ui,");
+            &rest[..end]
+        };
+        let sidebar = panel_block("egui::Panel::left(\"hig-sidebar-panel\")");
+        assert!(sidebar.contains(".fill(pal.glass_bg())"), "侧栏应改用原顶栏的 glass_bg");
+        assert!(!sidebar.contains("glass_sidebar()"), "侧栏不应再用 glass_sidebar");
+        let topbar = panel_block("egui::Panel::top(\"hig-toolbar-panel\")");
+        assert!(topbar.contains(".fill(pal.glass_sidebar())"), "顶栏应改用原侧栏的 glass_sidebar");
+        assert!(!topbar.contains("glass_bg()"), "顶栏不应再用 glass_bg");
     }
 
     /// 回归（运行反馈）：点顶栏「⋯」的那一帧不能把刚打开的弹层当成「点了外面」关掉。
