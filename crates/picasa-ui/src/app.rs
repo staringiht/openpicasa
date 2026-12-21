@@ -7455,9 +7455,11 @@ impl OpenPicasaApp {
             }
         }
 
-        // ---- M2 索引进度：右下角弹框 + 进度面板（都是浮层，不参与布局、不抢焦点）----
-        let mut action = self.progress.show_toast(&ctx, &self.theme);
-        if action.is_none() {
+        // ---- 索引进度面板（浮层，不参与布局、不抢焦点）----
+        // 右下角的「正在建立缩略图索引」自动弹框已按用户要求去掉：
+        // 索引进度只在侧栏胶囊与索引管理页里体现，不再自动弹出浮层。
+        let mut action = None;
+        {
             // m9 F9：空闲态「照片已就绪」要张数与最近更新时间——与索引管理页同源
             // （MgmtSnapshot），面板开着时按 MGMT_REFRESH_MS 节流刷新，不在 UI 线程做重查询。
             if self.progress.panel_open()

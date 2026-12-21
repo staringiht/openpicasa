@@ -5398,16 +5398,13 @@ mod m5r6_tests {
 
     // ---- AC-IDX-FLOAT / IDX-A-FLOAT
 
-    /// `AC-IDX-FLOAT`：浮层阈值是命名常量 1.5 s / 收起 1.0 s，
-    /// 标题固定「正在建立缩略图索引」，且条上不印 ETA。
+    /// 用户要求：右下角「正在建立缩略图索引」自动弹框已去掉；
+    /// 索引进度只在侧栏胶囊与索引管理页里体现，且浮层文案不许印 ETA。
     #[test]
-    fn ac_idx_float_thresholds_and_title_are_fixed() {
-        use crate::index_progress::{APPEAR_AFTER, HIDE_AFTER};
-        assert_eq!(APPEAR_AFTER, 1.5);
-        assert_eq!(HIDE_AFTER, 1.0);
+    fn idx_float_toast_is_removed_and_no_eta_in_progress_ui() {
         let src = include_str!("index_progress.rs");
-        assert!(src.contains("正在建立缩略图索引"));
-        assert!(src.contains("关闭（索引会继续）"), "× 关闭后索引继续");
+        assert!(!src.contains("正在建立缩略图索引"), "右下角自动弹框已移除");
+        assert!(!src.contains("show_toast"), "不再绘制右下角弹框");
         // 运行时拼出禁用词，避免用例自己成为「源码里出现该词」的证据。
         let banned = [
             "剩余".to_string() + "时间",
@@ -5729,8 +5726,9 @@ mod m5r6_tests {
         }
         // 状态仍在：左侧只读文案。
         assert!(prod.contains("running_status_text"));
-        // 浮层仍在：右下角 >1.5 s。
-        assert!(include_str!("index_progress.rs").contains("APPEAR_AFTER"));
+        // 右下角自动弹框已去掉；进度改由侧栏胶囊呈现。
+        assert!(include_str!("index_progress.rs").contains("sidebar_pill_visible"));
+        assert!(!include_str!("index_progress.rs").contains("show_toast"));
     }
 
     // ---- IDX-A-DEAD
@@ -5819,8 +5817,8 @@ mod m5r6_tests {
         snap.compute_badge(1, 0);
         assert_eq!(snap.badge, 1);
         assert!(!snap.badge_tooltip().iter().any(|t| t.contains("监视")));
-        // ③ 短任务不弹浮层；失败时不自动收。
-        assert!(progress.contains("APPEAR_AFTER: f64 = 1.5"));
+        // ③ 右下角自动弹框已去掉（短任务/长任务都不再弹浮层）。
+        assert!(!progress.contains("show_toast"));
         assert!(progress.contains("has_failures()"));
         // ④ 两套暂停：面板全局 vs 任务页逐任务。
         assert!(progress.contains("ProgressAction::PauseIndex"));

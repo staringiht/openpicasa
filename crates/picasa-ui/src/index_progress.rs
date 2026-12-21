@@ -1,22 +1,21 @@
-//! 索引进度的三块可见界面（M2 A 线）：**右下角弹框 / 进度面板 / 状态栏入口**。
+//! 索引进度的可见界面（M2 A 线）：**进度面板 / 侧栏进度胶囊**。
 //!
-//! 需求见 `docs/04` §1（弹框）、§2（入口与面板）、§3（状态与一致性）。
+//! 需求见 `docs/04` §2（入口与面板）、§3（状态与一致性）。
+//! 右下角的自动弹框（`AC-IDX-FLOAT`）已按用户要求移除：索引进度只在侧栏胶囊
+//! 与索引管理页里体现，不再自动弹出浮层。
 //!
 //! ## 三条不能走样的规则（写在这里，防止后来者"优化"掉）
 //!
-//! 1. **数字只有一份**：三块界面都从同一个 [`IndexSnapshot`] 读，汇总与单文件夹
+//! 1. **数字只有一份**：面板与侧栏胶囊都从同一个 [`IndexSnapshot`] 读，汇总与单文件夹
 //!    只是同一个快照的不同切片。任何"自己订阅事件累加计数"的写法都会制造差 1 的 P0 缺陷。
-//! 2. **阈值是命名常量**（[`APPEAR_AFTER`] / [`LONG_TASK`] / [`HIDE_AFTER`]），
-//!    不许散落成魔法数字，也不许为了"测试好看"去改（`04` §1.4，P-05）。
-//! 3. **关闭记忆只在内存**：`closed` 是一个 `HashSet<批次号>`，进程退出即清空，
+//! 2. **刷新节流是命名常量**（[`POLL_INTERVAL`]），不许散落成魔法数字。
+//! 3. **关闭记忆只在内存**：`pill_dismissed` 只在内存，进程退出即清空，
 //!    **绝不落盘**——写进 Preferences 只会制造下次启动的脏状态（`04` §1.2.1，P-02）。
 //!
 //! ## 没有 ETA
 //!
 //! 全文件不出现"剩余时间"。没有稳定吞吐模型时给 ETA 等于给用户一个必然落空的承诺
 //! （`04` §1.3 明令禁止）。
-
-use std::collections::HashSet;
 
 use eframe::egui::{
     self, Align, Align2, Color32, Context, FontId, Layout, Rect, RichText, Sense, Stroke,
@@ -27,17 +26,8 @@ use picasa_core::{IndexBoard, IndexSnapshot, IndexState, index::now_secs};
 use crate::icons::{self, Icon};
 use crate::theme::{Metrics, Theme};
 
-/// 任务总耗时 < 1.5 s：**完全不出现**（连骨架都不画，`04` §1.4）
-pub const APPEAR_AFTER: f64 = 1.5;
-/// > 3 s 的任务不得提前收起（>3 s 常驻至完成）
-pub const LONG_TASK: f64 = 3.0;
-/// 出现后完成，1 s 内收起
-pub const HIDE_AFTER: f64 = 1.0;
 /// 进度快照刷新上限 4 次/秒（`04` §3.4）
 pub const POLL_INTERVAL: f64 = 0.25;
-
-/// 弹框宽度（浮层不参与栅格布局，所以是个定值）
-const TOAST_W: f32 = 300.0;
 
 /// 面板/弹框里产生的动作，交回 `app` 执行（这里不碰 Library，保持纯绘制）。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,19 +116,6 @@ pub struct IndexProgressUi {
     rev: u64,
     next_poll: f64,
 
-    /// 已观察到的最新批次号
-    batch_seen: u64,
-    /// 计划出现时刻（`None` = 本批次不打算出现）
-    appear_at: Option<f64>,
-    /// 弹框是否已显示
-    shown: bool,
-    /// 收起为一行摘要
-    minimized: bool,
-    /// 用户主动关闭过的批次（**只在内存**）
-    closed: HashSet<u64>,
-    /// 自动收起时刻
-    hide_at: Option<f64>,
-
     panel_open: bool,
     /// 面板里展开失败明细的文件夹路径
     failures_open: Option<String>,
@@ -146,9 +123,6 @@ pub struct IndexProgressUi {
     show_completed: bool,
     /// 面板底部「更多操作」⋯ 菜单是否展开（m9 F10：删除索引收进这里）
     more_open: bool,
-
-    /// 调试/验收用：本会话出现过的批次数（不做历史任务列表，只用于判定"第 N 批"）
-    batches: u64,
 
     /// 侧栏 footer 的进度胶囊是否被用户点 × 关闭（只在内存，不落盘）
     pill_dismissed: bool,
@@ -168,17 +142,10 @@ impl IndexProgressUi {
             snapshot: IndexSnapshot::default(),
             rev: u64::MAX,
             next_poll: 0.0,
-            batch_seen: 0,
-            appear_at: None,
-            shown: false,
-            minimized: false,
-            closed: HashSet::new(),
-            hide_at: None,
             panel_open: false,
             failures_open: None,
             show_completed: false,
             more_open: false,
-            batches: 0,
             pill_dismissed: false,
             pill_active_prev: false,
         }
@@ -227,7 +194,7 @@ impl IndexProgressUi {
             self.snapshot = board.snapshot();
             self.next_poll = now + POLL_INTERVAL;
         }
-        self.advance(now);
+        self.advance_pill();
     }
 
     /// 立即同步最新快照（绕过 250 ms 节流，用于点击索引管理按钮后的同帧反馈）。
@@ -238,226 +205,14 @@ impl IndexProgressUi {
         }
     }
 
-    /// 弹框出现/收起的状态机（`04` §1.4，P-05）。
-    fn advance(&mut self, now: f64) {
-        // 侧栏进度胶囊：关闭后一直隐藏；当索引从空闲/暂停进入「活跃进行中」
-        // （新开一批或点继续）时重新弹出。运行中关闭不会立刻又弹回来。
+    /// 侧栏进度胶囊的显隐状态机：关闭后一直隐藏；当索引从空闲/暂停进入「活跃进行中」
+    /// （新开一批或点继续）时重新弹出。运行中关闭不会立刻又弹回来。
+    fn advance_pill(&mut self) {
         let active = Self::actively_indexing(&self.snapshot);
         if active && !self.pill_active_prev {
             self.pill_dismissed = false;
         }
         self.pill_active_prev = active;
-
-        let batch = self.snapshot.batch;
-        if batch != self.batch_seen {
-            self.batch_seen = batch;
-            self.batches = self.batches.saturating_add(1);
-            self.minimized = false;
-            self.hide_at = None;
-            // 新批次必弹（除非这个批次已经被关闭过——批次号唯一，等价于"不会"）
-            self.appear_at = if self.closed.contains(&batch) {
-                None
-            } else {
-                Some(now + APPEAR_AFTER)
-            };
-        }
-
-        if !self.shown {
-            if let Some(at) = self.appear_at
-                && now >= at
-            {
-                if self.snapshot.running() {
-                    self.shown = true;
-                } else {
-                    // 任务在阈值时刻之前就结束了 → 连骨架都不画（<1.5 s 不出现）
-                    self.appear_at = None;
-                }
-            }
-        } else if !self.snapshot.running() {
-            // 结束：有失败/不可访问 → 保持显示（降级为异常摘要），否则 1 s 内收起
-            if self.snapshot.has_failures()
-                || self.snapshot.has_unreachable()
-                || self.snapshot.paused()
-            {
-                self.hide_at = None;
-            } else if self.hide_at.is_none() {
-                self.hide_at = Some(now + HIDE_AFTER);
-            }
-        } else {
-            // 还在跑：任何"到点收起"都必须撤销（>3 s 不得提前收起）
-            self.hide_at = None;
-        }
-
-        if let Some(at) = self.hide_at
-            && now >= at
-        {
-            self.shown = false;
-            self.hide_at = None;
-        }
-    }
-
-    /// 右下角弹框。返回用户动作（关闭/收起/详情/重试）。
-    pub fn show_toast(&mut self, ctx: &Context, theme: &Theme) -> Option<ProgressAction> {
-        if !self.shown || self.closed.contains(&self.snapshot.batch) {
-            return None;
-        }
-        let mut minimize = false;
-        let mut close = false;
-        let mut open_panel = false;
-        let snap = self.snapshot.clone();
-        let time = ctx.input(|i| i.time);
-
-        egui::Area::new(egui::Id::unique("index-toast"))
-            .anchor(
-                Align2::RIGHT_BOTTOM,
-                vec2(-12.0, -(Metrics::STATUS_H + 12.0)),
-            )
-            .order(egui::Order::Foreground)
-            .interactable(true)
-            .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(theme.overlay_bg)
-                    .stroke(Stroke::new(1.0, theme.hairline))
-                    .corner_radius(theme.radius_btn + 2.0)
-                    .inner_margin(egui::Margin::symmetric(12, 9))
-                    .show(ui, |ui| {
-                        ui.set_width(TOAST_W - 20.0);
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new("正在建立缩略图索引")
-                                    .size(12.0)
-                                    .color(theme.text_primary)
-                                    .strong(),
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui
-                                    .add(
-                                        egui::Button::new(RichText::new("×").size(12.0))
-                                            .frame(false),
-                                    )
-                                    .on_hover_text("关闭（索引会继续）")
-                                    .clicked()
-                                {
-                                    close = true;
-                                }
-                                if ui
-                                    .add(
-                                        egui::Button::new(RichText::new("收起").size(11.0))
-                                            .frame(false),
-                                    )
-                                    .clicked()
-                                {
-                                    minimize = true;
-                                }
-                            });
-                        });
-
-                        if self.minimized {
-                            // 一行摘要：阶段 + 数字，仍可点开
-                            let (_, found, _) = snap.totals();
-                            let done: u64 = snap.tasks.iter().map(|t| t.processed()).sum();
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{} · {done} / {found}",
-                                        snap.stage_label()
-                                    ))
-                                    .size(11.0)
-                                    .color(crate::hig::Pal::new(theme).text2()),
-                                );
-                                if ui
-                                    .add(
-                                        egui::Button::new(RichText::new("展开").size(11.0))
-                                            .frame(false),
-                                    )
-                                    .clicked()
-                                {
-                                    minimize = false;
-                                }
-                            });
-                            return;
-                        }
-
-                        ui.add_space(2.0);
-                        let folder = snap
-                            .current_folder()
-                            .map(|t| t.name.clone())
-                            .unwrap_or_else(|| "—".into());
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(ellipsize(&folder, 16))
-                                    .size(11.0)
-                                    .color(theme.text_primary),
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if let Some(label) = snap.batch_label() {
-                                    ui.label(
-                                        RichText::new(label).size(10.0).color(crate::hig::Pal::new(theme).text2()),
-                                    );
-                                }
-                                ui.label(
-                                    RichText::new(snap.stage_label())
-                                        .size(10.5)
-                                        .color(crate::hig::Pal::new(theme).text2()),
-                                );
-                            });
-                        });
-
-                        ui.add_space(3.0);
-                        progress_bar(ui, snap.percent.map(|p| p as f32 / 100.0), theme, time);
-                        ui.add_space(2.0);
-
-                        let (_, found, failed) = snap.totals();
-                        let done: u64 = snap.tasks.iter().map(|t| t.processed()).sum();
-                        let mut line = if snap.percent.is_some() {
-                            format!("已处理 {done} / 已发现 {found}")
-                        } else {
-                            format!("已发现 {found} 张")
-                        };
-                        if failed > 0 {
-                            line.push_str(&format!(" · 失败 {failed} 项"));
-                        }
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(line).size(10.5).color(crate::hig::Pal::new(theme).text2()));
-                            if ui
-                                .with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    ui.add(
-                                        egui::Button::new(
-                                            RichText::new("详情").size(11.0).color(theme.progress),
-                                        )
-                                        .frame(false),
-                                    )
-                                })
-                                .inner
-                                .clicked()
-                            {
-                                open_panel = true;
-                            }
-                        });
-
-                        if snap.has_failures() || snap.has_unreachable() {
-                            let msg = if snap.has_unreachable() {
-                                "有目录不可访问，请检查外接盘或权限".to_string()
-                            } else {
-                                format!("部分失败 {failed} 项，索引未完全成功")
-                            };
-                            ui.label(RichText::new(msg).size(10.5).color(theme.warn));
-                        }
-                    });
-            });
-
-        if close {
-            self.shown = false;
-            self.closed.insert(self.snapshot.batch);
-            self.hide_at = None;
-        }
-        if minimize {
-            self.minimized = !self.minimized;
-        }
-        if open_panel {
-            self.panel_open = true;
-        }
-        None
     }
 
     /// 进度面板（浮层，不是模态对话框；打开时仍可滚动栅格）。
@@ -979,21 +734,6 @@ fn pill_button_ui(ui: &mut Ui, pal: &crate::hig::Pal, label: &str, kind: crate::
     crate::hig::pill_button(ui, pal, rect, label, None, kind, true).clicked()
 }
 
-fn card_button(ui: &mut Ui, theme: &Theme, label: &str, primary: bool) -> bool {
-    let (fill, fg) = if primary {
-        (theme.selected, Color32::WHITE)
-    } else {
-        (theme.chip_bg, theme.text_primary)
-    };
-    ui.add(
-        egui::Button::new(RichText::new(label).size(11.5).color(fg))
-            .fill(fill)
-            .corner_radius(egui::CornerRadius::same(8))
-            .min_size(egui::vec2(0.0, 30.0)),
-    )
-    .clicked()
-}
-
 fn progress_bar(ui: &mut Ui, frac: Option<f32>, theme: &Theme, time: f64) {
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(w, 6.0), Sense::hover());
@@ -1202,7 +942,6 @@ mod tests {
 
     fn ui_with_snapshot(snap: IndexSnapshot) -> IndexProgressUi {
         let mut ui = IndexProgressUi::new();
-        ui.batch_seen = snap.batch;
         ui.snapshot = snap;
         ui
     }
@@ -1229,82 +968,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn fast_task_never_appears() {
-        let b = IndexBoard::new();
-        b.begin_batch(&["/p/a".into()]);
-        b.mark_scanning("/p/a");
-        b.freeze_denominator("/p/a", 2, 0);
-        b.note_thumb_ok("/p/a");
-        b.note_thumb_ok("/p/a");
-        b.finish("/p/a");
-        let mut ui = ui_with_snapshot(b.snapshot());
-        ui.appear_at = Some(1.5);
-        ui.advance(1.6);
-        assert!(!ui.shown, "< 1.5 s 完成的任务不得出现");
-        assert!(ui.appear_at.is_none());
-    }
-
-    #[test]
-    fn long_task_appears_after_threshold_and_hides_within_1s() {
-        let b = running_board();
-        let mut ui = ui_with_snapshot(b.snapshot());
-        ui.appear_at = Some(1.5);
-        ui.advance(1.0);
-        assert!(!ui.shown, "到达阈值前不得出现（不允许先出现再消失）");
-        ui.advance(1.6);
-        assert!(ui.shown, "超过阈值且仍在跑 → 出现");
-
-        // 完成 → 1 s 内收起
-        for _ in 0..10 {
-            b.note_thumb_ok("/p/a");
-        }
-        b.finish("/p/a");
-        ui.snapshot = b.snapshot();
-        ui.advance(5.0);
-        assert!(ui.shown, "刚完成的一瞬间还在（等 1 s）");
-        ui.advance(6.1);
-        assert!(!ui.shown, "完成后 1 s 内收起");
-    }
-
-    #[test]
-    fn failures_keep_toast_on_screen() {
-        let b = running_board();
-        b.note_thumb_failed(
-            "/p/a",
-            FailureItem {
-                photo_id: 1,
-                name: "bad.jpg".into(),
-                reason: "解码失败".into(),
-            },
-        );
-        b.finish("/p/a");
-        let mut ui = ui_with_snapshot(b.snapshot());
-        ui.shown = true;
-        ui.advance(100.0);
-        assert!(ui.shown, "有失败项时弹框不得自动收起");
-        assert!(ui.hide_at.is_none());
-    }
-
-    #[test]
-    fn close_memory_is_per_batch() {
-        let b = running_board();
-        let mut ui = ui_with_snapshot(b.snapshot());
-        ui.shown = true;
-        ui.closed.insert(b.snapshot().batch);
-        ui.shown = false;
-        // 同批次再推进：不会自己回来
-        ui.advance(10.0);
-        assert!(!ui.shown);
-
-        // 新批次（重试）：必弹
-        b.begin_retry("/p/a", 10, 9, 1);
-        ui.snapshot = b.snapshot();
-        ui.advance(11.0);
-        ui.advance(13.0);
-        assert!(ui.appear_at.is_some(), "新批次要重新排出现");
-    }
-
     /// 用户要求：侧栏索引进度胶囊要能关闭；索引进行时自动再弹出。
     #[test]
     fn sidebar_pill_dismissible_and_reappears_when_indexing_starts_or_resumes() {
@@ -1312,46 +975,46 @@ mod tests {
         let mut ui = IndexProgressUi::new();
         // 空闲（索引已完成）：默认可见；关闭后保持隐藏
         ui.snapshot = b.snapshot();
-        ui.advance(1.0);
+        ui.advance_pill();
         assert!(ui.sidebar_pill_visible());
         ui.dismiss_sidebar_pill();
-        ui.advance(2.0);
+        ui.advance_pill();
         assert!(!ui.sidebar_pill_visible(), "关闭后在空闲期保持隐藏");
 
         // 开始索引：自动重新弹出
         b.begin_batch(&["/p/a".into()]);
         b.mark_scanning("/p/a");
         ui.snapshot = b.snapshot();
-        ui.advance(3.0);
+        ui.advance_pill();
         assert!(ui.sidebar_pill_visible(), "索引进行时自动再弹出");
 
         // 进行中再次关闭：本次运行期间保持隐藏（不会下一帧又冒出来）
         ui.dismiss_sidebar_pill();
-        ui.advance(4.0);
+        ui.advance_pill();
         assert!(!ui.sidebar_pill_visible());
 
         // 暂停中保持隐藏；点「继续」恢复活跃后重新弹出
         b.pause_all("用户暂停");
         ui.snapshot = b.snapshot();
-        ui.advance(5.0);
+        ui.advance_pill();
         assert!(!ui.sidebar_pill_visible());
         b.resume_all();
         ui.snapshot = b.snapshot();
-        ui.advance(6.0);
+        ui.advance_pill();
         assert!(ui.sidebar_pill_visible(), "继续索引后再次弹出");
 
         // 完成后仍显示；关闭后直到新的一批开始才再出现
         b.finish("/p/a");
         ui.snapshot = b.snapshot();
-        ui.advance(7.0);
+        ui.advance_pill();
         assert!(ui.sidebar_pill_visible(), "刚完成时仍显示（索引已完成）");
         ui.dismiss_sidebar_pill();
-        ui.advance(8.0);
+        ui.advance_pill();
         assert!(!ui.sidebar_pill_visible(), "关闭已完成胶囊后保持隐藏");
         b.begin_batch(&["/p/c".into()]);
         b.mark_scanning("/p/c");
         ui.snapshot = b.snapshot();
-        ui.advance(9.0);
+        ui.advance_pill();
         assert!(ui.sidebar_pill_visible(), "新的一批开始再次弹出");
     }
 
@@ -1401,98 +1064,6 @@ mod tests {
 
     // ------------------------------------------------------------ M5-R6 门禁
 
-    /// `AC-IDX-FLOAT`：<1.5 s 结束不出浮层；>1.5 s 仍在跑才出现。
-    #[test]
-    fn ac_idx_float_only_appears_after_one_and_a_half_seconds() {
-        assert_eq!(APPEAR_AFTER, 1.5, "阈值是命名常量，不许为了测试好看去改");
-
-        // 快任务：0.4 s 就结束了，连骨架都不画。
-        let b = IndexBoard::new();
-        b.begin_batch(&["/p/a".into()]);
-        b.mark_scanning("/p/a");
-        b.freeze_denominator("/p/a", 1, 0);
-        b.note_thumb_ok("/p/a");
-        b.finish("/p/a");
-        let mut ui = ui_with_snapshot(b.snapshot());
-        ui.appear_at = Some(1.5);
-        ui.advance(1.4);
-        assert!(!ui.shown, "1.4 s 时还没到阈值");
-        ui.advance(1.6);
-        assert!(!ui.shown, "任务已在阈值前结束 → 永不出浮层");
-
-        // 慢任务：一直跑到 2 s，浮层出现。
-        let b = running_board();
-        let mut ui = ui_with_snapshot(b.snapshot());
-        ui.appear_at = Some(APPEAR_AFTER);
-        ui.advance(APPEAR_AFTER + 0.1);
-        assert!(ui.shown, ">1.5 s 仍在跑 → 出现");
-    }
-
-    /// `AC-IDX-FLOAT`：有失败 / 不可访问 / **系统暂停**时浮层不自动收起。
-    #[test]
-    fn ac_idx_float_stays_open_on_failure_unreachable_or_system_pause() {
-        // ① 失败
-        let b = running_board();
-        b.note_thumb_failed(
-            "/p/a",
-            FailureItem {
-                photo_id: 1,
-                name: "bad.jpg".into(),
-                reason: "解码失败".into(),
-            },
-        );
-        b.finish("/p/a");
-        let mut ui = ui_with_snapshot(b.snapshot());
-        ui.shown = true;
-        ui.advance(100.0);
-        assert!(ui.shown, "有失败项时不得自动收起");
-        assert!(ui.hide_at.is_none());
-
-        // ② 系统暂停（没结束，但已暂停）
-        let b = running_board();
-        b.pause_all_system("系统休眠");
-        let mut ui = ui_with_snapshot(b.snapshot());
-        ui.shown = true;
-        ui.advance(100.0);
-        assert!(ui.shown, "系统暂停时不得自动收起");
-
-        // ③ 不可访问
-        let b = IndexBoard::new();
-        b.begin_batch(&["/p/a".into()]);
-        b.mark_scanning("/p/a");
-        b.mark_unreachable("/p/a", "盘拔了");
-        let mut ui = ui_with_snapshot(b.snapshot());
-        ui.shown = true;
-        ui.advance(100.0);
-        assert!(ui.shown, "不可访问时不得自动收起");
-    }
-
-    /// `AC-IDX-FLOAT`：正常结束 1 s 内收起；点 × 后本批次不再弹且索引继续。
-    #[test]
-    fn ac_idx_float_hides_within_one_second_and_close_is_per_batch() {
-        assert_eq!(HIDE_AFTER, 1.0);
-        let b = running_board();
-        let mut ui = ui_with_snapshot(b.snapshot());
-        ui.shown = true;
-        for _ in 0..10 {
-            b.note_thumb_ok("/p/a");
-        }
-        b.finish("/p/a");
-        ui.snapshot = b.snapshot();
-        ui.advance(5.0);
-        assert!(ui.shown, "刚完成的一瞬间还在（等 1 s）");
-        ui.advance(6.1);
-        assert!(!ui.shown, "完成后 1 s 内收起");
-
-        // × 关闭：本批次不再弹（索引继续——关闭只记内存里的批次号）。
-        let batch = b.snapshot().batch;
-        ui.closed.insert(batch);
-        ui.shown = false;
-        ui.advance(100.0);
-        assert!(!ui.shown, "× 之后同批次不再弹出");
-        assert!(ui.closed.contains(&batch), "关闭记忆按批次");
-    }
-
     /// `show_panel` 的函数体（两套暂停的边界只看这里）。
     fn panel_fn_body(src: &str) -> &str {
         let start = src.find("pub fn show_panel(").expect("show_panel");
@@ -1509,24 +1080,6 @@ mod tests {
                 !t.starts_with("//") && !t.starts_with("///") && !t.starts_with('*')
             })
             .collect()
-    }
-
-    /// `AC-IDX-FLOAT` / `IDX-A-FLOAT`：浮层标题固定、宽度约 300、条上不印 ETA。
-    #[test]
-    fn ac_idx_float_title_and_width_are_fixed_and_have_no_eta() {
-        let src = include_str!("index_progress.rs");
-        assert!(src.contains("正在建立缩略图索引"), "标题固定，不随阶段改");
-        assert!(src.contains("TOAST_W: f32 = 300.0"), "宽约 300");
-        // 运行时拼出禁用词，避免用例自己成为「源码里出现该词」的证据。
-        let banned = ["剩余".to_string() + "时间", "预计".to_string() + "完成"];
-        for line in code_lines(src) {
-            if line.contains("banned") {
-                continue;
-            }
-            for b in &banned {
-                assert!(!line.contains(b.as_str()), "浮层不许出现 {b}：{line}");
-            }
-        }
     }
 
     /// `AC-IDX-FLOAT` / `IDX-A-PROG`：面板标题「索引进度」、不可缩放、默认宽 440，
