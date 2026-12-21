@@ -93,7 +93,7 @@ impl Capture {
             _ => None,
         };
         let progress = std::env::var("OPENPICASA_SCREENSHOT_PROGRESS")
-            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .map(|v| v == "1" || v == "menu" || v.eq_ignore_ascii_case("true"))
             .unwrap_or(false);
         let select = std::env::var("OPENPICASA_SCREENSHOT_SELECT")
             .ok()

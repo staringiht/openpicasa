@@ -92,7 +92,8 @@ pub fn collect_ex(ctx: &Context, in_viewer: bool, input_focus_prev: bool) -> Vec
             if cmd && i.key_pressed(Key::D) {
                 out.push(KeyAction::SelectNone);
             }
-            if cmd && i.key_pressed(Key::I) {
+            // m9 F19：⌘I 归还 macOS「显示简介」，反选改为 ⇧⌘I（Photoshop / Bridge 约定）。
+            if cmd && shift && i.key_pressed(Key::I) {
                 out.push(KeyAction::Invert);
             }
             if i.key_pressed(Key::Home) {
@@ -101,7 +102,8 @@ pub fn collect_ex(ctx: &Context, in_viewer: bool, input_focus_prev: bool) -> Vec
             if i.key_pressed(Key::End) {
                 out.push(KeyAction::ToEnd);
             }
-            if cmd && i.key_pressed(Key::H) {
+            // m9 F19：⌘H 归还 macOS「隐藏应用」，送到照片托盘改为 ⌥⌘T。
+            if cmd && i.modifiers.alt && i.key_pressed(Key::T) {
                 out.push(KeyAction::ToTray);
             }
             // ---- 视图 ----
@@ -210,13 +212,15 @@ pub fn collect_ex(ctx: &Context, in_viewer: bool, input_focus_prev: bool) -> Vec
             if i.key_pressed(Key::Space) {
                 out.push(KeyAction::ToggleBackground);
             }
-            if i.key_pressed(Key::I) {
+            // 单键自定义快捷键不占用带 ⌘ / ⌥ 的组合（m9 F19：⌘I 归还系统）。
+            let plain = !cmd && !i.modifiers.alt;
+            if plain && i.key_pressed(Key::I) {
                 out.push(KeyAction::ToggleInfo);
             }
-            if i.key_pressed(Key::F) {
+            if plain && i.key_pressed(Key::F) {
                 out.push(KeyAction::ToggleFilmstrip);
             }
-            if i.key_pressed(Key::Tab) {
+            if plain && i.key_pressed(Key::Tab) {
                 out.push(KeyAction::ToggleCleanMode);
             }
             if cmd && i.key_pressed(Key::Enter) {
@@ -240,7 +244,10 @@ pub fn collect_ex(ctx: &Context, in_viewer: bool, input_focus_prev: bool) -> Vec
     out
 }
 
-/// M7.2 P2-8：只读快捷键速查表弹窗（按 `?` 切换，`Esc` 关闭）。
+/// M7.2 P2-8 / m9 F19：只读快捷键速查表弹窗（按 `?` 切换，`Esc` 关闭）。
+///
+/// 版式对拍 m9 `.shortcuts-sheet`：780 宽、28/24 内边距、两列四组、行底发丝线、
+/// 底部蓝色 callout（平台快捷键让路说明）与脚注。表里的键位就是真实键位。
 pub fn show_help_modal(ctx: &Context, theme: &crate::theme::Theme, open: &mut bool) {
     use eframe::egui::{self, Align2, RichText, Stroke};
     if !*open {
@@ -251,7 +258,8 @@ pub fn show_help_modal(ctx: &Context, theme: &crate::theme::Theme, open: &mut bo
         return;
     }
     let screen = ctx.content_rect();
-    let max_w = (screen.width() - 48.0).clamp(320.0, 680.0);
+    let pal = crate::hig::Pal::new(theme);
+    let max_w = (screen.width() - 40.0).clamp(320.0, 780.0);
     egui::Area::new(egui::Id::unique("m72-shortcuts-scrim"))
         .order(egui::Order::Middle)
         .fixed_pos(screen.min)
@@ -270,97 +278,245 @@ pub fn show_help_modal(ctx: &Context, theme: &crate::theme::Theme, open: &mut bo
     .fill(theme.menu_bg)
     .stroke(Stroke::new(1.0, theme.hairline))
     .corner_radius(theme.radius_card)
-    .inner_margin(egui::Margin::same(24));
+    .inner_margin(egui::Margin::symmetric(28, 24));
     let mut window_open = *open;
-    egui::Window::new("快捷键速查")
+    let sheet_w = 780.0_f32.min(max_w);
+    let content_w = sheet_w - 56.0;
+    egui::Window::new("键盘快捷键")
         .id(egui::Id::unique("m72-shortcuts-help"))
         .title_bar(false)
         .frame(frame)
         .collapsible(false)
         .resizable(false)
-        .default_width(640.0_f32.min(max_w))
+        .default_width(sheet_w)
         .max_width(max_w)
         .anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ctx, |ui| {
+            ui.set_width(content_w);
+            // ---- sheet-head：标题 21px + 副标题 12px + 圆形关闭按钮 ----
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.label(
-                        RichText::new("快捷键速查")
-                            .size(15.0)
+                        RichText::new("键盘快捷键")
+                            .size(21.0)
                             .strong()
-                            .color(theme.text_primary),
+                            .color(pal.label()),
                     );
+                    ui.add_space(3.0);
                     ui.label(
-                        RichText::new("全局按 ? 切换，按 Esc 关闭。")
-                            .size(11.5)
-                            .color(theme.text_secondary),
+                        RichText::new("按 ? 随时打开这份速查表。")
+                            .size(12.0)
+                            .color(pal.text2()),
                     );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                     let (cell, resp) =
-                        ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
-                    if resp.hovered() {
-                        ui.painter()
-                            .circle_filled(cell.center(), 14.0, theme.chip_bg);
+                        ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::click());
+                    let hov = resp.hovered();
+                    if hov {
+                        ui.painter().circle_filled(cell.center(), 15.0, pal.fill());
                     }
                     crate::icons::draw(
                         ui.painter(),
                         crate::icons::Icon::Close,
-                        cell,
-                        theme.text_secondary,
-                        1.6,
+                        cell.shrink(6.5),
+                        if hov { pal.label() } else { pal.text2() },
+                        1.7,
                     );
                     if resp.clicked() {
                         window_open = false;
                     }
                 });
             });
-            ui.add_space(12.0);
-            let row = |ui: &mut egui::Ui, label: &str, keys: &str| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(label).size(12.0).color(theme.text_primary));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(keys)
-                                .size(11.0)
-                                .monospace()
-                                .color(theme.text_secondary),
+            ui.add_space(16.0);
+            // ---- shortcut-grid：2 列，列间距 28，组间距 20 ----
+            let col_gap = 28.0_f32;
+            let col_w = ((content_w - col_gap) / 2.0).max(120.0);
+            let line = pal.line_soft();
+            let row = |ui: &mut egui::Ui, label: &str, keys: &str, last: bool| {
+                let w = ui.available_width();
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 29.0), egui::Sense::hover());
+                let p = ui.painter();
+                p.text(
+                    egui::pos2(rect.left() + 2.0, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    label,
+                    crate::hig::regular(12.0),
+                    pal.label(),
+                );
+                // 右侧按键画成 kbd 芯片（m9 `.shortcut-row .keys kbd`）：
+                // " / " 是组间分隔，"–" 是范围分隔（0–5 → [0]–[5]）。
+                let mut tokens: Vec<(bool, &str)> = Vec::new();
+                for (gi, group) in keys.split(" / ").enumerate() {
+                    if gi > 0 {
+                        tokens.push((false, "/"));
+                    }
+                    for (pi, part) in group.split('–').enumerate() {
+                        if pi > 0 {
+                            tokens.push((false, "–"));
+                        }
+                        tokens.push((true, part));
+                    }
+                }
+                let mut right = rect.right() - 2.0;
+                for (is_chip, text) in tokens.iter().rev() {
+                    let font = crate::hig::regular(11.0);
+                    let tw = crate::hig::text_width(p, text, font.clone());
+                    if *is_chip {
+                        let cw = (tw + 12.0).max(20.0);
+                        let r = egui::Rect::from_min_size(
+                            egui::pos2(right - cw, rect.center().y - 11.0),
+                            egui::vec2(cw, 22.0),
                         );
-                    });
-                });
-                ui.add_space(2.0);
+                        p.rect(
+                            r,
+                            5.0,
+                            pal.fill(),
+                            Stroke::new(1.0, pal.line()),
+                            egui::StrokeKind::Inside,
+                        );
+                        p.text(
+                            r.center(),
+                            Align2::CENTER_CENTER,
+                            *text,
+                            font,
+                            pal.label(),
+                        );
+                        right -= cw + 4.0;
+                    } else {
+                        p.text(
+                            egui::pos2(right - tw / 2.0, rect.center().y),
+                            Align2::CENTER_CENTER,
+                            *text,
+                            font,
+                            pal.text2(),
+                        );
+                        right -= tw + 4.0;
+                    }
+                }
+                if !last {
+                    p.line_segment(
+                        [
+                            egui::pos2(rect.left() + 2.0, rect.bottom() - 0.5),
+                            egui::pos2(rect.right() - 2.0, rect.bottom() - 0.5),
+                        ],
+                        Stroke::new(1.0, line),
+                    );
+                }
             };
-            ui.columns(2, |cols| {
-                cols[0].label(
-                    RichText::new("图库浏览与整理")
-                        .size(11.0)
+            let group = |ui: &mut egui::Ui, title: &str, rows: &[(&str, &str)]| {
+                ui.label(
+                    RichText::new(title)
+                        .size(11.5)
                         .strong()
-                        .color(theme.text_secondary),
+                        .color(pal.text2()),
                 );
-                cols[0].add_space(4.0);
-                row(&mut cols[0], "打开查看器", "Enter");
-                row(&mut cols[0], "评分 / 清除", "0–5");
-                row(&mut cols[0], "切换旗标", "P");
-                row(&mut cols[0], "全选 / 取消 / 反选", "⌘A / ⌘D / ⌘I");
-                row(&mut cols[0], "包含子文件夹", "⌘⇧R");
-                row(&mut cols[0], "缩略图缩放 / 复位", "⌘+ / ⌘− / ⌘0");
-                row(&mut cols[0], "聚焦搜索 / 设置", "⌘F / ⌘,");
-
-                cols[1].label(
-                    RichText::new("查看器与全局")
-                        .size(11.0)
-                        .strong()
-                        .color(theme.text_secondary),
-                );
-                cols[1].add_space(4.0);
-                row(&mut cols[1], "上一张 / 下一张", "← / →");
-                row(&mut cols[1], "展开 / 收起信息栏", "I");
-                row(&mut cols[1], "展开 / 收起胶片条", "F");
-                row(&mut cols[1], "纯净看图模式", "Tab");
-                row(&mut cols[1], "并排比较 / 实况", "C / L");
-                row(&mut cols[1], "切换背景 / 100%", "Space / 1");
-                row(&mut cols[1], "打开本速查表", "?");
+                ui.add_space(4.0);
+                let n = rows.len();
+                for (i, (label, keys)) in rows.iter().enumerate() {
+                    row(ui, label, keys, i + 1 == n);
+                }
+            };
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(col_w);
+                    group(
+                        ui,
+                        "浏览与选择",
+                        &[
+                            ("打开查看器", "Enter"),
+                            ("全选 / 取消选择", "⌘A / ⌘D"),
+                            ("反选", "⇧⌘I"),
+                            ("移到照片托盘", "⌥⌘T"),
+                            ("包含子文件夹", "⇧⌘R"),
+                            ("搜索照片", "⌘F"),
+                            ("打开偏好设置", "⌘,"),
+                        ],
+                    );
+                    ui.add_space(20.0);
+                    group(
+                        ui,
+                        "查看器",
+                        &[
+                            ("上一张 / 下一张", "← / →"),
+                            ("适合窗口", "PageDown"),
+                            ("放大 / 缩小", "+ / −"),
+                            ("实际大小 100%", "1"),
+                            ("照片信息", "I"),
+                            ("胶片条", "F"),
+                            ("并排比较", "C"),
+                            ("切换背景", "Space"),
+                            ("纯净模式", "Tab"),
+                            ("返回图库", "Esc"),
+                        ],
+                    );
+                });
+                ui.add_space(col_gap);
+                ui.vertical(|ui| {
+                    ui.set_width(col_w);
+                    group(
+                        ui,
+                        "评分与视图",
+                        &[
+                            ("评分 / 清除评分", "0–5"),
+                            ("切换旗标", "P"),
+                            ("缩略图放大 / 缩小", "⌘+ / ⌘−"),
+                            ("缩略图恢复默认大小", "⌘0"),
+                            ("全屏", "F11"),
+                            ("打开快捷键速查", "?"),
+                        ],
+                    );
+                    ui.add_space(20.0);
+                    group(
+                        ui,
+                        "其它",
+                        &[
+                            ("在访达中显示", "⌘↩"),
+                            ("移到废纸篓（可撤销）", "Delete"),
+                            ("关闭菜单 / 弹层", "Esc"),
+                            ("平台保留：隐藏应用", "⌘H"),
+                            ("平台保留：显示简介", "⌘I"),
+                        ],
+                    );
+                });
             });
+            // ---- callout：平台快捷键让路（蓝底蓝字，前缀加粗） ----
+            ui.add_space(16.0);
+            let mut job = egui::text::LayoutJob::default();
+            job.append(
+                "平台快捷键已统一让路： ",
+                0.0,
+                egui::TextFormat {
+                    font_id: crate::hig::semibold(11.5),
+                    color: pal.label(),
+                    ..Default::default()
+                },
+            );
+            job.append(
+                "⌘H 留给 macOS「隐藏应用」，⌘I 留给系统「显示简介」。反选改为 ⇧⌘I，送到照片托盘改为 ⌥⌘T。",
+                0.0,
+                egui::TextFormat {
+                    font_id: crate::hig::regular(11.5),
+                    color: theme.accent_ink,
+                    ..Default::default()
+                },
+            );
+            job.wrap.max_width = (content_w - 24.0).max(80.0);
+            let galley = ui.painter().layout_job(job);
+            let gh = galley.size().y + 20.0;
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(content_w, gh), egui::Sense::hover());
+            let p = ui.painter();
+            p.rect_filled(rect, 10.0, theme.accent_soft);
+            p.galley(egui::pos2(rect.left() + 12.0, rect.top() + 10.0), galley, theme.accent_ink);
+            // ---- footnote ----
+            ui.add_space(14.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new("快捷键速查表是本次方案的实际键位，不是示意：所有自定义按键都不再占用系统约定。在输入框中键入时不会触发单键快捷键。")
+                        .size(11.0)
+                        .color(pal.text3()),
+                ),
+            );
         });
     if !window_open {
         *open = false;
@@ -468,8 +624,8 @@ mod m5r4_viewer_tests {
         for (key, mods, expected) in [
             (Key::A, Modifiers::COMMAND, KeyAction::SelectAll),
             (Key::D, Modifiers::COMMAND, KeyAction::SelectNone),
-            (Key::I, Modifiers::COMMAND, KeyAction::Invert),
-            (Key::H, Modifiers::COMMAND, KeyAction::ToTray),
+            (Key::I, Modifiers::COMMAND | Modifiers::SHIFT, KeyAction::Invert),
+            (Key::T, Modifiers::COMMAND | Modifiers::ALT, KeyAction::ToTray),
             (Key::Num1, Modifiers::COMMAND, KeyAction::TierSmall),
             (Key::Num2, Modifiers::COMMAND, KeyAction::TierLarge),
             (Key::Num0, Modifiers::COMMAND, KeyAction::ZoomReset),
@@ -494,6 +650,19 @@ mod m5r4_viewer_tests {
         // 同时按下时 `OpenViewer` 的判据带了 `!cmd`，所以只出 Reveal。
         press(&ctx, Key::Enter, Modifiers::COMMAND);
         assert_eq!(collect(&ctx, false), vec![KeyAction::Reveal]);
+    }
+
+    /// m9 F19：⌘H / ⌘I 归还 macOS 系统约定，图库里不再产生任何动作。
+    #[test]
+    fn system_shortcuts_are_released_in_library() {
+        let ctx = Context::default();
+        press(&ctx, Key::H, Modifiers::COMMAND);
+        assert!(collect(&ctx, false).is_empty(), "⌘H 必须留给系统「隐藏应用」");
+        press(&ctx, Key::I, Modifiers::COMMAND);
+        assert!(collect(&ctx, false).is_empty(), "⌘I 必须留给系统「显示简介」");
+        // 查看器里 ⌘I 也不该被当成单键「照片信息」。
+        press(&ctx, Key::I, Modifiers::COMMAND);
+        assert!(collect(&ctx, true).is_empty(), "查看器里 ⌘I 同样让路");
     }
 
     /// `AC-OUT-C` / `M5-OR-13`：数字键 2–5 在查看器里**什么都不做**。

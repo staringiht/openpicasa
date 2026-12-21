@@ -312,6 +312,17 @@ struct IndexMutationEffect {
     notice: Option<String>,
 }
 
+/// m9 F24：最近一次「移到废纸篓」的撤销记录（toast 上「撤销」按钮用）。
+///
+/// `expires` 是 egui 的累计时间（秒）；`msg` 用来确认 toast 仍是这次删除的提示
+/// （期间若被别的 toast 顶掉，就不把「撤销」挂到别的文案上）。
+#[derive(Clone)]
+struct UndoTrash {
+    items: Vec<picasa_core::trash::TrashedItem>,
+    expires: f64,
+    msg: String,
+}
+
 pub struct OpenPicasaApp {
     lib: Library,
     /// 应用容器的路径（诊断/自检用；也保证「谁能写哪儿」在 UI 层只有这一份引用）
@@ -508,6 +519,8 @@ pub struct OpenPicasaApp {
     /// 存的是**确认那一刻固化的执行集合**，不是张数：确认文案、执行集合、
     /// 范围变化判定三处都读这一份，才不会有「确认 1 张、移动 9 张」（M5-FS-01）。
     confirm_trash: Option<TrashScope>,
+    /// m9 F24：最近一次删除的撤销记录（toast 上的「撤销」）。
+    undo_trash: Option<UndoTrash>,
     /// 这个确认是在查看器里打开的（决定「当前范围」该按哪条规则重算）。
     ///
     /// 必须在打开那一刻记下来：egui 的 Window 不是模态，弹着确认时用户仍可能
@@ -867,6 +880,7 @@ impl OpenPicasaApp {
             reload_dirty: false,
             last_reload: Instant::now(),
             confirm_trash: None,
+            undo_trash: None,
             confirm_trash_in_viewer: false,
             trash_preview: crate::trash_preview::TrashPreviewCache::new(),
             trash_scope_epoch: 0,
@@ -7126,6 +7140,21 @@ impl OpenPicasaApp {
                                 format!("{ok} 张成功，{} 张失败：{}", errors.len(), errors[0]),
                                 6.0,
                             ));
+                            self.undo_trash = None;
+                        } else if ok > 0 {
+                            // m9 F24：toast 带「撤销」，5 秒内可放回原位置。
+                            let now = ctx.input(|i| i.time);
+                            let msg = self
+                                .lib
+                                .toast
+                                .as_ref()
+                                .map(|(m, _)| m.clone())
+                                .unwrap_or_default();
+                            self.undo_trash = Some(UndoTrash {
+                                items: self.lib.last_trash.clone(),
+                                expires: now + 5.0,
+                                msg,
+                            });
                         }
                     }
                     crate::trash_ui::Decision::Rearm(next) => {
@@ -7197,24 +7226,56 @@ impl OpenPicasaApp {
                 // 查看器是「沉浸式」的：提示框会直接压住照片（实测第一版就挡住了主体），
                 // 所以查看器打开时不画 toast——状态栏和索引结果在退出查看器后仍然可见。
                 if self.viewer.is_none() {
-                    // 原型 S6 `.toast`：卡片底 + 6px 状态点 + 12px 正文，落在右下角。
-                    let fg = theme.text_primary;
-                    // M7.2：长路径自动换行限宽，避免 Toast 因超宽被静默丢弃。
+                    // m9 F24 原型 `.toast`：底部居中的毛玻璃胶囊，无状态点；
+                    // 亮色深底白字 / 暗色浅底深字。带「撤销」时右侧一枚胶囊按钮。
+                    let now = ctx.input(|i| i.time);
+                    if self
+                        .undo_trash
+                        .as_ref()
+                        .is_some_and(|u| u.expires <= now || u.msg != msg)
+                    {
+                        self.undo_trash = None;
+                    }
+                    let undo = self.undo_trash.clone();
                     let screen = ctx.input(|i| i.viewport_rect());
-                    let max_text_w = (screen.width() - 80.0).clamp(180.0, 520.0);
-                    let galley = ui.painter().layout(
-                        msg.clone(),
-                        egui::FontId::proportional(12.0),
-                        fg,
-                        max_text_w,
-                    );
-                    let pad = vec2(12.0, 9.0);
-                    let dot = 6.0;
-                    let dot_gap = 8.0;
-                    let size = egui::vec2(
-                        dot + dot_gap + galley.size().x + pad.x * 2.0,
-                        galley.size().y + pad.y * 2.0,
-                    );
+                    let max_text_w = (screen.width() - 120.0).clamp(160.0, 520.0);
+                    let font = egui::FontId::proportional(12.5);
+                    let (fg, bg, border, act_bg, act_hover, act_fg) = if theme.dark {
+                        (
+                            egui::Color32::from_rgb(0x1d, 0x1d, 0x1f),
+                            egui::Color32::from_rgba_unmultiplied(245, 245, 247, 235),
+                            egui::Color32::from_rgba_unmultiplied(0, 0, 0, 20),
+                            egui::Color32::from_rgba_unmultiplied(0, 102, 204, 36),
+                            egui::Color32::from_rgba_unmultiplied(0, 102, 204, 56),
+                            egui::Color32::from_rgb(0x00, 0x52, 0xa3),
+                        )
+                    } else {
+                        (
+                            egui::Color32::WHITE,
+                            egui::Color32::from_rgba_unmultiplied(29, 29, 31, 224),
+                            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 36),
+                            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 51),
+                            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 77),
+                            egui::Color32::WHITE,
+                        )
+                    };
+                    let galley = ui.painter().layout(msg.clone(), font, fg, max_text_w);
+                    let act_font = egui::FontId::proportional(12.0);
+                    let (act_galley, act_w) = if undo.is_some() {
+                        let g = ui.painter().layout_no_wrap("撤销".to_owned(), act_font, act_fg);
+                        let w = (g.size().x + 20.0).max(40.0);
+                        (Some(g), w)
+                    } else {
+                        (None, 0.0)
+                    };
+                    let pad_x = 16.0;
+                    let pad_r = if undo.is_some() { 8.0 } else { 16.0 };
+                    let gap = 10.0;
+                    let btn_h = 24.0;
+                    let content_w = galley.size().x + if undo.is_some() { gap + act_w } else { 0.0 };
+                    let width = pad_x + content_w + pad_r;
+                    let height = (galley.size().y.max(btn_h) + 16.0).max(32.0);
+                    let size = egui::vec2(width, height);
                     // 防御：窗口最小化 / 尺寸变化过渡帧里 viewport_rect 可能退化
                     // （0 宽或负坐标）。此时画一个几何无效的 rect 会让 epaint 合并
                     // Mesh 时触发 debug 断言 `Other mesh is invalid`（实机崩溃现场）。
@@ -7223,38 +7284,81 @@ impl OpenPicasaApp {
                         && screen.height() >= size.y + 56.0
                         && screen.is_finite()
                     {
-                        let rect = Rect::from_min_size(
-                            egui::pos2(
-                                screen.right() - 16.0 - size.x,
-                                screen.bottom() - 48.0 - size.y,
-                            ),
-                            size,
+                        let pos = egui::pos2(
+                            screen.center().x - size.x / 2.0,
+                            screen.bottom() - 24.0 - size.y,
                         );
-                        let painter = ctx.layer_painter(egui::LayerId::new(
-                            egui::Order::Tooltip,
-                            egui::Id::unique("toast-layer"),
-                        ));
-                        painter.rect_filled(rect, egui::CornerRadius::same(10), theme.menu_bg);
-                        painter.rect_stroke(
-                            rect,
-                            egui::CornerRadius::same(10),
-                            egui::Stroke::new(1.0, theme.hairline),
-                            egui::StrokeKind::Inside,
-                        );
-                        painter.circle_filled(
-                            egui::pos2(rect.left() + pad.x + dot / 2.0, rect.center().y),
-                            dot / 2.0,
-                            toast_tone(&msg, &theme),
-                        );
-                        painter.galley(
-                            egui::pos2(
-                                rect.left() + pad.x + dot + dot_gap,
-                                rect.center().y - galley.size().y / 2.0,
-                            ),
-                            galley,
-                            fg,
-                        );
-                        tracing::debug!(?rect, ?screen, "toast 位置");
+                        let mut clicked = false;
+                        egui::Area::new(egui::Id::unique("lib-toast-area"))
+                            .order(egui::Order::Tooltip)
+                            .interactable(true)
+                            .fixed_pos(pos)
+                            .show(&ctx, |ui| {
+                                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                                let p = ui.painter();
+                                p.rect_filled(rect, height / 2.0, bg);
+                                p.rect_stroke(
+                                    rect,
+                                    height / 2.0,
+                                    egui::Stroke::new(1.0, border),
+                                    egui::StrokeKind::Inside,
+                                );
+                                p.galley(
+                                    egui::pos2(rect.left() + pad_x, rect.center().y - galley.size().y / 2.0),
+                                    galley.clone(),
+                                    fg,
+                                );
+                                if let Some(g) = &act_galley {
+                                    let btn_rect = Rect::from_min_size(
+                                        egui::pos2(
+                                            rect.right() - pad_r - act_w,
+                                            rect.center().y - btn_h / 2.0,
+                                        ),
+                                        egui::vec2(act_w, btn_h),
+                                    );
+                                    let resp = ui.interact(
+                                        btn_rect,
+                                        ui.id().with("toast-undo"),
+                                        egui::Sense::click(),
+                                    );
+                                    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                                    p.rect_filled(
+                                        btn_rect,
+                                        btn_h / 2.0,
+                                        if resp.hovered() { act_hover } else { act_bg },
+                                    );
+                                    p.galley(
+                                        egui::pos2(
+                                            btn_rect.center().x - g.size().x / 2.0,
+                                            btn_rect.center().y - g.size().y / 2.0,
+                                        ),
+                                        g.clone(),
+                                        act_fg,
+                                    );
+                                    if resp.clicked() {
+                                        clicked = true;
+                                    }
+                                }
+                                tracing::debug!(?rect, ?screen, "toast 位置");
+                            });
+                        if clicked {
+                            // m9 F24：把刚移到废纸篓的文件放回原位置，然后重新扫描来源
+                            // （索引行在删除时已清掉，重扫才会重新出现）。
+                            let items = undo.map(|u| u.items).unwrap_or_default();
+                            let (restored, errors) = self.lib.undo_trash(&items);
+                            self.undo_trash = None;
+                            if errors.is_empty() {
+                                self.lib.toast = Some(("已将照片放回原位置".into(), 2.5));
+                            } else {
+                                self.lib.toast = Some((
+                                    format!("已放回 {restored} 张，{} 张失败：{}", errors.len(), errors[0]),
+                                    5.0,
+                                ));
+                            }
+                            if restored > 0 {
+                                self.start_index();
+                            }
+                        }
                     }
                 }
             }
@@ -7354,9 +7458,30 @@ impl OpenPicasaApp {
         // ---- M2 索引进度：右下角弹框 + 进度面板（都是浮层，不参与布局、不抢焦点）----
         let mut action = self.progress.show_toast(&ctx, &self.theme);
         if action.is_none() {
-            action = self
-                .progress
-                .show_panel(&ctx, &self.theme, self.index.is_paused());
+            // m9 F9：空闲态「照片已就绪」要张数与最近更新时间——与索引管理页同源
+            // （MgmtSnapshot），面板开着时按 MGMT_REFRESH_MS 节流刷新，不在 UI 线程做重查询。
+            if self.progress.panel_open()
+                && std::time::Instant::now() >= self.mgmt_next_refresh
+            {
+                self.refresh_mgmt();
+            }
+            let idle = crate::index_progress::IdleStatus {
+                indexed: self.mgmt.all_photos as u64,
+                last_indexed_at: self
+                    .mgmt
+                    .roots
+                    .iter()
+                    .filter_map(|r| r.last_indexed_at)
+                    .chain(self.mgmt.tasks.iter().filter_map(|t| t.started_at))
+                    .max()
+                    .map(|t| t as f64),
+            };
+            action = self.progress.show_panel(
+                &ctx,
+                &self.theme,
+                self.index.is_paused(),
+                idle,
+            );
         }
         match action {
             Some(ProgressAction::AddFolder) => self.add_folder(),
@@ -7454,25 +7579,45 @@ impl OpenPicasaApp {
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
                 ui.set_width(396.0);
-                confirm_title(ui, &self.theme, crate::copy_text::PURGE_ALL_TITLE);
+                // m9 F23：四行结构化确认框——标题「删除索引？」+ lead + 四行清单
+                // （范围 / 原图不动 / 将会清理 / 将会保留），默认聚焦「取消」。
                 ui.label(
-                    RichText::new(format!(
-                        "范围：全库（所有关注文件夹）。将删除已建立的照片索引与缩略图。\n照片数：{photos} 张（全库）"
-                    ))
-                    .size(12.5)
-                    .color(self.theme.text_primary),
+                    RichText::new("删除索引？")
+                        .size(17.0)
+                        .strong()
+                        .color(self.theme.text_primary),
                 );
-                ui.add_space(4.0);
+                ui.add_space(6.0);
                 ui.label(
-                    RichText::new(
-                        "原图不受影响，照片文件不受影响，磁盘上的照片文件不会被删除；\
-                         关注文件夹与「关闭此文件夹」的规则会保留，\
-                         收藏 / 标签 / 说明 / 相册等用户标记也会保留（重新扫描后自动挂回）。",
-                    )
-                    .size(11.0)
-                    .color(self.theme.text_secondary),
+                    RichText::new("确认后将立即清理以下本地索引数据，此操作无法撤销。")
+                        .size(12.5)
+                        .color(self.theme.text_secondary),
                 );
-                ui.add_space(8.0);
+                ui.add_space(14.0);
+                let rows: [(&str, String); 4] = [
+                    (
+                        "范围",
+                        format!(
+                            "全库（所有关注文件夹）· {} 张照片索引",
+                            crate::index_mgr::group_thousands(photos as u64)
+                        ),
+                    ),
+                    (
+                        "原图不动",
+                        "磁盘上的原始照片与文件夹不会被修改或删除".to_string(),
+                    ),
+                    (
+                        "将会清理",
+                        "本地索引记录、缩略图缓存与搜索词条".to_string(),
+                    ),
+                    (
+                        "将会保留",
+                        "已关注的文件夹路径（可随时重新建立索引）；收藏 / 标签 / 说明 / 相册等用户标记（重新扫描后自动挂回）"
+                            .to_string(),
+                    ),
+                ];
+                alert_list(ui, &self.theme, &rows);
+                ui.add_space(18.0);
                 // 默认取消：Escape / 关闭窗口 / 回车都落在「取消」，删除须二次主动点击。
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
@@ -8977,6 +9122,9 @@ impl eframe::App for OpenPicasaApp {
             && cap.take_progress_request()
         {
             self.progress.open_panel();
+            if std::env::var("OPENPICASA_SCREENSHOT_PROGRESS").as_deref() == Ok("menu") {
+                self.progress.open_more_menu();
+            }
         }
         // 调试：`OPENPICASA_SCREENSHOT_CONFIRM=delete` 直接把「删除索引」确认卡摆出来，
         // 用来对拍原型 S6（正常入口是关注文件夹行里的 ⋯ → 删除索引）。
@@ -8996,6 +9144,29 @@ impl eframe::App for OpenPicasaApp {
                 photos,
                 markers: None,
             };
+        }
+        // 调试：`OPENPICASA_SCREENSHOT_CONFIRM=purge` 直接摆出「删除索引？」全库确认卡（m9 F23 对拍）。
+        if std::env::var("OPENPICASA_SCREENSHOT_CONFIRM").as_deref() == Ok("purge") {
+            if self.mgmt.all_photos == 0 {
+                self.refresh_mgmt();
+            }
+            self.confirm_delete_index = true;
+        }
+        // 调试：`OPENPICASA_SCREENSHOT_SHORTCUTS=1` 直接摆出快捷键速查表（m9 F19 对拍）。
+        if std::env::var("OPENPICASA_SCREENSHOT_SHORTCUTS").as_deref() == Ok("1") {
+            self.shortcuts_help_open = true;
+        }
+        // 调试：`OPENPICASA_SCREENSHOT_TOAST=undo` 摆出带「撤销」的毛玻璃 toast（m9 F24 对拍）。
+        if std::env::var("OPENPICASA_SCREENSHOT_TOAST").as_deref() == Ok("undo") {
+            let msg = "已将「124.jpg」移到废纸篓".to_owned();
+            let now = ctx.input(|i| i.time);
+            // 每帧重设：启动后的「自动续跑」等提示会覆盖 lib.toast，对拍时以本钩子为准。
+            self.lib.toast = Some((msg.clone(), 600.0));
+            self.undo_trash = Some(UndoTrash {
+                items: Vec::new(),
+                expires: now + 600.0,
+                msg,
+            });
         }
         if let Some(cap) = &mut self.capture {
             cap.tick(&ctx);
@@ -9046,6 +9217,9 @@ fn context_menu_open_frame_exempt(opened_frame: u64, current_frame: u64) -> bool
 ///
 /// toast 数据只有一句文案（约 40 个写入点），不为此改数据结构；按关键词分档，
 /// 分不出来的一律按成功色。纯装饰，不影响任何行为。
+///
+/// m9 起 toast 改为原型的毛玻璃胶囊（无状态点），本函数暂留作旧测试/后续复用。
+#[allow(dead_code)]
 pub fn toast_tone(msg: &str, theme: &Theme) -> Color32 {
     if ["失败", "错误", "中断", "无法", "异常"]
         .iter()
@@ -9538,6 +9712,62 @@ fn confirm_title(ui: &mut egui::Ui, theme: &Theme, title: &str) {
             .color(theme.text_primary),
     );
     ui.add_space(8.0);
+}
+
+/// m9 F23 `.alert-list`：确认框里的结构化清单（左列 72px 标签、右列说明，行间发丝线）。
+fn alert_list(ui: &mut egui::Ui, theme: &Theme, rows: &[(&str, String)]) {
+    let w = ui.available_width();
+    let pal = crate::hig::Pal::new(theme);
+    // 先量总高度：每行高度由右列换行后的高度决定
+    let lab_w = 72.0_f32;
+    let pad_x = 14.0_f32;
+    let val_w = (w - lab_w - pad_x * 2.0 - 10.0).max(60.0);
+    let mut heights: Vec<f32> = Vec::new();
+    for (_, val) in rows {
+        let g = ui.painter().layout(val.clone(), crate::hig::regular(12.0), pal.label(), val_w);
+        heights.push(g.size().y.max(16.0) + 18.0);
+    }
+    let total: f32 = heights.iter().sum();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, total), egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, 12.0, pal.raised());
+    p.rect_stroke(
+        rect,
+        12.0,
+        egui::Stroke::new(1.0, pal.line_soft()),
+        egui::StrokeKind::Inside,
+    );
+    let mut y = rect.top();
+    for (i, ((lab, val), h)) in rows.iter().zip(heights.iter()).enumerate() {
+        if i > 0 {
+            p.line_segment(
+                [
+                    egui::pos2(rect.left() + 16.0, y),
+                    egui::pos2(rect.right(), y),
+                ],
+                egui::Stroke::new(1.0, pal.line_soft()),
+            );
+        }
+        p.text(
+            egui::pos2(rect.left() + pad_x, y + *h / 2.0),
+            egui::Align2::LEFT_CENTER,
+            *lab,
+            crate::hig::semibold(12.0),
+            pal.text2(),
+        );
+        let g = p.layout(
+            val.clone(),
+            crate::hig::regular(12.0),
+            pal.label(),
+            val_w,
+        );
+        p.galley(
+            egui::pos2(rect.left() + pad_x + lab_w + 10.0, y + 9.0),
+            g,
+            pal.label(),
+        );
+        y += *h;
+    }
 }
 
 /// 底部按钮：右到左先画确认（右），取消在左且默认聚焦；Escape 由调用方处理。

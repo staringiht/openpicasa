@@ -204,8 +204,9 @@ pub const LIGHT: ThemeSpec = ThemeSpec {
     track: 0xE8E8ED,
     hover: 0xEAEAEF,
     star: 0xFF9500,
-    danger: 0xFF3B30,
-    ok: 0x34C759,
+    // m9 F7：状态色文字版（`--red` / `--green`，对浅底 ≥ 4.5:1；旧值 2.2:1）。
+    danger: 0xA1211C,
+    ok: 0x17612C,
     radius_card: 20.0,
     radius_thumb: 12.0,
     radius_btn: 8.0,
@@ -414,10 +415,12 @@ impl Theme {
             viewer_chrome: Color32::from_rgb(0x2B, 0x2B, 0x2B),
             viewer_text: Color32::from_rgb(0xE8, 0xE8, 0xE8),
             progress: rgb(s.accent),
+            // m9 F7：亮色警示文字用 `--orange` #8a4500（对浅底 ≥ 4.5:1）；
+            // 暗色沿用 #ff9f0a（对暗底足够）。
             warn: if dark {
                 rgb(0xFF9F0A)
             } else {
-                rgb(0xFF9500)
+                rgb(0x8A4500)
             },
             danger: rgb(s.danger),
             ok: rgb(s.ok),
@@ -1262,8 +1265,10 @@ mod tests {
         assert_eq!(hex(t.track_bg), "#e8e8ed", "滑轨 / 分段轨道");
         assert_eq!(hex(t.chip_bg), "#f5f5f7", "芯片底");
         assert_eq!(hex(t.star), "#ff9500", "亮色收藏星 --apple-orange");
-        assert_eq!(hex(t.danger), "#ff3b30", "危险 --apple-red");
-        assert_eq!(hex(t.ok), "#34c759", "成功 --apple-green");
+        // m9 F7：状态文字色改取原型 `--red` / `--green`（浅底对比度 ≥ 4.5:1）。
+        assert_eq!(hex(t.danger), "#a1211c", "危险文字 m9 --red");
+        assert_eq!(hex(t.ok), "#17612c", "成功文字 m9 --green");
+        assert_eq!(hex(t.warn), "#8a4500", "警示文字 m9 --orange");
         assert_eq!(t.radius_card, 20.0, "卡片 / Sheet 圆角");
         assert_eq!(t.radius_thumb, 12.0, "缩略图圆角");
         assert_eq!(t.radius_btn, 8.0, "按钮 / 胶囊圆角");

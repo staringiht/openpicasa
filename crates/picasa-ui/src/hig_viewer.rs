@@ -399,7 +399,9 @@ pub fn statusbar(
     painter.rect_filled(bar, 0.0, bar_bg);
     painter.line_segment([bar.left_top(), bar.right_top()], Stroke::new(1.0, wt(theme, 20)));
 
-    let fg = ink(theme, 148);
+    // m9 F7：状态栏文字用二级文字色（原型 `.statusbar { color: var(--text2) }`），
+    // 不再用 148/255 的透明墨色（亮色底上不足 4.5:1）。
+    let fg = pal.text2();
     let font = hig::regular(11.0);
     let cy = bar.center().y;
 

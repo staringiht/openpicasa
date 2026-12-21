@@ -369,14 +369,22 @@ pub fn pill_button(
     let hovered = enabled && resp.hovered();
     let r = (rect.height() / 2.0).min(14.0);
     let (bg, fg): (Color32, Color32) = match kind {
-        BtnKind::Primary => (if hovered { pal.blue_hover() } else { pal.blue() }, Color32::WHITE),
+        // m9 F7：主按钮改用 `--accent-fill`（白字 ≥ 5.0:1），浅底蓝字用 `--blue-ink`。
+        BtnKind::Primary => (
+            if hovered {
+                pal.accent_fill_hover()
+            } else {
+                pal.accent_fill()
+            },
+            Color32::WHITE,
+        ),
         BtnKind::Tinted => (
             if hovered {
                 pal.blue_tint_hover()
             } else {
-                pal.blue_tint()
+                pal.accent_tint()
             },
-            pal.blue(),
+            pal.accent_ink(),
         ),
         BtnKind::Secondary => (
             if hovered {
@@ -400,7 +408,7 @@ pub fn pill_button(
             } else {
                 Color32::TRANSPARENT
             },
-            pal.red(),
+            pal.red_text(),
         ),
     };
     let a = if enabled { 1.0 } else { 0.42 };

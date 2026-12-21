@@ -140,7 +140,7 @@ pub fn show(
                     ui.label(
                         RichText::new("更改立即生效，只保存在本机。")
                             .size(11.5)
-                            .color(theme.text_secondary),
+                            .color(crate::hig::Pal::new(theme).text2()),
                     );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
@@ -153,7 +153,7 @@ pub fn show(
                             theme.chip_bg.gamma_multiply(1.25),
                         );
                     }
-                    crate::icons::draw(ui.painter(), crate::icons::Icon::Close, cell, theme.text_secondary, 1.6);
+                    crate::icons::draw(ui.painter(), crate::icons::Icon::Close, cell, crate::hig::Pal::new(theme).text2(), 1.6);
                     if resp.clicked() {
                         window_open = false;
                     }
@@ -268,7 +268,7 @@ pub fn show(
                 ui.label(
                     RichText::new("诊断：后台缩略图服务运行中 · 原文件只读")
                         .size(10.5)
-                        .color(theme.text_secondary),
+                        .color(crate::hig::Pal::new(theme).text2()),
                 );
             });
             ui.add_space(6.0);
@@ -277,7 +277,7 @@ pub fn show(
                     "所有改动即时生效。主题切换可在上面的三个选项中选择；缩略图和索引都只保存在本机。",
                 )
                 .size(10.0)
-                .color(theme.text_secondary),
+                .color(crate::hig::Pal::new(theme).text2()),
             );
             ui.add_space(2.0);
         });
@@ -350,7 +350,7 @@ fn setsec(ui: &mut egui::Ui, theme: &Theme, title: &str) {
         RichText::new(title)
             .size(11.0)
             .strong()
-            .color(theme.text_secondary),
+            .color(crate::hig::Pal::new(theme).text2()),
     );
     ui.add_space(4.0);
 }
@@ -372,7 +372,7 @@ fn setrow_ex(
                     .strong()
                     .color(theme.text_primary),
             );
-            ui.label(RichText::new(desc).size(10.5).color(theme.text_secondary));
+            ui.label(RichText::new(desc).size(10.5).color(crate::hig::Pal::new(theme).text2()));
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ctl(ui);
@@ -427,7 +427,7 @@ fn sseg(ui: &mut egui::Ui, theme: &Theme, items: &[(&str, bool)]) -> Option<usiz
                         .color(if *on {
                             theme.text_primary
                         } else {
-                            theme.text_secondary
+                            crate::hig::Pal::new(theme).text2()
                         });
                     let resp = ui.add(
                         egui::Button::new(text)

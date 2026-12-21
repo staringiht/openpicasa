@@ -602,7 +602,7 @@ impl IoUi {
                 i.target,
                 if i.with_thumbs { "是" } else { "否" }
             ))
-            .color(theme.text_secondary)
+            .color(crate::hig::Pal::new(theme).text2())
             .size(10.5),
         );
         action
@@ -1052,7 +1052,7 @@ pub fn show(
                     ui.label(
                         RichText::new("管理本机照片的索引、缩略图和磁盘占用。只读原文件，从不修改。")
                             .size(11.5)
-                            .color(theme.text_secondary),
+                            .color(crate::hig::Pal::new(theme).text2()),
                     );
                 });
                 ui.with_layout(
@@ -1070,7 +1070,7 @@ pub fn show(
                             if resp.hovered() {
                                 theme.text_primary
                             } else {
-                                theme.text_secondary
+                                crate::hig::Pal::new(theme).text2()
                             },
                             1.6,
                         );
@@ -1155,7 +1155,7 @@ pub fn show(
                                             ui,
                                             theme,
                                             "知道了",
-                                            theme.text_secondary,
+                                            crate::hig::Pal::new(theme).text2(),
                                             10.5,
                                         ) {
                                             state.notice = None;
@@ -1186,7 +1186,7 @@ pub fn show(
                 st.spacing.scroll.bar_inner_margin = 2.0;
                 st.spacing.scroll.bar_outer_margin = 2.0;
                 st.visuals.widgets.inactive.bg_fill = theme.separator.gamma_multiply(0.85);
-                st.visuals.widgets.hovered.bg_fill = theme.text_secondary.gamma_multiply(0.55);
+                st.visuals.widgets.hovered.bg_fill = crate::hig::Pal::new(theme).text2().gamma_multiply(0.55);
                 st.visuals.widgets.active.bg_fill = theme.selected.gamma_multiply(0.7);
             }
             // 本周期真正活着（running）的任务 id：活动页据此把「库里有 running 行
@@ -1261,13 +1261,13 @@ pub fn show(
                         }
                     ))
                     .size(11.0)
-                    .color(theme.text_secondary),
+                    .color(crate::hig::Pal::new(theme).text2()),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
                         RichText::new("移除来源不会删除磁盘上的照片。")
                             .size(11.0)
-                            .color(theme.text_disabled),
+                            .color(crate::hig::Pal::new(theme).text2()),
                     );
                 });
             });
@@ -1339,7 +1339,7 @@ fn action_button_h(
     );
     let hovered = enabled && resp.hovered();
     let (bg, fg, border) = if !enabled {
-        (theme.chip_bg, theme.text_disabled, theme.hairline)
+        (theme.chip_bg, crate::hig::Pal::new(theme).text3(), theme.hairline)
     } else if primary {
         (theme.selected, Color32::WHITE, theme.selected)
     } else if hovered {
@@ -1430,7 +1430,7 @@ fn tab_switch(ui: &mut Ui, theme: &Theme, current: &mut MgmtTab) {
             if selected {
                 theme.text_primary
             } else {
-                theme.text_secondary
+                crate::hig::Pal::new(theme).text2()
             },
         );
         if resp.clicked() {
@@ -1441,7 +1441,7 @@ fn tab_switch(ui: &mut Ui, theme: &Theme, current: &mut MgmtTab) {
 }
 
 /// 千分位：原型里所有张数都是 `4,204` 这种写法。
-fn group_thousands(n: u64) -> String {
+pub(crate) fn group_thousands(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, ch) in s.chars().rev().enumerate() {
@@ -1506,7 +1506,7 @@ fn filter_pill(ui: &mut Ui, theme: &Theme, label: &str, active: bool) -> bool {
     let fg = if active {
         theme.accent_ink
     } else {
-        theme.text_secondary
+        crate::hig::Pal::new(theme).text2()
     };
     let bg = if active { theme.accent_soft } else { theme.chip_bg };
     ui.add(
@@ -1562,7 +1562,7 @@ fn failures_block(
                     kinds.join("，")
                 ))
                 .size(11.5)
-                .color(theme.text_secondary),
+                .color(crate::hig::Pal::new(theme).text2()),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let label = if state.failures_open {
@@ -1591,13 +1591,13 @@ fn failures_block(
                 ui.label(
                     RichText::new(format!("{} 条", r.count))
                         .size(11.0)
-                        .color(theme.text_secondary),
+                        .color(crate::hig::Pal::new(theme).text2()),
                 );
                 if r.ignored > 0 {
                     ui.label(
                         RichText::new(format!("已静默 {}（仍可见）", r.ignored))
                             .size(10.5)
-                            .color(theme.text_disabled),
+                            .color(crate::hig::Pal::new(theme).text3()),
                     );
                 }
                 if r.retry_all {
@@ -1609,16 +1609,16 @@ fn failures_block(
                     ui.label(
                         RichText::new("不支持重试")
                             .size(10.5)
-                            .color(theme.text_disabled),
+                            .color(crate::hig::Pal::new(theme).text3()),
                     );
                 }
                 if r.count > 0
-                    && link_button(ui, theme, "不再提示全部", theme.text_secondary, 11.0)
+                    && link_button(ui, theme, "不再提示全部", crate::hig::Pal::new(theme).text2(), 11.0)
                 {
                     actions.push(MgrAction::IgnoreKind(r.kind));
                 }
                 if r.ignored > 0
-                    && link_button(ui, theme, "恢复提示全部", theme.text_secondary, 11.0)
+                    && link_button(ui, theme, "恢复提示全部", crate::hig::Pal::new(theme).text2(), 11.0)
                 {
                     actions.push(MgrAction::UnignoreKind(r.kind));
                 }
@@ -1658,7 +1658,7 @@ fn failures_block(
             ui.label(
                 RichText::new("含已静默")
                     .size(10.5)
-                    .color(theme.text_disabled),
+                    .color(crate::hig::Pal::new(theme).text3()),
             );
             // 词表统一（docs/33 §2.3）：「不再提示」只影响角标计数，记录不删。
             if let Some(root_id) = state.failure_filter.root_id {
@@ -1685,11 +1685,11 @@ fn failures_block(
         ui.label(
             RichText::new("「不再提示」只让该项不进角标计数；记录仍在清单、检索与导出里，随时可恢复。")
                 .size(10.5)
-                .color(theme.text_disabled),
+                .color(crate::hig::Pal::new(theme).text3()),
         );
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("检索").size(11.0).color(theme.text_secondary));
+            ui.label(RichText::new("检索").size(11.0).color(crate::hig::Pal::new(theme).text2()));
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut state.failure_filter.query)
                     .hint_text("按相对路径检索…")
@@ -1704,7 +1704,7 @@ fn failures_block(
             ui.label(
                 RichText::new(format!("共 {} 条", group_thousands(state.failure_total)))
                     .size(11.0)
-                    .color(theme.text_disabled),
+                    .color(crate::hig::Pal::new(theme).text3()),
             );
             let pages = (state.failure_total as usize)
                 .div_ceil(FAILURES_PER_PAGE)
@@ -1714,7 +1714,7 @@ fn failures_block(
                 ui.label(
                     RichText::new(format!("第 {cur} / {pages} 页"))
                         .size(11.0)
-                        .color(theme.text_disabled),
+                        .color(crate::hig::Pal::new(theme).text3()),
                 );
                 if cur < pages && link_button(ui, theme, "下一页", theme.accent_ink, 11.0) {
                     state.failure_page += 1;
@@ -1770,7 +1770,7 @@ fn failures_block(
             ui.label(
                 RichText::new(format!("已选 {} 条", chosen.len()))
                     .size(11.0)
-                    .color(theme.text_secondary),
+                    .color(crate::hig::Pal::new(theme).text2()),
             );
             ui.add_space(6.0);
             if action_button_h(
@@ -1810,7 +1810,7 @@ fn failures_block(
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if !state.failure_filter.is_empty()
-                    && link_button(ui, theme, "清空筛选", theme.text_disabled, 11.0)
+                    && link_button(ui, theme, "清空筛选", crate::hig::Pal::new(theme).text3(), 11.0)
                 {
                     state.failure_filter = picasa_db::FailureFilter::default();
                     state.failure_page = 0;
@@ -1826,7 +1826,7 @@ fn failures_block(
             ui.label(
                 RichText::new("没有符合条件的失败项。")
                     .size(11.5)
-                    .color(theme.text_disabled),
+                    .color(crate::hig::Pal::new(theme).text3()),
             );
             return;
         }
@@ -1845,7 +1845,7 @@ fn failures_block(
                     actions.push(MgrAction::SetFailureSelection(page_ids.clone(), select_all));
                 }
                 for label in ["路径", "来源", "类别", "错误码", "重试", "状态", "操作"] {
-                    ui.label(RichText::new(label).size(10.5).color(theme.text_disabled));
+                    ui.label(RichText::new(label).size(10.5).color(crate::hig::Pal::new(theme).text3()));
                 }
                 ui.end_row();
 
@@ -1885,7 +1885,7 @@ fn failures_block(
                             egui::Label::new(
                                 RichText::new(source)
                                     .size(10.5)
-                                    .color(theme.text_secondary),
+                                    .color(crate::hig::Pal::new(theme).text2()),
                             )
                             .truncate(),
                         );
@@ -1895,7 +1895,7 @@ fn failures_block(
                         egui::Label::new(
                             RichText::new(r.kind.label())
                                 .size(10.5)
-                                .color(theme.text_secondary),
+                                .color(crate::hig::Pal::new(theme).text2()),
                         ),
                     );
                     ui.scope(|ui| {
@@ -1904,7 +1904,7 @@ fn failures_block(
                             egui::Label::new(
                                 RichText::new(&r.error_code)
                                     .size(10.5)
-                                    .color(theme.text_disabled),
+                                    .color(crate::hig::Pal::new(theme).text3()),
                             )
                             .truncate(),
                         );
@@ -1914,13 +1914,13 @@ fn failures_block(
                         egui::Label::new(
                             RichText::new(format!("{} 次", r.attempts))
                                 .size(10.5)
-                                .color(theme.text_disabled),
+                                .color(crate::hig::Pal::new(theme).text3()),
                         ),
                     );
                     let (label, fg) = if r.ignored {
-                        ("已静默", theme.text_disabled)
+                        ("已静默", crate::hig::Pal::new(theme).text3())
                     } else {
-                        ("未静默", theme.text_secondary)
+                        ("未静默", crate::hig::Pal::new(theme).text2())
                     };
                     ui.add_sized(
                         [64.0, 18.0],
@@ -1937,7 +1937,7 @@ fn failures_block(
                         } else {
                             ("不再提示", true)
                         };
-                        if link_button(ui, theme, toggle, theme.text_secondary, 10.5) {
+                        if link_button(ui, theme, toggle, crate::hig::Pal::new(theme).text2(), 10.5) {
                             actions.push(MgrAction::SetFailuresIgnored(
                                 vec![key.clone()],
                                 ignored_next,
@@ -1946,7 +1946,7 @@ fn failures_block(
                         ui.label(
                             RichText::new(relative_time(Some(r.updated_at), now))
                                 .size(10.0)
-                                .color(theme.text_disabled),
+                                .color(crate::hig::Pal::new(theme).text3()),
                         );
                     });
                     ui.end_row();
@@ -1987,7 +1987,7 @@ fn task_status_color(theme: &Theme, status: &str) -> Color32 {
         "不可访问" => theme.danger,
         "扫描中" | "生成缩略图中" => theme.progress,
         "暂停" => theme.warn,
-        _ => theme.text_disabled,
+        _ => crate::hig::Pal::new(theme).text3(),
     }
 }
 
@@ -2026,7 +2026,7 @@ fn tasks_page(
             let fg = if active {
                 theme.accent_ink
             } else {
-                theme.text_secondary
+                crate::hig::Pal::new(theme).text2()
             };
             let bg = if active {
                 theme.accent_soft
@@ -2075,7 +2075,7 @@ fn tasks_page(
     // ---- 检索 + 页脚（共 N 条 / 翻页）
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        ui.label(RichText::new("检索").size(11.0).color(theme.text_secondary));
+        ui.label(RichText::new("检索").size(11.0).color(crate::hig::Pal::new(theme).text2()));
         let resp = ui.add(
             egui::TextEdit::singleline(&mut state.task_filter.query)
                 .hint_text("按路径检索…")
@@ -2090,7 +2090,7 @@ fn tasks_page(
         ui.label(
             RichText::new(format!("共 {} 条", group_thousands(state.task_total)))
                 .size(11.0)
-                .color(theme.text_disabled),
+                .color(crate::hig::Pal::new(theme).text3()),
         );
         let pages = (state.task_total as usize).div_ceil(TASKS_PER_PAGE).max(1);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2098,7 +2098,7 @@ fn tasks_page(
             ui.label(
                 RichText::new(format!("第 {cur} / {pages} 页"))
                     .size(11.0)
-                    .color(theme.text_disabled),
+                    .color(crate::hig::Pal::new(theme).text3()),
             );
             if cur < pages && link_button(ui, theme, "下一页", theme.accent_ink, 11.0) {
                 state.task_page += 1;
@@ -2144,7 +2144,7 @@ fn tasks_page(
         ui.label(
             RichText::new(format!("已选 {} 条", state.task_selected.len()))
                 .size(11.0)
-                .color(theme.text_secondary),
+                .color(crate::hig::Pal::new(theme).text2()),
         );
         ui.add_space(6.0);
         if action_button_h(
@@ -2172,7 +2172,7 @@ fn tasks_page(
         }
         if snap.tasks.iter().any(|t| t.outcome.is_some()) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if link_button(ui, theme, "清空历史…", theme.text_disabled, 11.0) {
+                if link_button(ui, theme, "清空历史…", crate::hig::Pal::new(theme).text3(), 11.0) {
                     *confirm = Confirm::ClearTaskHistory;
                 }
             });
@@ -2186,10 +2186,10 @@ fn tasks_page(
         ui.label(
             RichText::new("没有符合条件的任务。")
                 .size(11.5)
-                .color(theme.text_disabled),
+                .color(crate::hig::Pal::new(theme).text3()),
         );
         if snap.tasks.iter().any(|t| t.outcome.is_some())
-            && link_button(ui, theme, "清空任务历史…", theme.text_disabled, 11.0)
+            && link_button(ui, theme, "清空任务历史…", crate::hig::Pal::new(theme).text3(), 11.0)
         {
             *confirm = Confirm::ClearTaskHistory;
         }
@@ -2203,7 +2203,7 @@ fn tasks_page(
                 actions.push(MgrAction::SetPageSelection(page_ids.clone(), select_all));
             }
             for label in ["范围", "类型", "状态", "进度 / 结局", "用时", "操作"] {
-                ui.label(RichText::new(label).size(10.5).color(theme.text_disabled));
+                ui.label(RichText::new(label).size(10.5).color(crate::hig::Pal::new(theme).text3()));
             }
             ui.end_row();
 
@@ -2226,7 +2226,7 @@ fn tasks_page(
                 ui.add_sized(
                     [76.0, 18.0],
                     egui::Label::new(
-                        RichText::new(&t.kind).size(10.5).color(theme.text_secondary),
+                        RichText::new(&t.kind).size(10.5).color(crate::hig::Pal::new(theme).text2()),
                     )
                     .truncate(),
                 );
@@ -2252,7 +2252,7 @@ fn tasks_page(
                 ui.add_sized(
                     [150.0, 18.0],
                     egui::Label::new(
-                        RichText::new(detail).size(10.5).color(theme.text_secondary),
+                        RichText::new(detail).size(10.5).color(crate::hig::Pal::new(theme).text2()),
                     )
                     .truncate(),
                 );
@@ -2261,7 +2261,7 @@ fn tasks_page(
                     egui::Label::new(
                         RichText::new(&t.elapsed_text)
                             .size(10.5)
-                            .color(theme.text_disabled),
+                            .color(crate::hig::Pal::new(theme).text3()),
                     ),
                 );
                 ui.horizontal(|ui| {
@@ -2271,14 +2271,14 @@ fn tasks_page(
                         }
                     } else if t.outcome.is_none() {
                         if t.status == "等待" || t.status == "暂停" {
-                            if link_button(ui, theme, "取消", theme.text_secondary, 10.5) {
+                            if link_button(ui, theme, "取消", crate::hig::Pal::new(theme).text2(), 10.5) {
                                 actions.push(MgrAction::CancelTask(t.task_id));
                             }
-                        } else if link_button(ui, theme, "暂停", theme.text_secondary, 10.5) {
+                        } else if link_button(ui, theme, "暂停", crate::hig::Pal::new(theme).text2(), 10.5) {
                             actions.push(MgrAction::PauseTask(t.task_id));
                         }
                         if t.status != "等待" && t.status != "暂停"
-                            && link_button(ui, theme, "取消", theme.text_secondary, 10.5)
+                            && link_button(ui, theme, "取消", crate::hig::Pal::new(theme).text2(), 10.5)
                         {
                             actions.push(MgrAction::CancelTask(t.task_id));
                         }
@@ -2523,7 +2523,7 @@ fn page_section(ui: &mut Ui, theme: &Theme, title: &str, desc: &str) {
             .color(theme.text_primary),
     );
     ui.add_space(4.0);
-    ui.label(RichText::new(desc).size(11.5).color(theme.text_secondary));
+    ui.label(RichText::new(desc).size(11.5).color(crate::hig::Pal::new(theme).text2()));
     ui.add_space(8.0);
 }
 
@@ -2548,7 +2548,7 @@ fn folders_table(
                 ui.painter(),
                 crate::icons::Icon::Folder,
                 tile.shrink(28.0),
-                theme.text_disabled,
+                crate::hig::Pal::new(theme).text3(),
                 1.4,
             );
             ui.add_space(16.0);
@@ -2566,7 +2566,7 @@ fn folders_table(
                     ui.label(
                         RichText::new("关注一个文件夹后，OpenPicasa 会在后台为照片建立索引。\n照片原文件永远不会被移动、改名或删除。")
                             .size(12.0)
-                            .color(theme.text_secondary),
+                            .color(crate::hig::Pal::new(theme).text2()),
                     );
                 },
             );
@@ -2601,7 +2601,7 @@ fn folders_table(
                         picasa_core::filters::FORMAT_SUMMARY
                     ))
                     .size(10.5)
-                    .color(theme.text_disabled),
+                    .color(crate::hig::Pal::new(theme).text3()),
             );
         });
         ui.add_space(40.0);
@@ -2640,7 +2640,7 @@ fn folders_table(
                     RichText::new(text)
                         .size(10.5)
                         .strong()
-                        .color(theme.text_disabled),
+                        .color(crate::hig::Pal::new(theme).text3()),
                 );
             },
         );
@@ -2662,7 +2662,7 @@ fn folders_table(
                     RichText::new("操作")
                         .size(10.5)
                         .strong()
-                        .color(theme.text_disabled),
+                        .color(crate::hig::Pal::new(theme).text3()),
                 );
             },
         );
@@ -2694,7 +2694,7 @@ fn folders_table(
                         ui.painter(),
                         crate::icons::Icon::Folder,
                         tile.shrink(8.0),
-                        theme.text_secondary,
+                        crate::hig::Pal::new(theme).text2(),
                         1.5,
                     );
                     ui.add_space(10.0);
@@ -2718,7 +2718,7 @@ fn folders_table(
                                     relative_time(r.last_indexed_at, now)
                                 ))
                                 .size(10.5)
-                                .color(theme.text_disabled),
+                                .color(crate::hig::Pal::new(theme).text3()),
                             )
                             .truncate()
                             .sense(egui::Sense::hover()),
@@ -2735,7 +2735,7 @@ fn folders_table(
                             ui.add_space(2.0);
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(note).size(9.5).color(theme.text_disabled),
+                                    RichText::new(note).size(9.5).color(crate::hig::Pal::new(theme).text3()),
                                 )
                                 .truncate()
                                 .sense(egui::Sense::hover()),
@@ -2749,11 +2749,11 @@ fn folders_table(
 
             // ---- 状态：chip + 监视状态（M7.2：「索引中」优先于历史失败）----
             let (chip_label, chip_color) = if r.offline {
-                ("离线".to_string(), theme.text_disabled)
+                ("离线".to_string(), crate::hig::Pal::new(theme).text3())
             } else if r.index_removed {
-                ("索引已移除".to_string(), theme.text_disabled)
+                ("索引已移除".to_string(), crate::hig::Pal::new(theme).text3())
             } else if r.closed {
-                ("已关闭".to_string(), theme.text_disabled)
+                ("已关闭".to_string(), crate::hig::Pal::new(theme).text3())
             } else if running {
                 ("索引中".to_string(), theme.accent_ink)
             } else if r.failed > 0 {
@@ -2795,11 +2795,11 @@ fn folders_table(
                                 relative_time(r.last_indexed_at, now)
                             );
                             let watch_color = if running {
-                                theme.text_disabled
+                                crate::hig::Pal::new(theme).text3()
                             } else if r.watch.counts_for_badge() {
                                 theme.warn
                             } else {
-                                theme.text_disabled
+                                crate::hig::Pal::new(theme).text3()
                             };
                             let resp = ui.add(
                                 egui::Label::new(RichText::new(line).size(10.0).color(watch_color))
@@ -2853,7 +2853,7 @@ fn folders_table(
                             ui.label(
                                 RichText::new(tail)
                                     .size(11.0)
-                                    .color(theme.text_secondary),
+                                    .color(crate::hig::Pal::new(theme).text2()),
                             );
                         });
                         ui.add_space(4.0);
@@ -2891,7 +2891,7 @@ fn folders_table(
                             ui.label(
                                 RichText::new(sub)
                                     .size(11.5)
-                                    .color(theme.text_secondary),
+                                    .color(crate::hig::Pal::new(theme).text2()),
                             );
                         });
                         ui.add_space(2.0);
@@ -2910,7 +2910,7 @@ fn folders_table(
                         ui.horizontal(|ui| {
                             ui.add_space(4.0);
                             ui.label(
-                                RichText::new(sub2).size(10.0).color(theme.text_disabled),
+                                RichText::new(sub2).size(10.0).color(crate::hig::Pal::new(theme).text3()),
                             );
                         });
                     }
@@ -2985,7 +2985,7 @@ fn folders_table(
                         ui.label(
                             RichText::new("离线 · 重连后再操作")
                                 .size(10.0)
-                                .color(theme.text_disabled),
+                                .color(crate::hig::Pal::new(theme).text3()),
                         );
                     }
                 },
@@ -3027,7 +3027,7 @@ fn exclusions_tab(ui: &mut Ui, theme: &Theme, snap: &MgmtSnapshot, actions: &mut
         ui.label(
             RichText::new("没有已关闭的子目录")
                 .size(11.5)
-                .color(theme.text_secondary),
+                .color(crate::hig::Pal::new(theme).text2()),
         );
         return;
     }
@@ -3040,9 +3040,9 @@ fn exclusions_tab(ui: &mut Ui, theme: &Theme, snap: &MgmtSnapshot, actions: &mut
         }
         ui.add_space(12.0);
         let color = if any_stale {
-            theme.text_secondary
+            crate::hig::Pal::new(theme).text2()
         } else {
-            theme.text_disabled
+            crate::hig::Pal::new(theme).text3()
         };
         let prune = ui.add_enabled(
             any_stale,
@@ -3070,7 +3070,7 @@ fn exclusions_tab(ui: &mut Ui, theme: &Theme, snap: &MgmtSnapshot, actions: &mut
                     RichText::new(text)
                         .size(10.5)
                         .strong()
-                        .color(theme.text_disabled),
+                        .color(crate::hig::Pal::new(theme).text3()),
                 );
             },
         );
@@ -3086,7 +3086,7 @@ fn exclusions_tab(ui: &mut Ui, theme: &Theme, snap: &MgmtSnapshot, actions: &mut
                     RichText::new("操作")
                         .size(10.5)
                         .strong()
-                        .color(theme.text_disabled),
+                        .color(crate::hig::Pal::new(theme).text3()),
                 );
             },
         );
@@ -3117,7 +3117,7 @@ fn exclusions_tab(ui: &mut Ui, theme: &Theme, snap: &MgmtSnapshot, actions: &mut
                             egui::Label::new(
                                 RichText::new(&e.path)
                                     .size(10.5)
-                                    .color(theme.text_disabled),
+                                    .color(crate::hig::Pal::new(theme).text3()),
                             )
                             .truncate(),
                         );
@@ -3132,7 +3132,7 @@ fn exclusions_tab(ui: &mut Ui, theme: &Theme, snap: &MgmtSnapshot, actions: &mut
                     if e.path_missing {
                         status_chip(ui, theme, "已失效", theme.warn);
                     } else {
-                        status_chip(ui, theme, "已关闭", theme.text_disabled);
+                        status_chip(ui, theme, "已关闭", crate::hig::Pal::new(theme).text3());
                     }
                 },
             );
@@ -3207,7 +3207,7 @@ fn storage_tab(
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         ui.set_min_width(cell_w);
-                        ui.label(RichText::new(k).size(11.5).color(theme.text_secondary));
+                        ui.label(RichText::new(k).size(11.5).color(crate::hig::Pal::new(theme).text2()));
                         ui.add_space(6.0);
                         ui.add(
                             egui::Label::new(
@@ -3227,7 +3227,7 @@ fn storage_tab(
         RichText::new("按根目录分布")
             .size(11.5)
             .strong()
-            .color(theme.text_secondary),
+            .color(crate::hig::Pal::new(theme).text2()),
     );
     ui.add_space(4.0);
     if s.by_root.is_empty() {
@@ -3237,7 +3237,7 @@ fn storage_tab(
             ui.label(
                 RichText::new("还没有关注文件夹")
                     .size(11.0)
-                    .color(theme.text_secondary),
+                    .color(crate::hig::Pal::new(theme).text2()),
             );
         } else {
             for r in &snap.roots {
@@ -3252,7 +3252,7 @@ fn storage_tab(
     } else {
         for (path, bytes) in &s.by_root {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(path).size(11.5).color(theme.text_secondary));
+                ui.label(RichText::new(path).size(11.5).color(crate::hig::Pal::new(theme).text2()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
                         RichText::new(human_bytes(*bytes))
@@ -3284,7 +3284,7 @@ fn storage_tab(
     ui.label(
         RichText::new("清理缩略图不影响照片与原图；清空日志只删 ~/Library/Logs/app.openpicasa/openpicasa.log。")
             .size(10.5)
-            .color(theme.text_disabled),
+            .color(crate::hig::Pal::new(theme).text3()),
     );
     // PERF-18：帧时间直方图开关
     ui.add_space(4.0);
@@ -3336,7 +3336,7 @@ fn confirm_dialog(
                     ui.label(
                         RichText::new(line)
                             .size(12.0)
-                            .color(theme.text_secondary),
+                            .color(crate::hig::Pal::new(theme).text2()),
                     );
                 }
             }
@@ -3417,7 +3417,7 @@ fn import_export_tab(
         ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new("已从分组隐藏：")
-                    .color(theme.text_secondary)
+                    .color(crate::hig::Pal::new(theme).text2())
                     .size(11.0),
             );
             for (id, name) in io.hidden_sources.clone() {
@@ -3465,7 +3465,7 @@ fn import_export_tab(
                 format_backup_time(prev.at, "本地"),
                 prev.text()
             ))
-            .color(theme.text_secondary)
+            .color(crate::hig::Pal::new(theme).text2())
             .size(10.5),
         );
         ui.separator();
@@ -3473,7 +3473,7 @@ fn import_export_tab(
     section(ui, theme, "导出索引文件");
     ui.label(
         RichText::new("把索引记录与整理关系存成文件 · 不含原始照片 · 自动最高级别压缩")
-            .color(theme.text_secondary)
+            .color(crate::hig::Pal::new(theme).text2())
             .size(11.5),
     );
     ui.horizontal(|ui| {
@@ -3481,7 +3481,7 @@ fn import_export_tab(
     });
     ui.label(
         RichText::new("zstd 最高级别压缩：只压缩索引与缩略图，不改动原图或缩略图画质。")
-            .color(theme.text_secondary)
+            .color(crate::hig::Pal::new(theme).text2())
             .size(10.5),
     );
     ui.horizontal(|ui| {
@@ -3510,13 +3510,13 @@ fn import_export_tab(
         );
         ui.label(
             RichText::new(format!("SHA-256：{}…", &b.sha256[..b.sha256.len().min(12)]))
-                .color(theme.text_secondary)
+                .color(crate::hig::Pal::new(theme).text2())
                 .size(10.5),
         );
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(&b.path)
-                    .color(theme.text_secondary)
+                    .color(crate::hig::Pal::new(theme).text2())
                     .size(10.5),
             );
             if link_button(ui, theme, reveal_label(), theme.accent_ink, 11.5) {
@@ -3529,7 +3529,7 @@ fn import_export_tab(
     section(ui, theme, "导入索引文件");
     ui.label(
         RichText::new("从文件恢复索引与整理关系 · 导入前可预览、可选合并 / 替换")
-            .color(theme.text_secondary)
+            .color(crate::hig::Pal::new(theme).text2())
             .size(11.5),
     );
     if tool_button(ui, theme, "选择索引文件…", Some(crate::icons::Icon::Import), false) {
@@ -3550,7 +3550,7 @@ fn import_export_tab(
         ui.add(egui::ProgressBar::new(0.3).animate(true));
         ui.label(
             RichText::new("大文件需要读两遍做完整性复核，期间不会修改任何数据 · 无 ETA")
-                .color(theme.text_secondary)
+                .color(crate::hig::Pal::new(theme).text2())
                 .size(10.5),
         );
         if ui.button("取消校验").clicked() {
@@ -3593,7 +3593,7 @@ fn import_export_tab(
     io_state_area(ui, theme, io);
     ui.label(
         RichText::new("ⓘ 导入采用事务保护，失败可回滚")
-            .color(theme.text_secondary)
+            .color(crate::hig::Pal::new(theme).text2())
             .size(10.5),
     );
 }
@@ -3668,7 +3668,7 @@ fn import_step_validate(ui: &mut Ui, theme: &Theme, io: &IoUi) {
     }
     ui.label(
         RichText::new("ℹ 未匹配的照片导入后可重新匹配根目录，将标记为离线，不复制或移动照片")
-            .color(theme.text_secondary)
+            .color(crate::hig::Pal::new(theme).text2())
             .size(11.0),
     );
 }
@@ -3705,7 +3705,7 @@ fn preview_thumbs_row(ui: &mut Ui, theme: &Theme, io: &IoUi) {
         if thumbs.is_empty() {
             ui.label(
                 RichText::new("░ 无预览")
-                    .color(theme.text_secondary)
+                    .color(crate::hig::Pal::new(theme).text2())
                     .size(11.0),
             );
         } else {
@@ -3739,7 +3739,7 @@ fn preview_thumbs_row(ui: &mut Ui, theme: &Theme, io: &IoUi) {
                                 [PREVIEW_THUMB_SIZE, PREVIEW_THUMB_SIZE],
                                 egui::Label::new(
                                     RichText::new("░\n无预览")
-                                        .color(theme.text_secondary)
+                                        .color(crate::hig::Pal::new(theme).text2())
                                         .size(10.0),
                                 ),
                             );
@@ -3751,7 +3751,7 @@ fn preview_thumbs_row(ui: &mut Ui, theme: &Theme, io: &IoUi) {
     });
     ui.label(
         RichText::new("仅来自索引包内缩略图，不读取原图 · 最多 12 张")
-            .color(theme.text_secondary)
+            .color(crate::hig::Pal::new(theme).text2())
             .size(10.5),
     );
 }
@@ -3818,14 +3818,14 @@ fn import_step_execute(ui: &mut Ui, theme: &Theme, io: &mut IoUi, actions: &mut 
             if snap.fraction().is_some() {
                 ui.label(
                     RichText::new(format!("已完成 {}%（单调不回退）", io.percent))
-                        .color(theme.text_secondary)
+                        .color(crate::hig::Pal::new(theme).text2())
                         .size(10.5),
                 );
             }
             if !snap.current.is_empty() {
                 ui.label(
                     RichText::new(format!("当前：{}", snap.current))
-                        .color(theme.text_secondary)
+                        .color(crate::hig::Pal::new(theme).text2())
                         .size(10.5),
                 );
             }
@@ -3841,7 +3841,7 @@ fn import_step_execute(ui: &mut Ui, theme: &Theme, io: &mut IoUi, actions: &mut 
         }
         ui.label(
             RichText::new("导入在后台线程执行，界面可继续操作 · 无 ETA")
-                .color(theme.text_secondary)
+                .color(crate::hig::Pal::new(theme).text2())
                 .size(11.0),
         );
         if ui.button("取消导入").clicked() {
@@ -3866,11 +3866,11 @@ fn import_step_execute(ui: &mut Ui, theme: &Theme, io: &mut IoUi, actions: &mut 
     } else if io.state == IoState::Failed {
         ui.label(RichText::new(&io.message).color(theme.danger));
     } else {
-        ui.label(RichText::new("准备就绪，点「开始导入」执行。").color(theme.text_secondary));
+        ui.label(RichText::new("准备就绪，点「开始导入」执行。").color(crate::hig::Pal::new(theme).text2()));
     }
     ui.label(
         RichText::new("ⓘ 关闭本窗口不会取消导入；重开可继续查看进度")
-            .color(theme.text_secondary)
+            .color(crate::hig::Pal::new(theme).text2())
             .size(10.5),
     );
 }
@@ -3894,7 +3894,7 @@ fn import_step_result(ui: &mut Ui, theme: &Theme, io: &mut IoUi, actions: &mut V
             }
             ui.label(
                 RichText::new("索引与缩略图来自独立索引；原图仍按原路径读取")
-                    .color(theme.text_secondary)
+                    .color(crate::hig::Pal::new(theme).text2())
                     .size(10.5),
             );
         }
@@ -3930,7 +3930,7 @@ fn import_step_result(ui: &mut Ui, theme: &Theme, io: &mut IoUi, actions: &mut V
     }
     ui.label(
         RichText::new("ℹ 重新匹配不会复制、移动或重命名照片；映射后做增量核对")
-            .color(theme.text_secondary)
+            .color(crate::hig::Pal::new(theme).text2())
             .size(10.5),
     );
 }
@@ -3953,7 +3953,7 @@ fn io_state_area(ui: &mut Ui, theme: &Theme, io: &IoUi) {
     let (label, color, body): (&str, Color32, String) = match io.state {
         IoState::Idle => (
             io_state_label(io.state),
-            theme.text_secondary,
+            crate::hig::Pal::new(theme).text2(),
             io.last_result.clone(),
         ),
         IoState::Preparing => (
@@ -3988,7 +3988,7 @@ fn io_state_area(ui: &mut Ui, theme: &Theme, io: &IoUi) {
         ui.label(
             RichText::new("现有索引保持可用；可重新选择文件或稍后重试")
                 .size(10.5)
-                .color(theme.text_secondary),
+                .color(crate::hig::Pal::new(theme).text2()),
         );
     }
     // IDX-18 ⑤：部分成功（r.failed > 0）时，即便 state 是 Success 也要露出错误数 + 详情提示。
@@ -4016,7 +4016,7 @@ fn io_state_area(ui: &mut Ui, theme: &Theme, io: &IoUi) {
                 io.percent.max(p),
                 snap.done
             ))
-            .color(theme.text_secondary)
+            .color(crate::hig::Pal::new(theme).text2())
             .size(10.5),
         );
     }
@@ -4028,7 +4028,7 @@ fn section(ui: &mut Ui, theme: &Theme, title: &str) {
 
 fn row(ui: &mut Ui, theme: &Theme, k: &str, v: &str) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(k).color(theme.text_secondary));
+        ui.label(RichText::new(k).color(crate::hig::Pal::new(theme).text2()));
         ui.label(RichText::new(v).color(theme.text_primary));
     });
 }

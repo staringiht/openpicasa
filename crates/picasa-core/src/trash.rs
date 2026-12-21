@@ -33,6 +33,17 @@ fn cross_volume_message(path: &Path) -> String {
     )
 }
 
+/// 一条「移到废纸篓」记录：用于 toast 上的「撤销」（m9 F24）。
+///
+/// `original` 是移动前的绝对路径，`trashed` 是它在废纸篓里的最终路径
+/// （`move_to_trash` 的返回值，重名时带后缀）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrashedItem {
+    pub id: i64,
+    pub original: PathBuf,
+    pub trashed: PathBuf,
+}
+
 /// 把文件移到回收站，返回它在回收站里的最终路径。
 ///
 /// 失败时**不改动原文件**（rename 要么成功要么不生效），并把原因说清楚。

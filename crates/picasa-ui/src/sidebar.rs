@@ -1940,7 +1940,7 @@ fn tray(ui: &mut Ui, lib: &Library, ctx: &mut SidebarCtx<'_>, actions: &mut Vec<
         painter.text(
             body.center(),
             Align2::CENTER_CENTER,
-            "选中照片后按 ⌘H 放入托盘",
+            "选中照片后按 ⌥⌘T 放入托盘",
             FontId::new(11.0, egui::FontFamily::Proportional),
             t.text_secondary,
         );

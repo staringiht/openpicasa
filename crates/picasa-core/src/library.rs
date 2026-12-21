@@ -239,6 +239,8 @@ pub struct Library {
     scan_had_issues: bool,
     pub scan_summary: Option<String>,
     pub toast: Option<(String, f64)>,
+    /// 最近一次成功移到废纸篓的条目（m9 F24：toast 上的「撤销」用它放回文件）。
+    pub last_trash: Vec<crate::trash::TrashedItem>,
     pub last_error: Option<String>,
 
     /// 当前视图**总共有多少张**（C1：首屏先拿总数，不为了知道总数把 5 万行读进来）。
@@ -334,6 +336,7 @@ impl Library {
             scan_progress: None,
             scan_summary: None,
             toast: None,
+            last_trash: Vec::new(),
             last_error: None,
             photos_total: 0,
             photos_complete: true,
@@ -1847,24 +1850,71 @@ impl Library {
         }
         let mut ok = 0;
         let mut errors = Vec::new();
+        // m9 F24：记下每张成功移动的原路径与废纸篓路径，toast 的「撤销」据此放回。
+        let mut moved: Vec<crate::trash::TrashedItem> = Vec::new();
         for row in targets {
-            match crate::trash::move_to_trash(&row.abs_path()) {
-                Ok(_) => {
+            let original = row.abs_path();
+            match crate::trash::move_to_trash(&original) {
+                Ok(trashed) => {
                     if let Ok(db) = self.db() {
                         let _ = db.forget_photo(row.id);
                     }
+                    moved.push(crate::trash::TrashedItem {
+                        id: row.id,
+                        original,
+                        trashed,
+                    });
                     ok += 1;
                 }
                 Err(e) => errors.push(e.to_string()),
             }
         }
+        // 每次执行都重置：上一次的撤销记录不能挂到这一次的结果上。
+        self.last_trash = moved;
         if ok > 0 {
             for id in ids {
                 self.selection.remove(id);
             }
             let _ = self.reload_tree();
             let _ = self.reload_photos();
-            self.toast = Some((format!("已移到废纸篓 {ok} 张"), 3.0));
+            // m9 原型文案：「已将「name」移到废纸篓」；带「撤销」的提示停留 5 秒。
+            let msg = match self.last_trash.as_slice() {
+                [one] => {
+                    let name = one
+                        .original
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    format!("已将「{name}」移到废纸篓")
+                }
+                _ => format!("已将 {ok} 张照片移到废纸篓"),
+            };
+            self.toast = Some((msg, 5.0));
+        }
+        (ok, errors)
+    }
+
+    /// 撤销一次「移到废纸篓」（m9 F24）：把文件 `rename` 回原路径。
+    ///
+    /// 只处理调用方给出的条目；原位置已被别的文件占用时跳过并报错，
+    /// **绝不覆盖**。放回后索引里没有这些照片的行——调用方需重新扫描来源。
+    /// 返回 (放回数, 失败原因列表)。
+    pub fn undo_trash(&mut self, items: &[crate::trash::TrashedItem]) -> (usize, Vec<String>) {
+        let mut ok = 0;
+        let mut errors = Vec::new();
+        for it in items {
+            if it.original.exists() {
+                errors.push(format!("{} 已存在，未覆盖", it.original.display()));
+                continue;
+            }
+            match std::fs::rename(&it.trashed, &it.original) {
+                Ok(()) => ok += 1,
+                Err(e) => errors.push(format!("{}：{e}", it.original.display())),
+            }
+        }
+        if ok > 0 {
+            let _ = self.reload_tree();
+            let _ = self.reload_photos();
         }
         (ok, errors)
     }

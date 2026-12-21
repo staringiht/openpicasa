@@ -469,11 +469,11 @@ pub fn show(
         "标签（请先选择照片）"
     };
     let tray_tip = if !obj.has_selection {
-        "照片托盘 · ⌘H（请先选择照片）"
+        "照片托盘 · ⌥⌘T（请先选择照片）"
     } else if obj.all_in_tray {
         "移出照片托盘"
     } else {
-        "照片托盘 · ⌘H"
+        "照片托盘 · ⌥⌘T"
     };
     let obj_btns: &[(Rect, Icon, &str, TopbarAction, bool, bool, &str)] = &[
         (

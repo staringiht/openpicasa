@@ -342,7 +342,7 @@ fn sb_item(
                 }
                 None => {
                     painter.rect_filled(r, 5.0, pal.fill_tertiary());
-                    icons::draw(painter, Icon::Album, r.shrink(3.0), pal.label_tertiary(), 1.5);
+                    icons::draw(painter, Icon::Album, r.shrink(3.0), pal.text3(), 1.5);
                 }
             }
         }
@@ -364,7 +364,7 @@ fn sb_item(
             Align2::RIGHT_CENTER,
             &c,
             hig::regular(11.5),
-            pal.label_tertiary(),
+            pal.text3(),
         );
     }
     resp
@@ -427,7 +427,7 @@ fn sb_folder_item(
             painter,
             if row.collapsed { Icon::ChevronRight } else { Icon::ChevronDown },
             Rect::from_center_size(pos2(x0 + 6.0, cy), vec2(10.0, 10.0)),
-            if chev_hovered || active { pal.label() } else { pal.label_tertiary() },
+            if chev_hovered || active { pal.label() } else { pal.text3() },
             1.6,
         );
     }
@@ -457,7 +457,7 @@ fn sb_folder_item(
             Align2::RIGHT_CENTER,
             &c,
             hig::regular(11.5),
-            pal.label_tertiary(),
+            pal.text3(),
         );
     }
     (chev_resp.as_ref().is_some_and(|r| r.clicked()), row_resp)
@@ -505,7 +505,7 @@ fn sb_group_header(ui: &mut Ui, pal: &Pal, rect: Rect, title: &str, plus: bool) 
         Align2::LEFT_CENTER,
         title,
         hig::semibold(11.0),
-        pal.label_tertiary(),
+        pal.text3(),
     );
     if !plus {
         return false;
@@ -521,7 +521,7 @@ fn sb_group_header(ui: &mut Ui, pal: &Pal, rect: Rect, title: &str, plus: bool) 
         &painter,
         Icon::Plus,
         Rect::from_center_size(pr.center(), vec2(12.0, 12.0)),
-        if resp.hovered() { pal.label() } else { pal.label_tertiary() },
+        if resp.hovered() { pal.label() } else { pal.text3() },
         1.6,
     );
     resp.clicked()
@@ -548,14 +548,14 @@ fn sb_group_header_collapsible(
         Align2::LEFT_CENTER,
         title,
         hig::semibold(11.0),
-        pal.label_tertiary(),
+        pal.text3(),
     );
     let pr = Rect::from_center_size(pos2(rect.right() - 10.0, rect.center().y), vec2(20.0, 20.0));
     icons::draw(
         &painter,
         if collapsed { Icon::ChevronRight } else { Icon::ChevronDown },
         Rect::from_center_size(pr.center(), vec2(12.0, 12.0)),
-        if hovered { pal.label() } else { pal.label_tertiary() },
+        if hovered { pal.label() } else { pal.text3() },
         1.6,
     );
     resp.clicked()
@@ -611,7 +611,7 @@ fn sidebar(
         Align2::RIGHT_TOP,
         &format!("{} 张", thousands(app.lib.total_in_db)),
         hig::regular(11.0),
-        pal.label_tertiary(),
+        pal.text3(),
     );
 
     // ---- 数据快照：年月 / 标签 / 相册 / 封面纹理 / 文件夹（全部走内存缓存，零每帧查库） ----
@@ -1001,7 +1001,7 @@ fn sidebar(
             Align2::RIGHT_CENTER,
             &right_txt,
             hig::regular(11.0),
-            pal.label_tertiary(),
+            pal.text3(),
         );
         // 关闭钮：悬停时浅灰小圆角底 + 加深图标。
         if close_resp.hovered() {
@@ -1011,7 +1011,7 @@ fn sidebar(
             &painter,
             Icon::Close,
             Rect::from_center_size(close_rect.center(), vec2(9.0, 9.0)),
-            if close_resp.hovered() { pal.label() } else { pal.label_tertiary() },
+            if close_resp.hovered() { pal.label() } else { pal.text3() },
             1.6,
         );
         let bar = Rect::from_min_size(pos2(pill.left() + 10.0, line_y + 14.0), vec2(pill.width() - 20.0, 3.0));
@@ -2332,7 +2332,7 @@ fn empty_state(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, rect: Rect) {
     let cy = rect.center().y - 30.0;
     if has_q {
         let ir = Rect::from_center_size(pos2(cx, cy - 46.0), vec2(36.0, 36.0));
-        icons::draw(&painter, Icon::Search, ir, pal.label_tertiary(), 1.8);
+        icons::draw(&painter, Icon::Search, ir, pal.text3(), 1.8);
         painter.text(
             pos2(cx, cy + 2.0),
             Align2::CENTER_CENTER,
@@ -2361,7 +2361,7 @@ fn empty_state(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, rect: Rect) {
         }
     } else {
         let ir = Rect::from_center_size(pos2(cx, cy - 46.0), vec2(36.0, 36.0));
-        icons::draw(&painter, Icon::Image, ir, pal.label_tertiary(), 1.8);
+        icons::draw(&painter, Icon::Image, ir, pal.text3(), 1.8);
         painter.text(
             pos2(cx, cy + 2.0),
             Align2::CENTER_CENTER,
@@ -2653,7 +2653,7 @@ fn canvas_tiles(
                     Align2::LEFT_TOP,
                     &sub,
                     f_sub.clone(),
-                    pal.label_tertiary(),
+                    pal.text3(),
                     (name_w - rating_w).max(16.0),
                 );
                 for k in 0..rating {
@@ -2714,7 +2714,7 @@ fn canvas_tiles(
                         Align2::LEFT_BOTTOM,
                         &g.count_label,
                         f_count.clone(),
-                        pal.label_tertiary(),
+                        pal.text3(),
                     );
                 }
 
@@ -2865,7 +2865,7 @@ fn canvas_list(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Cont
         (x_date, "拍摄日期"),
         (x_size, "大小"),
     ] {
-        painter.text(pos2(tx, hby), Align2::LEFT_CENTER, label, hf.clone(), pal.label_tertiary());
+        painter.text(pos2(tx, hby), Align2::LEFT_CENTER, label, hf.clone(), pal.text3());
     }
     if !narrow {
         painter.text(
@@ -2873,7 +2873,7 @@ fn canvas_list(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Cont
             Align2::LEFT_CENTER,
             "尺寸",
             hf.clone(),
-            pal.label_tertiary(),
+            pal.text3(),
         );
     }
     painter.text(
@@ -2881,7 +2881,7 @@ fn canvas_list(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Cont
         Align2::CENTER_CENTER,
         "收藏",
         hf.clone(),
-        pal.label_tertiary(),
+        pal.text3(),
     );
     hline(&painter, rect.left(), rect.right(), rect.top() + LIST_HEAD_H - 0.5, pal);
 
@@ -3024,7 +3024,7 @@ fn canvas_list(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Cont
                         Align2::LEFT_TOP,
                         sub,
                         f_sub.clone(),
-                        pal.label_tertiary(),
+                        pal.text3(),
                         name_w - 6.0,
                     );
                 }
@@ -3678,7 +3678,7 @@ fn status_bar(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Conte
             Align2::RIGHT_CENTER,
             lab,
             hig::regular(11.5),
-            pal.label_tertiary(),
+            pal.text2(),
         );
         // 轨道
         painter.rect_filled(track, 1.5, pal.fill_secondary());
