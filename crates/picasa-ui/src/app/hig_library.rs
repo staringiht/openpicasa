@@ -1264,8 +1264,10 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
                 );
             }
             // 添加文件夹（胶囊）
+            // 配色与分段视图切换（方格 / 瀑布 / 列表）保持一致：中性灰底 + 主文字色，
+            // 不用蓝色 Tinted（用户明确要求，覆盖 m8 原型里的蓝色写法）。
             let r = slot_rect(pill_w);
-            let resp = hig::pill_button(ui, pal, r, pill_label, Some(Icon::Plus), BtnKind::Tinted, true);
+            let resp = hig::pill_button(ui, pal, r, pill_label, Some(Icon::Plus), BtnKind::Secondary, true);
             let _ = hig::hover_tip(&resp, "添加文件夹");
             if resp.clicked() {
                 app.add_folder();
@@ -2066,7 +2068,8 @@ fn empty_state(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, rect: Rect) {
             pal.label_secondary(),
         );
         let br = Rect::from_center_size(pos2(cx, cy + 64.0), vec2(126.0, 28.0));
-        let resp = hig::pill_button(ui, pal, br, "添加文件夹", Some(Icon::Plus), BtnKind::Tinted, true);
+        // 与顶栏的同名按钮同色（中性灰底 + 主文字色），不单独用蓝色。
+        let resp = hig::pill_button(ui, pal, br, "添加文件夹", Some(Icon::Plus), BtnKind::Secondary, true);
         if resp.clicked() {
             app.add_folder();
         }
@@ -3832,6 +3835,26 @@ mod m8_library_fix_tests {
         assert!(acts.contains("SidebarAction::DirectExpand(row.path.clone())"));
         assert!(acts.contains("if active && row.has_children"));
         assert!(acts.contains("if row.has_children && row.collapsed"));
+    }
+
+    /// 回归（用户要求）：「添加文件夹」按钮与分段视图切换（方格 / 瀑布 / 列表）同色——
+    /// 中性灰底 + 主文字色（BtnKind::Secondary），不是蓝色 Tinted。
+    #[test]
+    fn add_folder_pill_matches_segmented_control_colors() {
+        let src = include_str!("hig_library.rs");
+        // 只看生产代码，别把本测试里的断言字符串也算进去。
+        let code = &src[..src.find("#[cfg(test)]").unwrap()];
+        let expected = "hig::pill_button(ui, pal, r, pill_label, Some(Icon::Plus), BtnKind::Secondary, true)";
+        assert!(code.contains(expected), "顶栏「添加文件夹」必须用中性 Secondary 胶囊");
+        let plus_pills: Vec<&str> = code
+            .lines()
+            .filter(|l| l.contains("pill_button(") && l.contains("Icon::Plus"))
+            .collect();
+        assert_eq!(plus_pills.len(), 2, "顶栏与空态两处「添加文件夹」都要覆盖");
+        for line in plus_pills {
+            assert!(!line.contains("BtnKind::Tinted"), "「添加文件夹」不应再出现蓝色 Tinted：{line}");
+            assert!(line.contains("BtnKind::Secondary"), "「添加文件夹」应为中性 Secondary：{line}");
+        }
     }
 
     fn mk_photo(id: i64, eff_taken_at: i64, w: i64, h: i64) -> PhotoRow {
