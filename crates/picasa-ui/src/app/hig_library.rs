@@ -3816,9 +3816,9 @@ mod m8_library_fix_tests {
         assert!(r.top() >= 0.0 && r.bottom() <= 52.0, "开关应在侧栏顶部 52px 留白内：{r:?}");
     }
 
-    /// 用户要求：检查器「ⓘ」按钮的开启态不要蓝色高亮，改成与其它工具栏控件一致的中性色。
+    /// 用户要求：顶栏选中按钮的样式与分段控件选中的「方格」一致（白底凸起 + 阴影）。
     /// 三枚带 active 的工具栏图标按钮（筛选 / 检查器 / 更多）共用 `hig::icon_button`，
-    /// 所以锁住这个共享函数的 active 分支即可一并保证。
+    /// 与 `segmented` 共用 `raised_selected`，锁住这两处调用即可一并保证。
     #[test]
     fn toolbar_icon_button_active_state_is_neutral() {
         let src = include_str!("../hig.rs");
@@ -3828,10 +3828,19 @@ mod m8_library_fix_tests {
             .map(|i| start + i)
             .expect("icon_button 后面应紧跟 text_icon_button");
         let f = &src[start..end];
-        assert!(f.contains("pal.fill_primary()"), "active 应使用中性填充 fill_primary");
+        assert!(f.contains("if active && enabled"), "开启态应有独立分支");
+        let on = &f[f.find("if active && enabled").unwrap()..];
+        assert!(on.contains("raised_selected(painter, pal, rect, radius)"), "开启态应复用分段控件的白色凸起选中底板");
         assert!(!f.contains("blue_tint"), "active 不应再用蓝色 Tinted");
         assert!(!f.contains("pal.blue()"), "active 图标不应再用蓝色");
         assert!(f.contains("active || hovered"), "active 应与 hover 同用主文字色");
+        let h0 = src.find("fn raised_selected(").expect("应有共享的选中底板 helper");
+        let helper = &src[h0..src[h0..].find("pub fn icon_button(").unwrap() + h0];
+        assert!(helper.contains("pal.seg_active()"), "选中底板应与方格共用 seg_active 填充");
+        assert!(helper.contains("from_black_alpha"), "选中底板应带与方格相同的阴影");
+        let s0 = src.find("pub fn segmented(").expect("segmented 必须存在");
+        let seg = &src[s0..s0 + 4000];
+        assert!(seg.contains("raised_selected(painter, pal, br, 8.0)"), "方格选中项应走同一个 helper");
     }
 
     /// 用户要求：topbar 与 sidebar 的底色对调——顶栏用原侧栏的 glass_sidebar，

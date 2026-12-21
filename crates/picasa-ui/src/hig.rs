@@ -324,6 +324,18 @@ pub fn pill_width(painter: &Painter, label: &str, icon: Option<Icon>) -> f32 {
     tw + 24.0 + if icon.is_some() { 18.0 } else { 0.0 }
 }
 
+/// 选中态凸起底板：与分段控件（方格/瀑布/列表）的选中项共用同一套样式——
+/// 原型 `box-shadow: 0 1px 3px rgba(0,0,0,.1), 0 1px 1px rgba(0,0,0,.04)`，
+/// 浅色下白底、深色下抬高一档灰底（`seg_active`）。
+fn raised_selected(painter: &Painter, pal: &Pal, rect: Rect, radius: f32) {
+    painter.rect_filled(
+        rect.translate(vec2(0.0, 1.0)).expand(0.5),
+        radius + 0.5,
+        Color32::from_black_alpha(if pal.dark { 30 } else { 14 }),
+    );
+    painter.rect_filled(rect, radius, pal.seg_active());
+}
+
 /// 工具栏图标钮（`.tb-icon-btn`：28×28、圆角 8）。
 /// `label` 用来生成稳定 Id；`tip` 不在这里画（由调用方挂 hover 文本）。
 pub fn icon_button(
@@ -340,9 +352,11 @@ pub fn icon_button(
     let painter = ui.painter();
     let hovered = enabled && resp.hovered();
     let radius = 8.0_f32;
-    // 开启态（检查器 / 筛选条 / 更多菜单）也用中性高亮：填充色加深一档 + 主文字色，
-    // 不再用蓝色 Tinted（用户要求：与分段视图等中性控件保持一致）。
-    if active {
+    // 开启态（检查器 / 筛选条 / 更多菜单）与分段控件选中的「方格」一致：
+    // 白底凸起 + 阴影 + 主文字色（用户要求），不再用灰色填充；禁用的开启态保留灰底。
+    if active && enabled {
+        raised_selected(painter, pal, rect, radius);
+    } else if active {
         painter.rect_filled(rect, radius, pal.fill_primary().gamma_multiply(if enabled { 1.0 } else { 0.5 }));
     } else if hovered {
         painter.rect_filled(rect, radius, pal.fill_tertiary());
@@ -481,13 +495,7 @@ pub fn segmented(
         let is_active = selected == Some(i);
         let hovered = resp.hovered();
         if is_active {
-            // 原型 `box-shadow: 0 1px 3px rgba(0,0,0,.1), 0 1px 1px rgba(0,0,0,.04)`。
-            painter.rect_filled(
-                br.translate(vec2(0.0, 1.0)).expand(0.5),
-                8.5,
-                Color32::from_black_alpha(if pal.dark { 30 } else { 14 }),
-            );
-            painter.rect_filled(br, 8.0, pal.seg_active());
+            raised_selected(painter, pal, br, 8.0);
         }
         let fg = if is_active || hovered {
             pal.label()
