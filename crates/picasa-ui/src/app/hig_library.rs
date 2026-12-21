@@ -3815,6 +3815,24 @@ mod m8_library_fix_tests {
         assert!(r.top() >= 0.0 && r.bottom() <= 52.0, "开关应在侧栏顶部 52px 留白内：{r:?}");
     }
 
+    /// 用户要求：检查器「ⓘ」按钮的开启态不要蓝色高亮，改成与其它工具栏控件一致的中性色。
+    /// 三枚带 active 的工具栏图标按钮（筛选 / 检查器 / 更多）共用 `hig::icon_button`，
+    /// 所以锁住这个共享函数的 active 分支即可一并保证。
+    #[test]
+    fn toolbar_icon_button_active_state_is_neutral() {
+        let src = include_str!("../hig.rs");
+        let start = src.find("pub fn icon_button(").expect("icon_button 必须存在");
+        let end = src[start..]
+            .find("/// 图标 + 文字的小按钮")
+            .map(|i| start + i)
+            .expect("icon_button 后面应紧跟 text_icon_button");
+        let f = &src[start..end];
+        assert!(f.contains("pal.fill_primary()"), "active 应使用中性填充 fill_primary");
+        assert!(!f.contains("blue_tint"), "active 不应再用蓝色 Tinted");
+        assert!(!f.contains("pal.blue()"), "active 图标不应再用蓝色");
+        assert!(f.contains("active || hovered"), "active 应与 hover 同用主文字色");
+    }
+
     /// 回归（运行反馈）：点顶栏「⋯」的那一帧不能把刚打开的弹层当成「点了外面」关掉。
     #[test]
     fn popup_survives_the_click_that_opened_it() {

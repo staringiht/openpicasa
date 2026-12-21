@@ -340,16 +340,16 @@ pub fn icon_button(
     let painter = ui.painter();
     let hovered = enabled && resp.hovered();
     let radius = 8.0_f32;
+    // 开启态（检查器 / 筛选条 / 更多菜单）也用中性高亮：填充色加深一档 + 主文字色，
+    // 不再用蓝色 Tinted（用户要求：与分段视图等中性控件保持一致）。
     if active {
-        painter.rect_filled(rect, radius, pal.blue_tint().gamma_multiply(if enabled { 1.0 } else { 0.5 }));
+        painter.rect_filled(rect, radius, pal.fill_primary().gamma_multiply(if enabled { 1.0 } else { 0.5 }));
     } else if hovered {
         painter.rect_filled(rect, radius, pal.fill_tertiary());
     }
     let color = if !enabled {
         pal.label_secondary().gamma_multiply(0.35)
-    } else if active {
-        pal.blue()
-    } else if hovered {
+    } else if active || hovered {
         pal.label()
     } else {
         pal.label_secondary()
