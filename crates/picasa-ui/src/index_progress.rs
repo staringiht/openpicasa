@@ -138,6 +138,11 @@ pub struct IndexProgressUi {
 
     /// 调试/验收用：本会话出现过的批次数（不做历史任务列表，只用于判定"第 N 批"）
     batches: u64,
+
+    /// 侧栏 footer 的进度胶囊是否被用户点 × 关闭（只在内存，不落盘）
+    pill_dismissed: bool,
+    /// 上一帧是否处于「活跃索引中」（运行且未暂停），用于检测重新开始/继续的上升沿
+    pill_active_prev: bool,
 }
 
 impl Default for IndexProgressUi {
@@ -162,6 +167,8 @@ impl IndexProgressUi {
             failures_open: None,
             show_completed: false,
             batches: 0,
+            pill_dismissed: false,
+            pill_active_prev: false,
         }
     }
 
@@ -175,6 +182,22 @@ impl IndexProgressUi {
 
     pub fn open_panel(&mut self) {
         self.panel_open = true;
+    }
+
+    /// 侧栏 footer 的进度胶囊本帧是否可见。
+    /// 默认显示；用户点 × 关闭后隐藏，直到下一次「开始 / 继续索引」自动再弹出。
+    pub fn sidebar_pill_visible(&self) -> bool {
+        !self.pill_dismissed
+    }
+
+    /// 用户点侧栏进度胶囊上的 ×：关闭它（只在内存记住，不写偏好）。
+    pub fn dismiss_sidebar_pill(&mut self) {
+        self.pill_dismissed = true;
+    }
+
+    /// 活跃索引 = 有任务在跑且没有被暂停（用户暂停/系统暂停都不算）。
+    fn actively_indexing(s: &IndexSnapshot) -> bool {
+        s.running() && !s.paused() && !s.user_paused()
     }
 
     /// 每帧调用：按 250 ms 节流取快照 + 推进弹框生命周期。
@@ -200,6 +223,14 @@ impl IndexProgressUi {
 
     /// 弹框出现/收起的状态机（`04` §1.4，P-05）。
     fn advance(&mut self, now: f64) {
+        // 侧栏进度胶囊：关闭后一直隐藏；当索引从空闲/暂停进入「活跃进行中」
+        // （新开一批或点继续）时重新弹出。运行中关闭不会立刻又弹回来。
+        let active = Self::actively_indexing(&self.snapshot);
+        if active && !self.pill_active_prev {
+            self.pill_dismissed = false;
+        }
+        self.pill_active_prev = active;
+
         let batch = self.snapshot.batch;
         if batch != self.batch_seen {
             self.batch_seen = batch;
@@ -1158,6 +1189,56 @@ mod tests {
         ui.advance(11.0);
         ui.advance(13.0);
         assert!(ui.appear_at.is_some(), "新批次要重新排出现");
+    }
+
+    /// 用户要求：侧栏索引进度胶囊要能关闭；索引进行时自动再弹出。
+    #[test]
+    fn sidebar_pill_dismissible_and_reappears_when_indexing_starts_or_resumes() {
+        let b = IndexBoard::new();
+        let mut ui = IndexProgressUi::new();
+        // 空闲（索引已完成）：默认可见；关闭后保持隐藏
+        ui.snapshot = b.snapshot();
+        ui.advance(1.0);
+        assert!(ui.sidebar_pill_visible());
+        ui.dismiss_sidebar_pill();
+        ui.advance(2.0);
+        assert!(!ui.sidebar_pill_visible(), "关闭后在空闲期保持隐藏");
+
+        // 开始索引：自动重新弹出
+        b.begin_batch(&["/p/a".into()]);
+        b.mark_scanning("/p/a");
+        ui.snapshot = b.snapshot();
+        ui.advance(3.0);
+        assert!(ui.sidebar_pill_visible(), "索引进行时自动再弹出");
+
+        // 进行中再次关闭：本次运行期间保持隐藏（不会下一帧又冒出来）
+        ui.dismiss_sidebar_pill();
+        ui.advance(4.0);
+        assert!(!ui.sidebar_pill_visible());
+
+        // 暂停中保持隐藏；点「继续」恢复活跃后重新弹出
+        b.pause_all("用户暂停");
+        ui.snapshot = b.snapshot();
+        ui.advance(5.0);
+        assert!(!ui.sidebar_pill_visible());
+        b.resume_all();
+        ui.snapshot = b.snapshot();
+        ui.advance(6.0);
+        assert!(ui.sidebar_pill_visible(), "继续索引后再次弹出");
+
+        // 完成后仍显示；关闭后直到新的一批开始才再出现
+        b.finish("/p/a");
+        ui.snapshot = b.snapshot();
+        ui.advance(7.0);
+        assert!(ui.sidebar_pill_visible(), "刚完成时仍显示（索引已完成）");
+        ui.dismiss_sidebar_pill();
+        ui.advance(8.0);
+        assert!(!ui.sidebar_pill_visible(), "关闭已完成胶囊后保持隐藏");
+        b.begin_batch(&["/p/c".into()]);
+        b.mark_scanning("/p/c");
+        ui.snapshot = b.snapshot();
+        ui.advance(9.0);
+        assert!(ui.sidebar_pill_visible(), "新的一批开始再次弹出");
     }
 
     #[test]

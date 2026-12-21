@@ -652,8 +652,9 @@ fn sidebar(
         })
     });
 
-    // footer 高度：托盘行 28 + gap 4 + 进度 pill 44 + padding
-    let footer_h = 8.0 + 28.0 + 4.0 + 44.0 + 10.0;
+    // footer 高度：托盘行 28 + padding；进度 pill（gap 4 + 44）用户关闭后不占位
+    let show_progress = app.progress.sidebar_pill_visible();
+    let footer_h = 8.0 + 28.0 + if show_progress { 4.0 + 44.0 } else { 0.0 } + 10.0;
     let scroll_top = top + 24.0;
     let scroll_bottom = full.bottom() - footer_h;
     let sb_scroll_w = full.width() - 20.0; // .sb-scroll padding 0 10px
@@ -918,95 +919,125 @@ fn sidebar(
         acts.push(SidebarAction::TrayToggle);
     }
 
-    // 进度 pill（44 高）：严格区分 需处理 > 已暂停 > 进行中（无假 0%）> 正常空闲
-    let pill = Rect::from_min_max(
-        pos2(full.left() + 10.0, foot_top + 44.0),
-        pos2(full.right() - 10.0, foot_top + 44.0 + 44.0),
-    );
-    let snap_arc = app.board.clone();
-    let snap = snap_arc.snapshot();
-    let running = snap.running();
-    let paused = snap.paused() || snap.user_paused();
-    let badge = app.mgmt.badge;
-    let pill_resp = ui.interact(pill, egui::Id::new("hig-sb-progress"), Sense::click());
-    let painter = ui.painter().clone();
-    painter.rect_filled(
-        pill,
-        9.0,
-        if pill_resp.hovered() { pal.fill_tertiary() } else { pal.fill_quaternary() },
-    );
-    if pill_resp.hovered() {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
-    let line_y = pill.top() + 7.0 + 6.0;
-    let (title_txt, right_txt, accent) = if running {
-        if paused {
+    // 进度 pill（44 高）：严格区分 需处理 > 已暂停 > 进行中（无假 0%）> 正常空闲。
+    // 用户可点右上 × 关闭（`app.progress.sidebar_pill_visible`）；关闭后不占 footer 高度，
+    // 下一次开始 / 继续索引时会自动重新弹出。
+    if show_progress {
+        let pill = Rect::from_min_max(
+            pos2(full.left() + 10.0, foot_top + 44.0),
+            pos2(full.right() - 10.0, foot_top + 44.0 + 44.0),
+        );
+        let line_y = pill.top() + 7.0 + 6.0;
+        // 关闭钮：靠右 22×22 命中区（对齐标题行）；胶囊主体可点区排除它，互不抢点击。
+        let close_rect = Rect::from_center_size(
+            pos2(pill.right() - 6.0 - 11.0, line_y),
+            vec2(22.0, 22.0),
+        );
+        let pill_main = Rect::from_min_max(pill.min, pos2(close_rect.left() - 2.0, pill.max.y));
+        let pill_resp = ui.interact(pill_main, egui::Id::new("hig-sb-progress"), Sense::click());
+        let close_resp = ui.interact(close_rect, egui::Id::new("hig-sb-progress-close"), Sense::click());
+        let close_resp = hig::hover_tip(&close_resp, "关闭索引进度（开始索引时会再次出现）");
+
+        let snap_arc = app.board.clone();
+        let snap = snap_arc.snapshot();
+        let running = snap.running();
+        let paused = snap.paused() || snap.user_paused();
+        let badge = app.mgmt.badge;
+        let painter = ui.painter().clone();
+        let hovered = pill_resp.hovered() || close_resp.hovered();
+        painter.rect_filled(
+            pill,
+            9.0,
+            if hovered { pal.fill_tertiary() } else { pal.fill_quaternary() },
+        );
+        if pill_resp.hovered() || close_resp.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        let (title_txt, right_txt, accent) = if running {
+            if paused {
+                (
+                    "索引已暂停".to_string(),
+                    match snap.percent {
+                        Some(pct) => format!("{pct}%"),
+                        None => format!("{} 张", thousands(snap.processed_running())),
+                    },
+                    pal.orange(),
+                )
+            } else {
+                (
+                    "正在索引".to_string(),
+                    match snap.percent {
+                        Some(pct) => format!("{pct}%"),
+                        None => format!("已发现 {} 张", thousands(snap.processed_running())),
+                    },
+                    pal.blue(),
+                )
+            }
+        } else if badge > 0 {
             (
-                "索引已暂停".to_string(),
-                match snap.percent {
-                    Some(pct) => format!("{pct}%"),
-                    None => format!("{} 张", thousands(snap.processed_running())),
-                },
+                format!("{} 项需处理", app.mgmt.badge_text()),
+                thousands(app.lib.total_in_db),
                 pal.orange(),
             )
         } else {
-            (
-                "正在索引".to_string(),
-                match snap.percent {
-                    Some(pct) => format!("{pct}%"),
-                    None => format!("已发现 {} 张", thousands(snap.processed_running())),
-                },
-                pal.blue(),
-            )
-        }
-    } else if badge > 0 {
-        (
-            format!("{} 项需处理", app.mgmt.badge_text()),
-            thousands(app.lib.total_in_db),
-            pal.orange(),
-        )
-    } else {
-        ("索引已完成".to_string(), thousands(app.lib.total_in_db), pal.green())
-    };
-    painter.text(
-        pos2(pill.left() + 10.0, line_y),
-        Align2::LEFT_CENTER,
-        &title_txt,
-        hig::medium(11.0),
-        pal.label(),
-    );
-    painter.text(
-        pos2(pill.right() - 10.0, line_y),
-        Align2::RIGHT_CENTER,
-        &right_txt,
-        hig::regular(11.0),
-        pal.label_tertiary(),
-    );
-    let bar = Rect::from_min_size(pos2(pill.left() + 10.0, line_y + 14.0), vec2(pill.width() - 20.0, 3.0));
-    painter.rect_filled(bar, 1.5, pal.fill_secondary());
-    if running && snap.percent.is_none() && !paused {
-        // 扫描期分母未冻结：画流动的不定长条，绝不显示假 0%
-        let t = ctx.input(|i| i.time) as f32;
-        let seg_w = (bar.width() * 0.32).max(16.0);
-        let phase = (t * 0.8).fract();
-        let x0 = bar.left() + phase * (bar.width() - seg_w);
-        painter.rect_filled(Rect::from_min_size(pos2(x0, bar.top()), vec2(seg_w, 3.0)), 1.5, accent);
-        ctx.request_repaint_after(std::time::Duration::from_millis(80));
-    } else {
-        let frac = if running {
-            snap.percent.unwrap_or(0) as f32 / 100.0
-        } else {
-            1.0
+            ("索引已完成".to_string(), thousands(app.lib.total_in_db), pal.green())
         };
-        let fill_w = (bar.width() * frac.clamp(0.0, 1.0)).max(0.0);
-        if fill_w > 0.0 {
-            painter.rect_filled(Rect::from_min_size(bar.min, vec2(fill_w, 3.0)), 1.5, accent);
+        painter.text(
+            pos2(pill.left() + 10.0, line_y),
+            Align2::LEFT_CENTER,
+            &title_txt,
+            hig::medium(11.0),
+            pal.label(),
+        );
+        // 右侧数字/百分比给关闭钮让出位置。
+        painter.text(
+            pos2(close_rect.left() - 2.0, line_y),
+            Align2::RIGHT_CENTER,
+            &right_txt,
+            hig::regular(11.0),
+            pal.label_tertiary(),
+        );
+        // 关闭钮：悬停时浅灰小圆角底 + 加深图标。
+        if close_resp.hovered() {
+            painter.rect_filled(close_rect, 6.0, pal.fill_secondary());
         }
-    }
-    if pill_resp.clicked() {
-        // 打开前先同步刷新快照，确保 attention / focus 落到最新问题页与问题行。
-        app.refresh_mgmt();
-        app.index_mgr.open_at(&app.mgmt);
+        icons::draw(
+            &painter,
+            Icon::Close,
+            Rect::from_center_size(close_rect.center(), vec2(9.0, 9.0)),
+            if close_resp.hovered() { pal.label() } else { pal.label_tertiary() },
+            1.6,
+        );
+        let bar = Rect::from_min_size(pos2(pill.left() + 10.0, line_y + 14.0), vec2(pill.width() - 20.0, 3.0));
+        painter.rect_filled(bar, 1.5, pal.fill_secondary());
+        if running && snap.percent.is_none() && !paused {
+            // 扫描期分母未冻结：画流动的不定长条，绝不显示假 0%
+            let t = ctx.input(|i| i.time) as f32;
+            let seg_w = (bar.width() * 0.32).max(16.0);
+            let phase = (t * 0.8).fract();
+            let x0 = bar.left() + phase * (bar.width() - seg_w);
+            painter.rect_filled(Rect::from_min_size(pos2(x0, bar.top()), vec2(seg_w, 3.0)), 1.5, accent);
+            ctx.request_repaint_after(std::time::Duration::from_millis(80));
+        } else {
+            let frac = if running {
+                snap.percent.unwrap_or(0) as f32 / 100.0
+            } else {
+                1.0
+            };
+            let fill_w = (bar.width() * frac.clamp(0.0, 1.0)).max(0.0);
+            if fill_w > 0.0 {
+                painter.rect_filled(Rect::from_min_size(bar.min, vec2(fill_w, 3.0)), 1.5, accent);
+            }
+        }
+        if close_resp.clicked() {
+            // 关闭胶囊：只是界面隐藏（内存状态），索引照常继续；下次开始/继续索引再弹出。
+            app.progress.dismiss_sidebar_pill();
+            ui.ctx().request_repaint();
+        } else if pill_resp.clicked() {
+            // 打开前先同步刷新快照，确保 attention / focus 落到最新问题页与问题行。
+            app.refresh_mgmt();
+            app.index_mgr.open_at(&app.mgmt);
+        }
     }
 
     acts
@@ -3861,6 +3892,30 @@ mod m8_library_fix_tests {
         let topbar = panel_block("egui::Panel::top(\"hig-toolbar-panel\")");
         assert!(topbar.contains(".fill(pal.glass_sidebar())"), "顶栏应改用原侧栏的 glass_sidebar");
         assert!(!topbar.contains("glass_bg()"), "顶栏不应再用 glass_bg");
+    }
+
+    /// 回归：侧栏索引进度胶囊有 × 可关闭，关闭后不占 footer 高度；开始索引时再自动弹出。
+    #[test]
+    fn sidebar_progress_pill_has_close_and_reappears_on_indexing() {
+        let src = include_str!("hig_library.rs");
+        let code = &src[..src.find("#[cfg(test)]").unwrap()];
+        assert!(code.contains("let show_progress = app.progress.sidebar_pill_visible();"));
+        assert!(
+            code.contains(
+                "let footer_h = 8.0 + 28.0 + if show_progress { 4.0 + 44.0 } else { 0.0 } + 10.0;"
+            ),
+            "关闭胶囊后 footer 应收回 4 + 44 的高度"
+        );
+        assert!(code.contains("egui::Id::new(\"hig-sb-progress-close\")"));
+        assert!(code.contains("Icon::Close"));
+        assert!(code.contains("app.progress.dismiss_sidebar_pill();"));
+        assert!(
+            code.contains(
+                "let pill_main = Rect::from_min_max(pill.min, pos2(close_rect.left() - 2.0, pill.max.y));"
+            ),
+            "胶囊主体点击区必须排除关闭钮，点 × 不得同时打开索引管理"
+        );
+        assert!(code.contains("} else if pill_resp.clicked() {"));
     }
 
     /// 回归（运行反馈）：点顶栏「⋯」的那一帧不能把刚打开的弹层当成「点了外面」关掉。
