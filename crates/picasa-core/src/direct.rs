@@ -559,10 +559,10 @@ pub fn count_images_recursive(dir: &Path, cap: usize) -> u32 {
     total
 }
 
-/// 列出一个目录下的一层子目录（名称 + 绝对路径 + **该子目录树的图片总数**）。
+/// 列出一个目录下的一层子目录（名称 + 绝对路径 + **该子目录直接包含的图片数**）。
 ///
-/// 只 `read_dir` 当前层、**不 stat 每个子目录里的文件**，因此即使 160GB 盘
-/// 也是毫秒级。用于直读模式下左栏的文件夹树导航（点一层进一层）。
+/// 只 `read_dir` 每个子目录的当前层，不递归、不解码：用户要求点目录只显示
+/// 该文件夹自己的图片，侧栏计数也必须与点进去看到的张数一致（不把孙目录算进来）。
 pub fn list_direct_subdirs(dir: &Path) -> std::io::Result<Vec<(String, PathBuf, u32)>> {
     let mut out = Vec::new();
     let rd = match fs::read_dir(dir) {
@@ -582,12 +582,30 @@ pub fn list_direct_subdirs(dir: &Path) -> std::io::Result<Vec<(String, PathBuf, 
         if name.starts_with('.') {
             continue;
         }
-        // 子树图片总数：和「点进去看到的张数」一致（上限防止超大目录卡住）。
-        let count = count_images_recursive(&path, MAX_DIRECT_PHOTOS);
+        // 直接图片数：和「点目录后看到的张数」一致（不递归子目录）。
+        let count = count_images_direct(&path, MAX_DIRECT_PHOTOS);
         out.push((name, path, count));
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(out)
+}
+
+/// 统计一个目录**直接**包含的图片文件数（只看当前一层，不进子目录）。
+fn count_images_direct(dir: &Path, cap: usize) -> u32 {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut total = 0u32;
+    for entry in rd.flatten() {
+        if total as usize >= cap {
+            break;
+        }
+        let Ok(ft) = entry.file_type() else { continue };
+        if ft.is_file() && is_image_file(&entry.path()) {
+            total += 1;
+        }
+    }
+    total
 }
 
 #[cfg(test)]
@@ -768,6 +786,38 @@ mod integration_tests {
         assert_eq!(subs.len(), 1);
         assert_eq!(subs[0].0, "sub");
         assert_eq!(subs[0].1, root.join("sub"));
+    }
+
+    /// 用户要求：点目录只展示该文件夹自己的图片；侧栏子目录计数必须是
+    /// **直接包含**的图片数，不能把子目录的图片也算进来。
+    #[test]
+    fn subdir_counts_are_direct_only_not_recursive() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        fs::write(root.join("top.jpg"), b"\xFF\xD8\xFF\xE0top").unwrap();
+        fs::create_dir_all(root.join("a/b/c")).unwrap();
+        fs::write(root.join("a/one.jpg"), b"\xFF\xD8\xFF\xE0one").unwrap();
+        fs::write(root.join("a/two.png"), b"\x89PNG\r\n\x1A\ntwo").unwrap();
+        fs::write(root.join("a/b/three.jpg"), b"\xFF\xD8\xFF\xE0three").unwrap();
+        fs::write(root.join("a/b/c/four.jpg"), b"\xFF\xD8\xFF\xE0four").unwrap();
+        fs::write(root.join("a/b/notes.txt"), b"not image").unwrap();
+
+        let subs = list_direct_subdirs(root).unwrap();
+        assert_eq!(subs.len(), 1);
+        assert_eq!(subs[0].0, "a");
+        assert_eq!(subs[0].2, 2, "a 只直接包含 one.jpg/two.png，不含 b、c 里的图片");
+        // 原有的递归计数 API 保持不变（其它地方仍用它统计整棵子树）。
+        assert_eq!(count_images_recursive(&root.join("a"), 100), 4);
+    }
+
+    /// 直读扫描取深度 0：只回当前目录的直接图片，不进入子目录。
+    #[test]
+    fn streaming_depth_zero_streams_only_direct_images() {
+        let (_d, root) = fixture("stream-depth-zero");
+        let mut rows = 0usize;
+        let scan = scan_direct_streaming(&root, 0, 100, || false, |b| rows += b.rows.len());
+        assert_eq!(rows, 2, "只送当前层的 a.png/b.jpg，不进 sub/c.heic");
+        assert!(!scan.truncated);
     }
 
     #[test]

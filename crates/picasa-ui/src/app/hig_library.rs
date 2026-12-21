@@ -463,10 +463,12 @@ fn sb_folder_item(
     (chev_resp.as_ref().is_some_and(|r| r.clicked()), row_resp)
 }
 
-/// 文件夹行交互：箭头/双击/点已选中行 = 展开折叠；点未选中行 = 打开并顺手展开。
+/// 文件夹行交互（用户要求）：
+/// - 点行名/图标 = 只选中并展示「这个文件夹直接包含的图片」，不展开下级文件夹；
+/// - 点旁边箭头 = 仅展开/折叠下级文件夹（不改照片区）。
 fn folder_row_actions(
     row: &picasa_core::FolderRowView,
-    active: bool,
+    _active: bool,
     chev_clicked: bool,
     resp: &Response,
     fallback_pos: Pos2,
@@ -482,20 +484,11 @@ fn folder_row_actions(
     };
     if chev_clicked {
         acts.push(toggle());
-    } else if resp.double_clicked() && row.has_children {
-        acts.push(toggle());
     } else if resp.clicked() {
-        if active && row.has_children {
-            acts.push(toggle());
-        } else {
-            if row.direct || row.folder_id.is_none() {
-                acts.push(SidebarAction::DirectOpen(row.path.clone()));
-            } else if let Some(id) = row.folder_id {
-                acts.push(SidebarAction::OpenFolder { path: row.path.clone(), id });
-            }
-            if row.has_children && row.collapsed {
-                acts.push(toggle());
-            }
+        if row.direct || row.folder_id.is_none() {
+            acts.push(SidebarAction::DirectOpen(row.path.clone()));
+        } else if let Some(id) = row.folder_id {
+            acts.push(SidebarAction::OpenFolder { path: row.path.clone(), id });
         }
     }
     if resp.secondary_clicked() {
@@ -4021,10 +4014,23 @@ mod m8_library_fix_tests {
         assert!(sb.contains("sb_folder_item(ui, pal, \"hig-sb-folder\""));
         assert!(sb.contains("\"hig-sb-imp-folder\""));
         let acts = &src[src.find("fn folder_row_actions(").unwrap()..src.find("fn sb_group_header(").unwrap()];
+        assert!(acts.contains("if chev_clicked {"), "只有点箭头才展开/折叠下级");
         assert!(acts.contains("SidebarAction::ToggleFolder(row.path.clone())"));
         assert!(acts.contains("SidebarAction::DirectExpand(row.path.clone())"));
-        assert!(acts.contains("if active && row.has_children"));
-        assert!(acts.contains("if row.has_children && row.collapsed"));
+        assert!(acts.contains("SidebarAction::DirectOpen(row.path.clone())"), "点行名只打开这个目录");
+        assert!(acts.contains("SidebarAction::OpenFolder"), "索引目录点行名只切到该目录");
+        assert!(
+            !acts.contains("row.has_children && row.collapsed"),
+            "点目录行不能再自动展开下级文件夹"
+        );
+        assert!(
+            !acts.contains("if active && row.has_children"),
+            "点已选中的目录行也不能改展开状态"
+        );
+        assert!(
+            !acts.contains("double_clicked"),
+            "只有旁边的箭头负责展开下级；双击行名不代劳"
+        );
     }
 
     /// 回归（用户要求）：「添加文件夹」按钮与分段视图切换（方格 / 瀑布 / 列表）同色——

@@ -133,13 +133,10 @@ fn tex_fit_scale(w: u32, h: u32, edge: u32) -> f32 {
 /// 大目录全树递归要好几秒，必须边扫边送：`Batch` 是增量，
 /// `Done` 带顶层子目录与截断标记。
 enum DirectScanMsg {
-    /// 一批照片 + 本批的「目录 → 张数」增量。
-    Batch(Vec<picasa_db::PhotoRow>, Vec<(std::path::PathBuf, u32)>),
-    /// 扫完了（顶层子目录 + 全树目录计数 + 是否截断）。
+    /// 一批当前文件夹直接包含的照片（流式追加到网格）。
+    Batch(Vec<picasa_db::PhotoRow>),
+    /// 扫完了（是否截断；照片数量直接取已追加的列表）。
     Done {
-        subdirs: Vec<(String, std::path::PathBuf, u32)>,
-        /// 全树「目录 → 图片数」，**不受照片条数上限影响**。
-        counts: Vec<(std::path::PathBuf, u32)>,
         truncated: bool,
         total: usize,
     },
@@ -173,52 +170,6 @@ pub(crate) fn direct_scan_needed(
     }
     // 在扫别的目录、或什么都没扫 → 需要发起（会取消那个旧的，是对的）。
     true
-}
-
-/// M6 直读树：把「某个目录有 n 张照片」累加到对应节点上。
-///
-/// `dir` 是扫描时的真实目录路径；树节点的 path 也是真实路径，
-/// 但两者可能一个是规范化、一个不是，所以两边都归一化后比较。
-fn add_tree_counts(node: &mut picasa_core::DirectTreeNode, dir: &std::path::Path, n: u32) {
-    let target = picasa_core::paths::canonical_string(dir);
-    fn walk(node: &mut picasa_core::DirectTreeNode, target: &str, n: u32) {
-        if picasa_core::paths::canonical_string(std::path::Path::new(&node.path)) == target {
-            node.photo_count = node.photo_count.saturating_add(n);
-        }
-        if let Some(children) = node.children.as_mut() {
-            for c in children {
-                walk(c, target, n);
-            }
-        }
-    }
-    walk(node, &target, n);
-}
-
-/// M6 直读树：用扫描收尾的**完整口径覆盖**树上计数（覆盖，不是累加）。
-///
-/// 流式批次已经往 `direct_dir_counts` 累加过增量，收尾再 `+=` 一遍就是双倍
-///（实机：`pap.er` 135 张显示成 282 张）。这里先按目录写"直接在当前目录里"
-/// 的张数，再自底向上把子树总数加到父节点，根节点即全树总数。
-fn set_tree_counts(
-    node: &mut picasa_core::DirectTreeNode,
-    counts: &std::collections::HashMap<String, u32>,
-) -> u32 {
-    let mut total = 0;
-    if let Some(children) = node.children.as_mut() {
-        for c in children.iter_mut() {
-            total += set_tree_counts(c, counts);
-        }
-    }
-    let own = counts
-        .get(&picasa_core::paths::canonical_string(std::path::Path::new(
-            &node.path,
-        )))
-        .copied()
-        .unwrap_or(0);
-    node.photo_count = total.saturating_add(own);
-    // 收尾口径是整棵树的真数：此后左栏可以把它当「已知」，不再画「…」占位。
-    node.count_known = true;
-    node.photo_count
 }
 
 /// M6 直读树：按路径递归查找节点（只读）。
@@ -401,9 +352,6 @@ pub struct OpenPicasaApp {
     anim_rx: std::sync::mpsc::Receiver<(i64, Result<Option<picasa_imaging::anim::Animation>, String>)>,
     /// 已经为哪张照片起过动画解码（防止每帧重复起线程）。
     anim_requested_for: Option<i64>,
-    /// 流式扫描期间累积的「目录 → 张数」。树在 `Done` 时才建，
-    /// 所以批次里的计数先攒在这里，建树后一次性应用。
-    direct_dir_counts: std::collections::HashMap<std::path::PathBuf, u32>,
     /// 展开箭头后台列子目录的返回：`(节点路径, 子目录列表)`。
     /// 与 `direct_rx`（照片扫描）分开，避免展开树时把照片列表换掉。
     direct_children_rx: Option<Receiver<DirectChildrenRow>>,
@@ -856,7 +804,6 @@ impl OpenPicasaApp {
             slideshow_next_at: 0.0,
             editor: None,
             direct_loaded_root: None,
-            direct_dir_counts: Default::default(),
             direct_children_rx: None,
             filter_menu_open: false,
             filter_menu_frame: u64::MAX,
@@ -3430,36 +3377,12 @@ impl OpenPicasaApp {
             if same {
                 for msg in drained {
                     match msg {
-                        DirectScanMsg::Batch(rows, counts) => {
+                        DirectScanMsg::Batch(rows) => {
                             // 增量追加 + 重排（几万张排序也就几毫秒）。
                             self.lib.append_direct_photos(rows);
-                            // 计数先攒着：树要到 `Done` 才建，此刻写会写丢。
-                            //
-                            // 按**祖先链**累加：树旁显示的是「点进去会看到多少张」，
-                            // 父节点必须是整棵子树的总数，不能只算直接子文件。
-                            let root_p = self.lib.direct_root_path().map(std::path::PathBuf::from);
-                            for (dir, n) in counts {
-                                let mut cur = dir;
-                                loop {
-                                    *self.direct_dir_counts.entry(cur.clone()).or_insert(0) += n;
-                                    let Some(parent) = cur.parent() else { break };
-                                    if parent == cur.as_path() {
-                                        break;
-                                    }
-                                    // 数到直读根为止，不再往上爬到整个磁盘。
-                                    if let Some(rp) = root_p.as_ref()
-                                        && cur.as_path() == rp.as_path()
-                                    {
-                                        break;
-                                    }
-                                    cur = parent.to_path_buf();
-                                }
-                            }
                             ctx.request_repaint();
                         }
                         DirectScanMsg::Done {
-                            subdirs,
-                            counts,
                             truncated,
                             total,
                         } => {
@@ -3469,19 +3392,21 @@ impl OpenPicasaApp {
                                 self.lib.photos.len()
                             };
                             self.direct_loaded_root = pending.clone();
-                            // 树：把顶层子目录填到对应节点（不重建整棵树）。
+                            // 树：只更新被点中节点的「直接图片数」，不自动展开、
+                            // 不自动填子目录——下级文件夹由点箭头时的
+                            // `expand_direct_node` 懒加载。
                             if let Some(root_path) = pending.clone() {
-                                let in_tree = self
+                                let existing = self
                                     .direct_tree
                                     .as_ref()
-                                    .is_some_and(|t| find_direct_node(t, &root_path).is_some());
-                                if in_tree {
+                                    .and_then(|t| find_direct_node(t, &root_path))
+                                    .is_some();
+                                if existing {
                                     if let Some(tree) = self.direct_tree.as_mut()
                                         && let Some(node) = find_direct_node_mut(tree, &root_path)
                                     {
-                                        node.set_children(subdirs);
-                                        node.expanded = true;
                                         node.photo_count = n as u32;
+                                        node.count_known = true;
                                     }
                                 } else {
                                     let raw = self
@@ -3494,23 +3419,11 @@ impl OpenPicasaApp {
                                         .map(|nm| nm.to_string_lossy().to_string())
                                         .unwrap_or_else(|| raw.clone());
                                     let mut node = picasa_core::DirectTreeNode::new(raw, name, 0);
-                                    node.set_children(subdirs);
-                                    node.expanded = true;
                                     node.photo_count = n as u32;
+                                    node.count_known = true;
+                                    node.expanded = false;
                                     self.direct_tree = Some(node);
                                 }
-                            }
-                            // 建树后应用目录计数：Done 给的是**全树完整口径**
-                            //（照片到 2 万张上限后仍继续数目录），覆盖流式期间的增量。
-                            self.direct_dir_counts = counts.into_iter().collect();
-                            if let Some(tree) = self.direct_tree.as_mut() {
-                                let by_dir: std::collections::HashMap<String, u32> = self
-                                    .direct_dir_counts
-                                    .iter()
-                                    .map(|(dir, n)| (picasa_core::paths::canonical_string(dir), *n))
-                                    .collect();
-                                let full = set_tree_counts(tree, &by_dir);
-                                tree.photo_count = full.max(n as u32);
                             }
                             self.sidebar_groups_dirty = true;
                             self.refresh_view_header();
@@ -3518,7 +3431,7 @@ impl OpenPicasaApp {
                             if truncated {
                                 self.lib.toast = Some((
                                     format!(
-                                        "照片超过 {} 张，网格只放前 {n} 张；左栏文件夹仍完整，点进去可看全部",
+                                        "这个文件夹的照片超过 {} 张，只显示前 {n} 张",
                                         picasa_core::MAX_DIRECT_PHOTOS
                                     ),
                                     6.0,
@@ -3541,17 +3454,12 @@ impl OpenPicasaApp {
         if let Some(rx) = self.direct_children_rx.as_ref()
             && let Ok((path, subs)) = rx.try_recv()
         {
-            // 子目录带来的「直接图片数」写进对应节点，供左栏树旁显示。
-            let counts: Vec<(std::path::PathBuf, u32)> =
-                subs.iter().map(|(_, p, n)| (p.clone(), *n)).collect();
+            // 箭头懒加载的子目录（计数 = 各自目录直接包含的图片数）。
             if let Some(tree) = self.direct_tree.as_mut()
                 && let Some(node) = find_direct_node_mut(tree, &path)
             {
                 node.set_children(subs);
                 node.expanded = true;
-                for (dir, n) in counts {
-                    add_tree_counts(tree, &dir, n);
-                }
                 self.sidebar_groups_dirty = true;
             }
             self.direct_children_rx = None;
@@ -5266,11 +5174,13 @@ impl OpenPicasaApp {
                 // M6 P0：若该路径属于某个「直接读文件」根，进入 FS 直读模式；
                 // 否则回到索引路径的文件夹视图。
                 let direct = self.find_direct_root_for(&path);
-                if let Some(root) = direct {
+                if direct.is_some() {
                     // 走完整入口：设 `direct_root` + 后台列目录 + 流式出图。
                     // 只调 `lib.enter_direct_root` 会留下上一批照片（网格停在
                     // 别的目录上），这正是「再点读文件的就没法显示图片」的一半。
-                    self.enter_direct_for_root(std::path::Path::new(&root));
+                    // 点的是子目录就进入子目录本身（只显示该目录直接图片），
+                    // 不能一律回到直读根，否则点子文件夹看到的还是根的图片。
+                    self.enter_direct_for_root(std::path::Path::new(&path));
                     self.lib.toast = Some(("这个文件夹直接读文件，不走索引".into(), 2.5));
                 } else {
                     // 先离开直读、再切视图：`Library::set_view` 在 `direct_root`
@@ -5278,6 +5188,19 @@ impl OpenPicasaApp {
                     // 于是新视图一张都不加载——实机「点索引文件夹变 0 张、
                     // 中间写着『没有符合条件的照片』」。
                     self.exit_direct_mode();
+                    // 用户要求：点侧栏目录只展示该文件夹直接包含的图片，不把
+                    // 子文件夹的照片并进来。全局「包含子文件夹」若开着，先关掉
+                    // 并写回设置，避免菜单/快捷键显示与实际视图不一致。
+                    if self.lib.recurse {
+                        if let Err(e) = self.lib.set_recurse(false) {
+                            tracing::warn!(error = %e, "关闭包含子文件夹失败");
+                        }
+                        if let Ok(db) = self.lib.db()
+                            && let Err(e) = db.set_recurse_subfolders(false)
+                        {
+                            tracing::warn!(error = %e, "写 recurse_subfolders 失败");
+                        }
+                    }
                     if let Err(e) = self.lib.set_view(View::Folder(id)) {
                         tracing::warn!(error = %e, "切换视图失败");
                     }
@@ -8032,7 +7955,6 @@ impl OpenPicasaApp {
             tracing::debug!(root = %canonical, "直读根未变，跳过重复扫描");
             return;
         }
-        self.direct_dir_counts.clear();
         if let Err(e) = self.lib.enter_direct_root(root) {
             tracing::warn!(error = %e, "进入直接读文件模式失败");
             self.lib.toast = Some(("无法读取该文件夹".into(), 4.0));
@@ -8065,32 +7987,21 @@ impl OpenPicasaApp {
             .spawn(move || {
                 let started = std::time::Instant::now();
                 let tx_batch = tx.clone();
+                // 只扫当前目录这一层：点目录 = 仅展示该文件夹直接包含的图片，
+                // 不把子文件夹递归并进来；子目录由侧栏箭头按需列出。
                 // 流式：每 STREAM_BATCH 张就发一批，UI 立刻能画出来。
                 let scan = picasa_core::scan_direct_streaming(
                     &scan_root,
-                    picasa_core::DEFAULT_DIRECT_DEPTH,
+                    0,
                     picasa_core::MAX_DIRECT_PHOTOS,
                     || cancel.load(Ordering::Relaxed),
                     |batch| {
-                        let _ = tx_batch.send(DirectScanMsg::Batch(batch.rows, batch.dir_counts));
+                        let _ = tx_batch.send(DirectScanMsg::Batch(batch.rows));
                     },
                 );
-                // 子目录导航：用扫描时 read_dir 拿到的**真实路径**。
-                // 不能拼 scan_root.join(name)：目录名含 emoji / 组合字符时经 NFC
-                // 归一化后与磁盘字节不同（实机 `🖼️ 图片`），拼出的路径读不出来。
-                // 顶层子目录的「直接图片数」从本帧扫描的 dir_counts 拿不到
-                // （已随批次送走），这里标注未知（0 由后续展开补）。
-                let subdirs: Vec<(String, std::path::PathBuf, u32)> = scan
-                    .top_subdirs
-                    .into_iter()
-                    .map(|(n, p)| (n, p, 0))
-                    .collect();
-                tracing::info!(root = %scan_root.display(), subdirs = subdirs.len(),
-                    truncated = scan.truncated,
+                tracing::info!(root = %scan_root.display(), truncated = scan.truncated,
                     ms = started.elapsed().as_millis() as u64, "直读扫描完成");
                 let _ = tx.send(DirectScanMsg::Done {
-                    subdirs,
-                    counts: scan.dir_counts,
                     truncated: scan.truncated,
                     total: 0,
                 });
@@ -9180,6 +9091,49 @@ mod m6_direct_nav_tests {
         assert_eq!(n.children.as_ref().unwrap()[0].depth, 1);
     }
 
+    /// 用户要求：点侧栏目录只展示该文件夹直接包含的图片，且不自动展开下级；
+    /// 下级文件夹只有点箭头才懒加载展开。
+    #[test]
+    fn sidebar_folder_click_is_direct_only_and_does_not_expand_tree() {
+        let src = include_str!("app.rs");
+        let prod = &src[..src.find("#[cfg(test)]").unwrap()];
+
+        // 直读扫描深度 = 0（不递归子目录），流式只出当前目录直接图片。
+        let start = prod.find("fn enter_direct_for_root(").unwrap();
+        let end = start + prod[start..].find("fn find_direct_root_for(").unwrap();
+        let enter = &prod[start..end];
+        assert!(
+            enter.contains("&scan_root,\n                    0,"),
+            "直读扫描必须 max_depth=0，只列当前文件夹"
+        );
+        assert!(
+            !enter.contains("DEFAULT_DIRECT_DEPTH"),
+            "不能再按全树深度扫描"
+        );
+
+        // 扫描收尾只更新被点中节点的直接计数；不填 children、不置 expanded。
+        let start = prod.find("DirectScanMsg::Done {").unwrap();
+        let end = start + prod[start..].find("if closed {").unwrap();
+        let done = &prod[start..end];
+        assert!(!done.contains("node.expanded = true"), "点目录不得自动展开下级");
+        assert!(!done.contains("node.set_children"), "点目录不得预填下级文件夹");
+        assert!(done.contains("node.photo_count = n as u32"));
+        assert!(done.contains("node.count_known = true"));
+        assert!(done.contains("node.expanded = false"), "新建直读根节点默认收起");
+
+        // 索引目录点行名：强制关掉全局「包含子文件夹」并写回，只显示本目录。
+        let start = prod
+            .find("SidebarAction::OpenFolder { path, id } =>")
+            .unwrap();
+        let end = start + prod[start..].find("SidebarAction::ShowView(view) =>").unwrap();
+        let open = &prod[start..end];
+        assert!(open.contains("self.lib.set_recurse(false)"));
+        assert!(open.contains("db.set_recurse_subfolders(false)"));
+        assert!(open.contains("self.lib.set_view(View::Folder(id))"));
+        // 直读目录点行名进入被点中的那个目录本身，不是一律回到直读根。
+        assert!(open.contains("self.enter_direct_for_root(std::path::Path::new(&path))"));
+    }
+
     /// FS 目录 id 段的边界（负数，且不与直读照片 id 混淆）。
     #[test]
     fn fs_dir_ids_are_recognized() {
@@ -9687,34 +9641,6 @@ mod m4_tests {
         assert_eq!(album_id_by_name(&[], "任何"), None);
     }
 
-    /// M6.1：扫描收尾的目录计数必须**覆盖**而不是累加。
-    ///
-    /// 实机 bug：`pap.er` 135 张显示成 282 张——流式批次已经往 `photo_count`
-    /// 加过增量，收尾又把完整口径 `+=` 了一遍。
-    #[test]
-    fn tree_counts_are_written_not_accumulated() {
-        let mut root = picasa_core::DirectTreeNode::new("/p", "p", 0);
-        root.set_children(vec![
-            ("a".to_string(), std::path::PathBuf::from("/p/a"), 0),
-            ("b".to_string(), std::path::PathBuf::from("/p/b"), 0),
-        ]);
-        root.photo_count = 147; // 流式阶段留下的值，必须被覆盖
-        let mut counts = std::collections::HashMap::new();
-        counts.insert("/p".to_string(), 135u32);
-        counts.insert("/p/a".to_string(), 10u32);
-        counts.insert("/p/b".to_string(), 10u32);
-        let total = super::set_tree_counts(&mut root, &counts);
-        assert_eq!(total, 155, "根计数 = 本层 135 + 子树 20");
-        assert_eq!(root.photo_count, 155);
-        let kids: Vec<u32> = root
-            .children
-            .as_ref()
-            .unwrap()
-            .iter()
-            .map(|c| c.photo_count)
-            .collect();
-        assert_eq!(kids, vec![10, 10]);
-    }
 }
 
 #[cfg(test)]
