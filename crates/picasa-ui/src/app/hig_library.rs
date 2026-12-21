@@ -67,6 +67,19 @@ fn toolbar_left_pad(sidebar_visible: bool) -> f32 {
     14.0 + if sidebar_visible { 0.0 } else { WINDOW_CONTROLS_CLEARANCE }
 }
 
+/// 侧栏折叠后，顶栏左侧「显示侧边栏」按钮的矩形（28×28，垂直居中）。
+/// 位于 `toolbar_left_pad(false)` 之后（macOS 上先让开原生红绿灯），紧挨着
+/// 面包屑的「图库」/标题左侧；侧栏展开时按钮仍在侧栏顶部，不重复画。
+fn topbar_sidebar_expand_rect(toolbar_rect: Rect) -> Rect {
+    Rect::from_min_size(
+        pos2(
+            toolbar_rect.left() + toolbar_left_pad(false),
+            toolbar_rect.center().y - 14.0,
+        ),
+        vec2(28.0, 28.0),
+    )
+}
+
 // =====================================================================
 // 小工具
 // =====================================================================
@@ -1045,7 +1058,8 @@ fn sidebar(
 
 // =====================================================================
 // 顶栏（52px）：面包屑 ｜ 分段视图 ｜ 收藏 · 编辑 · 幻灯片 · 添加文件夹 · 搜索 · 筛选 · 检查器 · 更多
-// 侧栏开关已搬进侧栏顶部（见 `sidebar_toggle_rect`）；侧栏隐藏后用「⋯」菜单恢复。
+// 侧栏开关在侧栏顶部（见 `sidebar_toggle_rect`）；侧栏折叠后，顶栏左侧面包屑
+// 「图库」左边显示展开按钮（`topbar_sidebar_expand_rect`），「⋯」菜单仍可恢复。
 // =====================================================================
 
 fn filter_is_active(app: &OpenPicasaApp) -> bool {
@@ -1121,9 +1135,20 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
             };
             let seg_w = hig::segmented_width(&painter, &seg_items, 12.0);
 
-            // ---------- 左侧：面包屑 / 标题（侧栏开关已搬进侧栏，这里从原按钮的位置开始） ----------
+            // ---------- 左侧：面包屑 / 标题 ----------
+            // 侧栏展开时开关在侧栏顶部；折叠后它在「图库」左侧重新出现，用来展开侧栏。
             let crumb_left = rect.left() + toolbar_left_pad(app.sidebar_visible);
-            let crumb_right = (right_left - 10.0 - seg_w - 8.0).max(crumb_left + 24.0);
+            let mut content_left = crumb_left;
+            if !app.sidebar_visible {
+                let expand_rect = topbar_sidebar_expand_rect(rect);
+                let resp = hig::icon_button(ui, pal, expand_rect, Icon::SidebarToggle, false, true);
+                let resp = hig::hover_tip(&resp, "显示侧边栏");
+                if resp.clicked() {
+                    app.sidebar_visible = true;
+                }
+                content_left = expand_rect.right() + 6.0;
+            }
+            let crumb_right = (right_left - 10.0 - seg_w - 8.0).max(content_left + 24.0);
             let f_link = hig::regular(13.0);
             let f_title = hig::semibold(15.0);
             let f_count = hig::regular(12.0);
@@ -1137,7 +1162,7 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
             // （仍不够时下面会用省略号简化），面包屑的祖先目录也按同一预算取舍。
             let title_side_w = 8.0 + cw;
             let title_min = 72.0_f32;
-            let mut x = crumb_left;
+            let mut x = content_left;
             let mut crumb_click: Option<Option<i64>> = None;
             let is_folder = matches!(app.lib.view, View::Folder(_));
             if is_folder {
@@ -3822,9 +3847,9 @@ mod m8_library_fix_tests {
         }
     }
 
-    /// 用户要求：把顶栏最左侧的侧栏开关搬进侧栏（顶部右端，避开 macOS 红绿灯）；
-    /// 原位置让给旁边的面包屑 / 文件目录。侧栏隐藏后按钮也跟着隐藏，
-    /// 所以「⋯」菜单里必须有「显示侧边栏」恢复入口。
+    /// 用户要求：侧栏展开时开关在侧栏顶部右端；折叠后按钮不能消失，
+    /// 要出现在顶栏「图库」面包屑左侧（这里同样先让开 macOS 红绿灯），点击展开侧栏。
+    /// 「⋯」菜单里保留「显示侧边栏」入口。
     #[test]
     fn sidebar_toggle_lives_in_sidebar_and_menu_can_restore_it() {
         let src = include_str!("hig_library.rs");
@@ -3833,10 +3858,23 @@ mod m8_library_fix_tests {
         assert!(sb.contains("Icon::SidebarToggle"), "侧栏开关必须画在侧栏里");
         assert_eq!(
             code.matches("Icon::SidebarToggle").count(),
-            1,
-            "顶栏不应再画侧栏开关（全文件只留侧栏这一处）"
+            2,
+            "侧栏展开时在侧栏顶部；折叠后在顶栏「图库」左侧（同一时刻只画一处）"
         );
         assert!(sb.contains("app.sidebar_visible = false;"), "点侧栏里的开关应隐藏侧栏");
+        let tb = &code[code.find("fn toolbar_panel(").unwrap()..code.find("fn chip_count(").unwrap()];
+        assert!(
+            tb.contains("if !app.sidebar_visible {")
+                && tb.contains("Icon::SidebarToggle")
+                && tb.contains("\"显示侧边栏\""),
+            "侧栏折叠后顶栏必须在「图库」左侧画展开按钮"
+        );
+        assert!(tb.contains("app.sidebar_visible = true;"), "点顶栏的展开按钮应恢复侧栏");
+        assert!(
+            tb.contains("content_left = expand_rect.right() + 6.0;")
+                && tb.contains("let mut x = content_left;"),
+            "面包屑 / 标题必须从展开按钮右侧开始，不能压住按钮"
+        );
         assert!(code.contains("\"显示侧边栏\""), "侧栏隐藏后必须有恢复入口");
         assert!(code.contains("app.sidebar_visible = !app.sidebar_visible,"), "菜单项应切换侧栏可见性");
         // 侧栏里的开关不能压住 macOS 红绿灯（x≈14..74），并且落在侧栏内。
@@ -3845,6 +3883,15 @@ mod m8_library_fix_tests {
         assert!(r.left() >= 74.0 + 12.0, "侧栏开关压到 macOS 红绿灯：{r:?}");
         assert!(r.right() <= SIDEBAR_W - 16.0 + 0.01, "开关超出侧栏右缘：{r:?}");
         assert!(r.top() >= 0.0 && r.bottom() <= 52.0, "开关应在侧栏顶部 52px 留白内：{r:?}");
+        // 折叠后的顶栏展开按钮：同样让开红绿灯、垂直居中在 52px 顶栏里。
+        let topbar = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, TOOLBAR_H));
+        let e = topbar_sidebar_expand_rect(topbar);
+        assert_eq!(e.left(), toolbar_left_pad(false));
+        if cfg!(target_os = "macos") {
+            assert!(e.left() >= 94.0, "顶栏展开按钮压到 macOS 红绿灯：{e:?}");
+        }
+        assert!((e.center().y - topbar.center().y).abs() < 0.01, "展开按钮应在顶栏垂直居中：{e:?}");
+        assert!((e.width() - 28.0).abs() < 0.01 && (e.height() - 28.0).abs() < 0.01);
     }
 
     /// 用户要求：顶栏选中按钮的样式与分段控件选中的「方格」一致（白底凸起 + 阴影）。

@@ -972,24 +972,31 @@ fn is_bright(c: Color32) -> bool {
 /// 舞台上的文字颜色（背景可能是深 / 浅）。
 /// 加载态 chip（M7-UI-05）：11.5px 文字 + 深色半透明圆角底，浮在照片与舞台
 /// 之上都可读；不再让文字裸着压在乱糟糟的缩略图上（ui-audit 的「加载态无底板」）。
-fn stage_chip(painter: &egui::Painter, center: egui::Pos2, text: &str) {
+fn stage_chip(painter: &egui::Painter, theme: &Theme, center: egui::Pos2, text: &str) {
     let font = FontId::new(11.5, egui::FontFamily::Proportional);
     let size = painter
         .layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE)
         .size();
     let pad = egui::vec2(12.0, 5.0);
     let rect = egui::Rect::from_center_size(center, size + pad * 2.0);
-    painter.rect_filled(
-        rect,
-        rect.height() / 2.0,
-        Color32::from_rgba_unmultiplied(18, 18, 18, 200),
-    );
+    let (bg, fg) = if theme.dark {
+        (
+            Color32::from_rgba_unmultiplied(18, 18, 18, 200),
+            Color32::from_rgb(0xE4, 0xE4, 0xE7),
+        )
+    } else {
+        (
+            Color32::from_rgba_unmultiplied(255, 255, 255, 236),
+            Color32::from_rgb(0x1d, 0x1d, 0x1f),
+        )
+    };
+    painter.rect_filled(rect, rect.height() / 2.0, bg);
     painter.text(
         center,
         Align2::CENTER_CENTER,
         text,
         font,
-        Color32::from_rgb(0xE4, 0xE4, 0xE7),
+        fg,
     );
 }
 
@@ -1014,14 +1021,12 @@ pub fn show(
     ui: &mut Ui,
     viewer: &mut Viewer,
     photos: &[PhotoRow],
-    _theme: &Theme,
+    theme: &Theme,
     has_focus: bool,
     film_thumbs: &[FilmThumb],
 ) -> Option<ViewerAction> {
-    // M7-UI-05：查看器是「暗房」——顶栏、信息栏、胶片条一律用暗色 token，
-    // 与主界面主题无关。否则亮色主题下舞台深、面板白，信息栏像贴了一张白纸
-    // （原型 S2 的对照）。舞台本身另由背景开关（黑 / 白 / 灰）决定。
-    let theme = &Theme::dark();
+    // 查看器与主界面同一套主题：亮色系统下是浅色展厅（浅灰底/白卡/深字），
+    // 暗色系统下保持暗房（原型 S2 的深色 chrome）。舞台底色另由背景开关决定。
     let mut action = None;
     let rect = ui.max_rect();
     let painter = ui.painter_at(rect);
@@ -1185,11 +1190,12 @@ pub fn show(
         };
         stage_chip(
             &main_painter,
+            theme,
             pos2(pane.center().x, pane.bottom() - 20.0),
             label,
         );
     } else {
-        stage_chip(&main_painter, pane.center(), "正在解码…");
+        stage_chip(&main_painter, theme, pane.center(), "正在解码…");
     }
 
     // ---- 实况播放按钮（M7-EXT-08）----
@@ -1293,7 +1299,7 @@ pub fn show(
             .x;
         let cy = (img_rect.bottom() - 20.0).clamp(pane.top() + 20.0, pane.bottom() - 20.0);
         let bar = Rect::from_center_size(pos2(pane.center().x, cy), vec2(tw + 26.0, 24.0));
-        main_painter.rect_filled(bar, 12.0, theme.chrome_bg);
+        main_painter.rect_filled(bar, 12.0, theme.overlay_bg);
         main_painter.rect_stroke(
             bar,
             12.0,
@@ -1358,12 +1364,17 @@ pub fn show(
             }
         }
         // 中缝分隔线
+        let seam = if is_bright(bg) {
+            Color32::from_black_alpha(30)
+        } else {
+            Color32::from_white_alpha(40)
+        };
         painter.line_segment(
             [
                 pos2(lay.canvas.center().x, lay.canvas.top()),
                 pos2(lay.canvas.center().x, lay.canvas.bottom()),
             ],
-            Stroke::new(1.0, Color32::from_white_alpha(40)),
+            Stroke::new(1.0, seam),
         );
         // M6 P1 S8：中缝圆心的同步锁（34 px）。上锁 = accent 实心，
         // 解锁 = 半透明描边，点一下互相切换。
@@ -1393,7 +1404,7 @@ pub fn show(
             // 锁形自绘：锁体（圆角方）+ 锁梁（半圆）。图标库里没有 Lock。
             let body = Rect::from_center_size(lock_c + vec2(0.0, 2.5), vec2(11.0, 8.5));
             let ink = if on {
-                theme.accent_ink
+                if theme.dark { theme.accent_ink } else { Color32::WHITE }
             } else {
                 Color32::from_white_alpha(220)
             };
@@ -1498,29 +1509,39 @@ pub fn show(
     // ---- chrome：顶栏 / 说明条 / 胶片条 / 信息栏 / 底栏 ----
     if chrome_visible {
         if viewer.index > 0 {
-            draw_big_chevron(&painter, left_zone.center(), false, 90);
+            draw_big_chevron(
+                &painter,
+                left_zone.center(),
+                false,
+                if is_bright(bg) { Color32::from_black_alpha(90) } else { Color32::from_white_alpha(90) },
+            );
         }
         if viewer.index + 1 < photos.len() {
-            draw_big_chevron(&painter, right_zone.center(), true, 90);
+            draw_big_chevron(
+                &painter,
+                right_zone.center(),
+                true,
+                if is_bright(bg) { Color32::from_black_alpha(90) } else { Color32::from_white_alpha(90) },
+            );
         }
 
-       crate::hig_viewer::topbar(&painter, ui, &lay, viewer, row, &mut action);
+       crate::hig_viewer::topbar(&painter, ui, &lay, viewer, theme, row, &mut action);
         if lay.caption.height() > 0.0 {
-           crate::hig_viewer::caption(&painter, &lay, viewer, row);
+           crate::hig_viewer::caption(&painter, &lay, viewer, theme, row);
         }
         if lay.filmstrip.height() > 0.0 {
-           crate::hig_viewer::filmstrip(&painter, ui, &lay, viewer, photos, film_thumbs, &mut action);
+           crate::hig_viewer::filmstrip(&painter, ui, &lay, viewer, theme, photos, film_thumbs, &mut action);
         }
-       crate::hig_viewer::statusbar(&painter, &lay, viewer, row, photos.len());
-       crate::hig_viewer::zoom_pill(&painter, ui, &lay, viewer, &mut action);
+       crate::hig_viewer::statusbar(&painter, &lay, viewer, theme, row, photos.len());
+       crate::hig_viewer::zoom_pill(&painter, ui, &lay, viewer, theme, &mut action);
         if let Some(panel) = lay.info_panel {
-           crate::hig_viewer::info_panel(&painter, ui, panel, viewer, row);
+           crate::hig_viewer::info_panel(&painter, ui, panel, viewer, theme, row);
         }
     }
 
     // M8：纯净看图模式的居中提示（原型 `.viewer-clean-badge`）。
     if viewer.clean_mode && !viewer.slideshow {
-       crate::hig_viewer::clean_hint(&painter, rect);
+       crate::hig_viewer::clean_hint(&painter, rect, theme);
     }
 
     // ---- 滚轮：缩放（默认）或翻页（P0-1 可配） ----
@@ -1622,8 +1643,8 @@ pub fn show(
         {
             action = Some(ViewerAction::Next);
         }
-        draw_big_chevron(&painter, prev_rect.center(), false, 80);
-        draw_big_chevron(&painter, next_rect.center(), true, 80);
+        draw_big_chevron(&painter, prev_rect.center(), false, Color32::from_white_alpha(80));
+        draw_big_chevron(&painter, next_rect.center(), true, Color32::from_white_alpha(80));
         // ✕
         let close_rect = Rect::from_center_size(pos2(hud.right() - 28.0, cy), Vec2::splat(26.0));
         if ui
@@ -2732,7 +2753,13 @@ fn compare_badge(
     let galley =
         painter.layout_no_wrap(text, FontId::new(10.5, egui::FontFamily::Proportional), ink);
     let rect = Rect::from_min_size(at, galley.size() + vec2(14.0, 6.0));
-    painter.rect_filled(rect, 4.0, Color32::from_black_alpha(110));
+    // 浅色舞台上用浅底深字，深色舞台沿用深底浅字。
+    let bg = if is_bright(ink) {
+        Color32::from_black_alpha(110)
+    } else {
+        Color32::from_white_alpha(215)
+    };
+    painter.rect_filled(rect, 4.0, bg);
     painter.galley(rect.min + vec2(7.0, 3.0), galley, ink);
 }
 
@@ -2878,8 +2905,7 @@ pub(crate) fn paint_rounded_image(
     painter.add(egui::Shape::Rect(shape));
 }
 
-fn draw_big_chevron(painter: &egui::Painter, center: egui::Pos2, right: bool, alpha: u8) {
-    let color = Color32::from_white_alpha(alpha);
+fn draw_big_chevron(painter: &egui::Painter, center: egui::Pos2, right: bool, color: Color32) {
     let s = Stroke::new(3.0, color);
     let d = 10.0;
     if right {
@@ -3942,9 +3968,9 @@ mod tests {
         // `show` 默认信息栏是开的：窗格被推窄到 316 宽的信息栏左边，测试必须同一套布局。
         let pane = layout_ex(rect, true, false, false, false, true, false).main_pane;
         // 和 `show` 用同一套几何：照片 4000×3000 → 适合缩放 → 控件锚在照片左下角。
-        let fit = fit_zoom(pane, 4000.0, 3000.0, &Theme::dark());
+        let fit = fit_zoom(pane, 4000.0, 3000.0, &theme);
         let img = Rect::from_center_size(
-            fit_pane(pane, &Theme::dark()).center(),
+            fit_pane(pane, &theme).center(),
             vec2(4000.0 * fit, 3000.0 * fit),
         );
         let pos = live_chip_rect(pane, img).center();
@@ -4032,12 +4058,12 @@ mod tests {
         // PageDown = 适合：下一帧按可用宽度重算，且不超过 100%（空说明条自动收起）
         v.request_fit();
         run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let lay = layout_ex(stage_rect(), true, false, true, false, true, false);
+        let lay = layout_ex(stage_rect(), true, false, false, false, true, false);
         let fit = fit_zoom(
             lay.main_pane,
             4000.0,
             3000.0,
-            &Theme::for_appearance(Appearance::Dark),
+            &Theme::for_appearance(Appearance::Light),
         );
         assert!(
             (v.zoom - fit).abs() < 1e-4,
@@ -4092,12 +4118,12 @@ mod tests {
 
         // 帧 1：默认信息栏打开 → 按推窄后的窗格适合（空说明条自动收起）
         run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let open = layout_ex(stage_rect(), true, false, true, false, true, false);
+        let open = layout_ex(stage_rect(), true, false, false, false, true, false);
         let fit_open = fit_zoom(
             open.main_pane,
             4000.0,
             3000.0,
-            &Theme::for_appearance(Appearance::Dark),
+            &Theme::for_appearance(Appearance::Light),
         );
         assert!(
             (v.zoom - fit_open).abs() < 1e-4,
@@ -4109,12 +4135,12 @@ mod tests {
         // 帧 2：关掉信息栏，窗格变宽 → 仍应「适合」新的更宽窗格
         v.toggle_info();
         run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let closed = layout_ex(stage_rect(), false, false, true, false, true, false);
+        let closed = layout_ex(stage_rect(), false, false, false, false, true, false);
         let fit_closed = fit_zoom(
             closed.main_pane,
             4000.0,
             3000.0,
-            &Theme::for_appearance(Appearance::Dark),
+            &Theme::for_appearance(Appearance::Light),
         );
         assert!(
             (v.zoom - fit_closed).abs() < 1e-4,
@@ -4126,12 +4152,12 @@ mod tests {
         // 帧 3：并排比较 → 主窗格减半，仍应适合
         v.compare = true;
         run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let cmp = layout(stage_rect(), false, true, true);
+        let cmp = layout(stage_rect(), false, true, false);
         let fit_cmp = fit_zoom(
             cmp.main_pane,
             4000.0,
             3000.0,
-            &Theme::for_appearance(Appearance::Dark),
+            &Theme::for_appearance(Appearance::Light),
         );
         assert!(
             (v.zoom - fit_cmp).abs() < 1e-4,
@@ -4158,24 +4184,24 @@ mod tests {
         let mut v = Viewer::new(0);
         v.info_open = false;
         run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let closed = layout(stage_rect(), false, false, true);
+        let closed = layout(stage_rect(), false, false, false);
         let fit_closed = fit_zoom(
             closed.main_pane,
             4000.0,
             400.0,
-            &Theme::for_appearance(Appearance::Dark),
+            &Theme::for_appearance(Appearance::Light),
         );
         assert!((v.zoom - fit_closed).abs() < 1e-4);
 
         // 打开信息栏：窗格推窄，用户未手动缩放 → 应重新适合
         v.toggle_info();
         run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let open = layout(stage_rect(), true, false, true);
+        let open = layout(stage_rect(), true, false, false);
         let fit_open = fit_zoom(
             open.main_pane,
             4000.0,
             400.0,
-            &Theme::for_appearance(Appearance::Dark),
+            &Theme::for_appearance(Appearance::Light),
         );
         // 1% 容差：窗格几何按像素取整，宽幅图（4000×400）上 1px 误差会被
         // 4000 放大，严格相等在 M7 单主题布局下不再成立。
@@ -4396,20 +4422,34 @@ mod tests {
         assert_eq!(display_title(&photos(1)[0]), "IMG_0001");
     }
 
-    /// V1：亮色主题下展厅必须是浅色（浅灰底 + 白卡片 + 浅色控件），
-    /// 不能把大块深色暗房画布带进亮色；暗色仍是对应的深色。
+    /// 用户要求：查看器跟随系统/应用主题——亮色下是浅色展厅（浅灰底 + 白卡），
+    /// 暗色下保持暗房。此前 M7-UI-05 的「恒暗房」已撤销。
     #[test]
-    fn viewer_is_always_a_dark_room() {
-        // M7-UI-05：查看器是暗房——亮色主界面下、进入全屏看图时顶栏/信息栏/胶片条
-        // 也必须压暗，让照片成为唯一亮的东西（原型评审结论，ui-audit P1）。
-        let light = Theme::dark();
+    fn viewer_follows_theme_light_and_dark() {
+        let light = Theme::light();
+        assert!(is_bright(light.viewer_chrome_bg), "亮色查看器顶栏/底栏应是浅色");
+        assert!(is_bright(light.viewer_card), "亮色查看器卡片应是白色");
+        assert!(is_bright(Bg::Black.color(&light)), "亮色舞台默认应是浅灰底");
+        let dark = Theme::dark();
+        assert!(!is_bright(dark.viewer_chrome_bg), "暗色查看器顶栏/底栏应是深色");
+        assert!(!is_bright(dark.viewer_card), "暗色查看器卡片应是深色");
+        assert!(!is_bright(Bg::Black.color(&dark)), "暗色舞台默认应是暗的");
+    }
+
+    /// 回归：`show()` 不能再把传入的主题换成 `Theme::dark()`（那会让亮色系统
+    /// 下的查看器变成黑房）；chrome 必须用调用方传进来的主题。
+    #[test]
+    fn viewer_show_uses_caller_theme_instead_of_forcing_dark() {
+        let src = include_str!("viewer.rs");
+        let start = src.find("pub fn show(").expect("show");
+        let head = &src[start..start + 500];
+        assert!(head.contains("theme: &Theme"), "show 必须接收应用当前主题");
         assert!(
-            !is_bright(light.viewer_chrome_bg),
-            "查看器顶栏/底栏必须是暗色"
+            !head.contains("Theme::dark()"),
+            "show 开头不能再强制 Theme::dark()"
         );
-        assert!(!is_bright(light.viewer_card), "照片卡片必须是暗色");
-        let stage = Bg::Black.color(&Theme::dark());
-        assert!(!is_bright(stage), "黑白舞台的「黑」必须是暗的");
+        let body = &src[start..(start + 4000).min(src.len())];
+        assert!(body.contains("theme.dark"), "暗色/亮色由传入主题的 dark 决定");
     }
 
     /// V2：「照片信息」要有缩略图 + 标题 + 文件名、曝光四宫格，

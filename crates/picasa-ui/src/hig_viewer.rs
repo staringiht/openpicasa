@@ -13,16 +13,36 @@ use crate::app::hig_library;
 use crate::hig;
 use crate::icons::{self, Icon};
 use crate::viewer::{self, FilmThumb, StageLayout, Viewer, ViewerAction};
+use crate::theme::Theme;
 
-fn wt(a: u8) -> Color32 {
-    Color32::from_white_alpha(a)
+/// 半透明描边 / 分隔线的中性墨色：暗色主题下是白墨，亮色主题下是黑墨。
+fn wt(theme: &Theme, a: u8) -> Color32 {
+    if theme.dark {
+        Color32::from_white_alpha(a)
+    } else {
+        Color32::from_black_alpha(a)
+    }
 }
 
-fn ink(a: u8) -> Color32 {
-    Color32::from_rgba_unmultiplied(245, 245, 247, a)
+/// 文字墨色：暗色主题用浅字，亮色主题用深字（透明度档位沿用同一套）。
+fn ink(theme: &Theme, a: u8) -> Color32 {
+    if theme.dark {
+        Color32::from_rgba_unmultiplied(245, 245, 247, a)
+    } else {
+        Color32::from_rgba_unmultiplied(29, 29, 31, a)
+    }
 }
 
-const ORANGE: Color32 = Color32::from_rgb(255, 159, 10);
+/// 顶栏左簇（返回图库 / 收藏 / 位置 / 比较 / 编辑）的起始留白。
+/// macOS 的 `fullsize_content_view` 把原生红绿灯嵌进这条 48px 顶栏左端
+/// （实测约 x=16..68），所以按钮必须从 x≥94 起；与 `viewer.rs` 的 `TB_PAD` 同源。
+/// 非 macOS 没有内嵌红绿灯，沿用原来的 16px 留白，不浪费横向空间。
+const TOPBAR_LEFT_PAD: f32 = if cfg!(target_os = "macos") { 94.0 } else { 16.0 };
+
+/// 顶栏左簇第一枚按钮（返回图库）的左缘 x 坐标。
+fn topbar_left_cluster_left(top: Rect) -> f32 {
+    top.left() + TOPBAR_LEFT_PAD
+}
 
 /// 顶栏按钮的宽度：文字（可选图标）+ 左右 9px 内边距，最小 28。
 fn btn_w(painter: &Painter, label: &str, icon: Option<Icon>) -> f32 {
@@ -39,7 +59,8 @@ fn btn_w(painter: &Painter, label: &str, icon: Option<Icon>) -> f32 {
     (tw + iw + 18.0).max(28.0)
 }
 
-/// 原型 `.v-btn`：28 高、圆角 8、12px/500；激活态蓝底蓝字，悬停白 12%。
+/// 原型 `.v-btn`：28 高、圆角 8、12px/500；激活态蓝底蓝字，悬停浅底。
+/// 暗色主题沿用暗房高对比配色，亮色主题切到对应的高亮色。
 fn vbtn(
     ui: &Ui,
     painter: &Painter,
@@ -48,12 +69,18 @@ fn vbtn(
     icon: Option<Icon>,
     active: bool,
     id: &str,
+    theme: &Theme,
 ) -> bool {
     let resp = ui.interact(rect, ui.id().with(("hig-vtop", id)), Sense::click());
+    let pal = hig::Pal::new(theme);
     let bg = if active {
-        Color32::from_rgba_unmultiplied(10, 132, 255, 64)
+        if pal.dark {
+            Color32::from_rgba_unmultiplied(10, 132, 255, 64)
+        } else {
+            pal.blue_tint()
+        }
     } else if resp.hovered() {
-        Color32::from_white_alpha(31)
+        if pal.dark { Color32::from_white_alpha(31) } else { pal.fill_tertiary() }
     } else {
         Color32::TRANSPARENT
     };
@@ -61,9 +88,11 @@ fn vbtn(
         painter.rect_filled(rect, 8.0, bg);
     }
     let fg = if active {
-        Color32::from_rgb(0x40, 0x9c, 0xff)
+        if pal.dark { Color32::from_rgb(0x40, 0x9c, 0xff) } else { pal.blue() }
+    } else if !pal.dark && resp.hovered() {
+        pal.label()
     } else {
-        ink(217)
+        ink(theme, 217)
     };
     let font = hig::medium(12.0);
     let tw = if label.is_empty() {
@@ -112,6 +141,7 @@ pub fn topbar(
     ui: &Ui,
     lay: &StageLayout,
     viewer: &Viewer,
+    theme: &Theme,
     _row: &PhotoRow,
     action: &mut Option<ViewerAction>,
 ) {
@@ -119,10 +149,16 @@ pub fn topbar(
     if top.height() <= 0.0 {
         return;
     }
-    painter.rect_filled(top, 0.0, Color32::from_rgba_unmultiplied(20, 20, 22, 235));
+    let pal = hig::Pal::new(theme);
+    let bar_bg = if pal.dark {
+        Color32::from_rgba_unmultiplied(20, 20, 22, 235)
+    } else {
+        pal.bg_secondary()
+    };
+    painter.rect_filled(top, 0.0, bar_bg);
     painter.line_segment(
         [top.left_bottom(), top.right_bottom()],
-        Stroke::new(1.0, Color32::from_white_alpha(26)),
+        Stroke::new(1.0, if pal.dark { Color32::from_white_alpha(26) } else { pal.separator() }),
     );
 
     let cy = top.center().y;
@@ -136,7 +172,7 @@ pub fn topbar(
             let w = btn_w(painter, label, icon);
             let r = Rect::from_min_size(pos2(right - w, cy - h / 2.0), vec2(w, h));
             right -= w + gap;
-            if vbtn(ui, painter, r, label, icon, active, id) {
+            if vbtn(ui, painter, r, label, icon, active, id, theme) {
                 *action = Some(act);
             }
         };
@@ -153,13 +189,14 @@ pub fn topbar(
     }
 
     // ---- 左端组：返回图库 收藏 位置 比较 编辑 ----
-    let mut x = top.left() + 16.0;
+    // 左端先给 macOS 红绿灯让位（用户反馈：按钮和窗口红绿灯叠在一起）。
+    let mut x = topbar_left_cluster_left(top);
     {
         let mut lbtn = |label: &str, icon: Option<Icon>, active: bool, id: &str, act: ViewerAction| {
             let w = btn_w(painter, label, icon);
             let r = Rect::from_min_size(pos2(x, cy - h / 2.0), vec2(w, h));
             x += w + gap;
-            if vbtn(ui, painter, r, label, icon, active, id) {
+            if vbtn(ui, painter, r, label, icon, active, id, theme) {
                 *action = Some(act);
             }
         };
@@ -180,24 +217,36 @@ pub fn topbar(
                 Align2::RIGHT_CENTER,
                 nm,
                 hig::regular(12.0),
-                ink(166),
+                ink(theme, 166),
             );
         }
     }
 }
 
 /// 说明条（42 高）：说明 + 标签徽章 + 右端星级。
-pub fn caption(painter: &Painter, lay: &StageLayout, viewer: &Viewer, row: &PhotoRow) {
+pub fn caption(
+    painter: &Painter,
+    lay: &StageLayout,
+    viewer: &Viewer,
+    theme: &Theme,
+    row: &PhotoRow,
+) {
     let r = lay.caption;
     if r.height() <= 0.0 {
         return;
     }
-    painter.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(18, 18, 20, 235));
-    painter.line_segment([r.left_top(), r.right_top()], Stroke::new(1.0, wt(20)));
+    let pal = hig::Pal::new(theme);
+    let bar_bg = if pal.dark {
+        Color32::from_rgba_unmultiplied(18, 18, 20, 235)
+    } else {
+        pal.bg_elevated()
+    };
+    painter.rect_filled(r, 0.0, bar_bg);
+    painter.line_segment([r.left_top(), r.right_top()], Stroke::new(1.0, wt(theme, 20)));
 
     let cy = r.center().y;
     let font = hig::regular(12.0);
-    let fg = ink(219);
+    let fg = ink(theme, 219);
 
     // 星级（右端）
     let star_w = 12.0_f32;
@@ -207,7 +256,7 @@ pub fn caption(painter: &Painter, lay: &StageLayout, viewer: &Viewer, row: &Phot
     for i in 0..5 {
         let filled = (i as i64) < row.rating;
         let c = pos2(stars_left + i as f32 * (star_w + star_gap) + star_w / 2.0, cy);
-        let col = if filled { ORANGE } else { wt(70) };
+        let col = if filled { theme.star } else { wt(theme, 70) };
         icons::draw(
             painter,
             Icon::Star,
@@ -233,7 +282,6 @@ pub fn caption(painter: &Painter, lay: &StageLayout, viewer: &Viewer, row: &Phot
         if tx + bw > tags_left_limit {
             break;
         }
-        let pal = crate::hig::Pal { dark: true };
         hig::badge(painter, &pal, pos2(tx, cy - 9.0), t, hig::BadgeKind::Neutral, false);
         tx += bw + 5.0;
     }
@@ -253,6 +301,7 @@ pub fn filmstrip(
     ui: &Ui,
     lay: &StageLayout,
     viewer: &Viewer,
+    theme: &Theme,
     photos: &[PhotoRow],
     film_thumbs: &[FilmThumb],
     action: &mut Option<ViewerAction>,
@@ -261,8 +310,14 @@ pub fn filmstrip(
     if strip.height() <= 0.0 {
         return;
     }
-    painter.rect_filled(strip, 0.0, Color32::from_rgb(0x0d, 0x0d, 0x0f));
-    painter.line_segment([strip.left_top(), strip.right_top()], Stroke::new(1.0, wt(20)));
+    let pal = hig::Pal::new(theme);
+    let strip_bg = if pal.dark {
+        Color32::from_rgb(0x0d, 0x0d, 0x0f)
+    } else {
+        pal.bg_elevated()
+    };
+    painter.rect_filled(strip, 0.0, strip_bg);
+    painter.line_segment([strip.left_top(), strip.right_top()], Stroke::new(1.0, wt(theme, 20)));
     let _ = photos;
     let slots = viewer::filmstrip_slots(strip, photos.len(), viewer.index);
     for slot in &slots {
@@ -285,21 +340,21 @@ pub fn filmstrip(
                 );
             }
             None => {
-                painter.rect_filled(slot.rect, 6.0, wt(14));
+                painter.rect_filled(slot.rect, 6.0, wt(theme, 14));
             }
         }
         if is_current {
             painter.rect_stroke(
                 slot.rect,
                 6.0,
-                Stroke::new(2.0, Color32::from_rgb(0x0a, 0x84, 0xff)),
+                Stroke::new(2.0, pal.blue()),
                 StrokeKind::Inside,
             );
         } else if resp.hovered() {
             painter.rect_stroke(
                 slot.rect,
                 6.0,
-                Stroke::new(1.0, wt(60)),
+                Stroke::new(1.0, wt(theme, 60)),
                 StrokeKind::Inside,
             );
         }
@@ -313,15 +368,28 @@ pub fn filmstrip(
 }
 
 /// 底栏（26 高，`#141416`）：左侧尺寸/大小/序号，右侧「纵向看图占比」。
-pub fn statusbar(painter: &Painter, lay: &StageLayout, viewer: &Viewer, row: &PhotoRow, count: usize) {
+pub fn statusbar(
+    painter: &Painter,
+    lay: &StageLayout,
+    viewer: &Viewer,
+    theme: &Theme,
+    row: &PhotoRow,
+    count: usize,
+) {
     let bar = lay.status;
     if bar.height() <= 0.0 {
         return;
     }
-    painter.rect_filled(bar, 0.0, Color32::from_rgb(0x14, 0x14, 0x16));
-    painter.line_segment([bar.left_top(), bar.right_top()], Stroke::new(1.0, wt(20)));
+    let pal = hig::Pal::new(theme);
+    let bar_bg = if pal.dark {
+        Color32::from_rgb(0x14, 0x14, 0x16)
+    } else {
+        pal.bg_secondary()
+    };
+    painter.rect_filled(bar, 0.0, bar_bg);
+    painter.line_segment([bar.left_top(), bar.right_top()], Stroke::new(1.0, wt(theme, 20)));
 
-    let fg = ink(148);
+    let fg = ink(theme, 148);
     let font = hig::regular(11.0);
     let cy = bar.center().y;
 
@@ -358,15 +426,22 @@ pub fn zoom_pill(
     ui: &Ui,
     lay: &StageLayout,
     viewer: &Viewer,
+    theme: &Theme,
     action: &mut Option<ViewerAction>,
 ) {
     let pill = viewer::zoom_pill_rect(lay);
     let cells = viewer::zoom_pill_cells(pill);
-    painter.rect_filled(pill, pill.height() / 2.0, Color32::from_rgba_unmultiplied(28, 28, 30, 200));
+    let pal = hig::Pal::new(theme);
+    let pill_bg = if pal.dark {
+        Color32::from_rgba_unmultiplied(28, 28, 30, 200)
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 236)
+    };
+    painter.rect_filled(pill, pill.height() / 2.0, pill_bg);
     painter.rect_stroke(
         pill,
         pill.height() / 2.0,
-        Stroke::new(1.0, wt(36)),
+        Stroke::new(1.0, wt(theme, 36)),
         StrokeKind::Inside,
     );
     painter.line_segment(
@@ -374,16 +449,16 @@ pub fn zoom_pill(
             pos2(cells.divider_x, pill.center().y - 7.0),
             pos2(cells.divider_x, pill.center().y + 7.0),
         ],
-        Stroke::new(1.0, wt(64)),
+        Stroke::new(1.0, wt(theme, 64)),
     );
 
-    let fg = Color32::from_rgb(245, 245, 247);
+    let fg = if pal.dark { Color32::from_rgb(245, 245, 247) } else { pal.label() };
     let font = hig::medium(11.5);
 
     let mut cell = |r: Rect, label: &str, id: &str, act: ViewerAction| {
         let resp = ui.interact(r.shrink2(vec2(2.0, 3.0)), ui.id().with(("hig-vzoom", id)), Sense::click());
         if resp.hovered() {
-            painter.rect_filled(r.shrink2(vec2(2.0, 3.0)), 6.0, wt(26));
+            painter.rect_filled(r.shrink2(vec2(2.0, 3.0)), 6.0, wt(theme, 26));
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
         painter.text(r.center(), Align2::CENTER_CENTER, label, font.clone(), fg);
@@ -458,26 +533,38 @@ fn histo(painter: &Painter, rect: Rect, h: &picasa_imaging::Histogram) {
 }
 
 /// 纯净看图模式提示（顶部居中胶囊）。
-pub fn clean_hint(painter: &Painter, full: Rect) {
+pub fn clean_hint(painter: &Painter, full: Rect, theme: &Theme) {
     let text = "纯净看图模式 · 按 Tab 或点击任意位置恢复";
     let font = hig::regular(11.5);
     let tw = hig::text_width(painter, text, font.clone());
     let w = tw + 24.0;
     let h = 27.0;
     let r = Rect::from_min_size(pos2(full.center().x - w / 2.0, full.top() + 14.0), vec2(w, h));
-    painter.rect_filled(r, h / 2.0, Color32::from_rgba_unmultiplied(28, 28, 30, 204));
-    painter.rect_stroke(r, h / 2.0, Stroke::new(1.0, wt(36)), StrokeKind::Inside);
-    painter.text(r.center(), Align2::CENTER_CENTER, text, font, ink(230));
+    let bg = if theme.dark {
+        Color32::from_rgba_unmultiplied(28, 28, 30, 204)
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 236)
+    };
+    painter.rect_filled(r, h / 2.0, bg);
+    painter.rect_stroke(r, h / 2.0, Stroke::new(1.0, wt(theme, 36)), StrokeKind::Inside);
+    painter.text(r.center(), Align2::CENTER_CENTER, text, font, ink(theme, 230));
 }
 
-/// 右侧「照片信息」栏（288 宽，`#1c1c1e`，无预览图——与原型的 `.viewer-info` 一致）。
-pub fn info_panel(painter: &Painter, ui: &mut Ui, panel: Rect, viewer: &Viewer, row: &PhotoRow) {
-    painter.rect_filled(panel, 0.0, Color32::from_rgb(0x1c, 0x1c, 0x1e));
+/// 右侧「照片信息」栏（暗房 288 宽 `#1c1c1e` / 亮色 328 宽浅灰底，无预览图）。
+pub fn info_panel(
+    painter: &Painter,
+    ui: &mut Ui,
+    panel: Rect,
+    viewer: &Viewer,
+    theme: &Theme,
+    row: &PhotoRow,
+) {
+    let pal = hig::Pal::new(theme);
+    painter.rect_filled(panel, 0.0, pal.bg_secondary());
     painter.line_segment(
         [panel.left_top(), panel.left_bottom()],
-        Stroke::new(1.0, wt(26)),
+        Stroke::new(1.0, wt(theme, 26)),
     );
-    let pal = hig::Pal { dark: true };
 
     let mut child = ui.new_child(
         egui::UiBuilder::new()
@@ -497,8 +584,15 @@ pub fn info_panel(painter: &Painter, ui: &mut Ui, panel: Rect, viewer: &Viewer, 
             let gap = 14.0_f32;
             let painter = ui.painter().clone();
 
-            let sub = ink(128); // rgba(245,245,247,.5)
-            let label = Color32::from_rgb(245, 245, 247);
+            // 次要/主要文字：暗色浅字、亮色深字（同一档透明度）。
+            let sub = ink(theme, 128);
+            let label = ink(theme, 255);
+            // 信息卡片：暗色 `#2c2c2e`，亮色白卡 + 发丝边。
+            let card_bg = if pal.dark {
+                Color32::from_rgb(0x2c, 0x2c, 0x2e)
+            } else {
+                pal.bg_elevated()
+            };
 
             // ---- 标题 + 日期（+ 已收藏徽章）----
             let title_w = w - if row.starred { 64.0 } else { 0.0 };
@@ -515,7 +609,7 @@ pub fn info_panel(painter: &Painter, ui: &mut Ui, panel: Rect, viewer: &Viewer, 
                 Align2::LEFT_TOP,
                 &hig_library::date_short(row.eff_taken_at),
                 hig::regular(11.0),
-                ink(166),
+                ink(theme, 166),
             );
             if row.starred {
                 let bw = hig::badge_width(&painter, "已收藏", false);
@@ -535,11 +629,11 @@ pub fn info_panel(painter: &Painter, ui: &mut Ui, panel: Rect, viewer: &Viewer, 
                 let galley = painter.layout(
                     viewer.caption_text.clone(),
                     hig::regular(12.0),
-                    ink(199),
+                    ink(theme, 199),
                     w,
                 );
                 let h = galley.size().y;
-                painter.galley(pos2(x, y), galley, ink(199));
+                painter.galley(pos2(x, y), galley, ink(theme, 199));
                 y += h + gap;
             }
 
@@ -591,8 +685,8 @@ pub fn info_panel(painter: &Painter, ui: &mut Ui, panel: Rect, viewer: &Viewer, 
                         pos2(x + col as f32 * (cw + 6.0), y + row_i as f32 * (ch + 6.0)),
                         vec2(cw, ch),
                     );
-                    painter.rect_filled(cell, 10.0, Color32::from_rgb(0x2c, 0x2c, 0x2e));
-                    painter.rect_stroke(cell, 10.0, Stroke::new(1.0, wt(20)), StrokeKind::Inside);
+                    painter.rect_filled(cell, 10.0, card_bg);
+                    painter.rect_stroke(cell, 10.0, Stroke::new(1.0, wt(theme, 20)), StrokeKind::Inside);
                     painter.text(
                         pos2(cell.left() + 10.0, cell.top() + 7.0),
                         Align2::LEFT_TOP,
@@ -637,8 +731,8 @@ pub fn info_panel(painter: &Painter, ui: &mut Ui, panel: Rect, viewer: &Viewer, 
                 let row_h = 30.0_f32;
                 let grp_h = row_h * rows.len() as f32 + 8.0;
                 let grp = Rect::from_min_size(pos2(x, y), vec2(w, grp_h));
-                painter.rect_filled(grp, 12.0, Color32::from_rgb(0x2c, 0x2c, 0x2e));
-                painter.rect_stroke(grp, 12.0, Stroke::new(1.0, wt(20)), StrokeKind::Inside);
+                painter.rect_filled(grp, 12.0, card_bg);
+                painter.rect_stroke(grp, 12.0, Stroke::new(1.0, wt(theme, 20)), StrokeKind::Inside);
                 for (i, (lab, val)) in rows.iter().enumerate() {
                     let ry = y + 4.0 + i as f32 * row_h;
                     let cyv = ry + row_h / 2.0;
@@ -663,7 +757,7 @@ pub fn info_panel(painter: &Painter, ui: &mut Ui, panel: Rect, viewer: &Viewer, 
                                 pos2(x + 12.0, ry + row_h),
                                 pos2(x + w - 12.0, ry + row_h),
                             ],
-                            Stroke::new(1.0, wt(20)),
+                            Stroke::new(1.0, wt(theme, 20)),
                         );
                     }
                 }
@@ -674,8 +768,8 @@ pub fn info_panel(painter: &Painter, ui: &mut Ui, panel: Rect, viewer: &Viewer, 
             {
                 let card_h = 102.0_f32;
                 let card = Rect::from_min_size(pos2(x, y), vec2(w, card_h));
-                painter.rect_filled(card, 12.0, Color32::from_rgb(0x2c, 0x2c, 0x2e));
-                painter.rect_stroke(card, 12.0, Stroke::new(1.0, wt(20)), StrokeKind::Inside);
+                painter.rect_filled(card, 12.0, card_bg);
+                painter.rect_stroke(card, 12.0, Stroke::new(1.0, wt(theme, 20)), StrokeKind::Inside);
                 painter.text(
                     pos2(x + 12.0, y + 10.0),
                     Align2::LEFT_TOP,
@@ -700,4 +794,54 @@ pub fn info_panel(painter: &Painter, ui: &mut Ui, panel: Rect, viewer: &Viewer, 
 
             ui.allocate_space(vec2(w, (y - base.y) + 16.0));
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 用户实机反馈：查看器顶栏的「返回图库 / 收藏 / 位置 / 比较 / 编辑」
+    /// 压在 macOS 原生红绿灯上。左簇必须从红绿灯右侧（x≥94）起排，
+    /// 与 `viewer.rs` 非 HIG 顶栏的 `TB_PAD` 同一安全边界。
+    #[test]
+    fn viewer_topbar_left_cluster_clears_macos_traffic_lights() {
+        let top = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 48.0));
+        let x = topbar_left_cluster_left(top);
+        if cfg!(target_os = "macos") {
+            assert!(x >= 94.0, "查看器顶栏左簇从 x={x} 开始，压到 macOS 红绿灯");
+        } else {
+            assert_eq!(x, 16.0, "非 macOS 无红绿灯，沿用原留白");
+        }
+    }
+
+    /// 用户要求：系统/应用是亮色时查看器也要是亮色设计，暗色时保持暗房。
+    /// 检查器 chrome 必须接收主题，不能再写死 dark 调色板。
+    #[test]
+    fn viewer_chrome_is_theme_aware() {
+        let src = include_str!("hig_viewer.rs");
+        let prod = &src[..src.find("#[cfg(test)]").unwrap()];
+        assert!(
+            !prod.contains("Pal { dark: true }"),
+            "亮色主题下不能强行使用暗色 badge / 面板调色板"
+        );
+        assert!(prod.contains("hig::Pal::new(theme)"), "调色板必须跟随主题");
+        for f in [
+            "pub fn topbar(",
+            "pub fn caption(",
+            "pub fn filmstrip(",
+            "pub fn statusbar(",
+            "pub fn zoom_pill(",
+            "pub fn clean_hint(",
+            "pub fn info_panel(",
+        ] {
+            let start = prod.find(f).unwrap_or_else(|| panic!("缺少 {f}"));
+            let sig_end = prod[start..].find(") ->").or_else(|| prod[start..].find('{')).unwrap() + start;
+            let sig = &prod[start..sig_end];
+            assert!(sig.contains("theme: &Theme"), "{f} 必须接收主题：{sig}");
+        }
+        let info = &prod[prod.find("pub fn info_panel(").unwrap()..];
+        assert!(info.contains("painter.rect_filled(panel, 0.0, pal.bg_secondary())"));
+        assert!(info.contains("pal.bg_elevated()"), "亮色信息卡片应为白卡");
+        assert!(info.contains("ink(theme, 128)"), "次要文字应跟主题切深浅");
+    }
 }

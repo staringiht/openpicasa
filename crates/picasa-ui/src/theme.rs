@@ -703,6 +703,34 @@ pub fn text_styles(dark: bool) -> Vec<(TextStyle, FontId)> {
     ]
 }
 
+/// 直接向操作系统询问当前深浅色（`true` = 暗色）。
+///
+/// macOS 上不能只信 `ctx.system_theme()`：窗口曾被钉死为显式亮/暗时，
+/// winit 会忽略系统 `effectiveAppearance` 变化、`ctx.system_theme()` 保留旧值；
+/// 从「亮色/暗色」切回「跟随系统」的那一刻必须按系统当前偏好重新判断，
+/// 否则会把旧值当系统外观。`AppleInterfaceStyle` 不存在即亮色外观。
+/// 非 macOS 返回 `None`，调用方退回 `ctx.system_theme()`。
+pub fn os_system_dark() -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("/usr/bin/defaults")
+            .args(["read", "-g", "AppleInterfaceStyle"])
+            .output()
+            .ok()?;
+        if out.status.success() {
+            let s = String::from_utf8_lossy(&out.stdout);
+            Some(s.trim().eq_ignore_ascii_case("Dark"))
+        } else {
+            // 键不存在 = 系统处于亮色外观（命令失败也不当作暗色）。
+            Some(false)
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
 /// 把 egui 的全局样式与字体换成指定主题（A / B 各一套完整外观）。
 ///
 /// 切换主题时**再调一次**即可：样式与字体都是幂等的重建，不依赖系统外观
@@ -715,13 +743,10 @@ pub fn text_styles(dark: bool) -> Vec<(TextStyle, FontId)> {
 /// 深浅色切换传不到 `ctx.system_theme()`，`sync_theme` 永远早退、配色卡住。
 /// 两套 style 已由下面的 `all_styles_mut` 各自配好，`System` 下让 egui
 /// 自己按系统挑即可；显式 `Light` / `Dark` 才钉死。
+///
+/// 系统深浅色的全局缓存由调用方（`app::sync_theme`）先写入；这里不再用
+/// `ctx.system_theme()` 回填——窗口刚被钉死在显式主题时那个值可能过时。
 pub fn apply(ctx: &egui::Context, appearance: Appearance) {
-    // 跟随系统：先读 OS 深浅色，再落成具体主题（无系统信息时按亮色）。
-    if appearance.is_system()
-        && let Some(system) = ctx.system_theme()
-    {
-        picasa_core::prefs::set_system_dark(system == egui::Theme::Dark);
-    }
     let theme = Theme::for_appearance(appearance);
     install_fonts(ctx, appearance);
 

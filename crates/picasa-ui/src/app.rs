@@ -40,6 +40,45 @@ pub(crate) mod hig_library;
 /// 底栏「已用」计时允许的空档（批次切换时 `running` 会短暂为 false）。
 const INDEX_RUN_GAP: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// 当前偏好的外观是否已经真的应用到 egui 的 `theme_preference`。
+/// 只比较解析后的亮/暗不够：「显式亮色 → 跟随系统」时两者都可能解析为亮色，
+/// 但 egui 仍钉在 `Light`，必须重新 `apply` 才能把窗口外观交还系统。
+fn theme_preference_matches(pref: picasa_core::Appearance, applied: egui::ThemePreference) -> bool {
+    matches!(
+        (pref, applied),
+        (
+            picasa_core::Appearance::Light,
+            egui::ThemePreference::Light
+        ) | (
+            picasa_core::Appearance::Dark,
+            egui::ThemePreference::Dark
+        ) | (
+            picasa_core::Appearance::System,
+            egui::ThemePreference::System
+        )
+    )
+}
+
+/// 是否需要再次调用 `theme::apply`：外观偏好已应用「且」解析后的亮暗与当前一致才跳过。
+fn theme_needs_apply(
+    pref: picasa_core::Appearance,
+    resolved_target: picasa_core::Appearance,
+    current_theme: picasa_core::Appearance,
+    applied: egui::ThemePreference,
+) -> bool {
+    !(theme_preference_matches(pref, applied) && current_theme == resolved_target)
+}
+
+/// 进入查看器时的舞台背景档位：暗色主题下强制回到暗色默认档（旧偏好可能是
+/// 亮色/灰色舞台）；亮色主题沿用保存的三态背景偏好。
+fn viewer_bg_for_open(theme_dark: bool, saved_bg: u8) -> crate::viewer::Bg {
+    if theme_dark {
+        crate::viewer::Bg::Black
+    } else {
+        crate::viewer::Bg::from_code(saved_bg)
+    }
+}
+
 /// 当前页面自绘顶栏的高度，也就是 macOS 红绿灯应当居中的栏高。
 /// 图库 HIG 顶栏 52、查看器 48、编辑台 52——各自控件都在整个栏内居中，
 /// 红绿灯不能再按旧版两行顶栏的标题带（36/34）摆放，否则会偏高地贴着左侧按钮。
@@ -739,6 +778,14 @@ impl OpenPicasaApp {
                 "light" => picasa_core::Appearance::Light,
                 _ => lib.prefs.appearance,
             };
+        }
+        // 「跟随系统」在首帧之前先从 OS 读一次真实深浅色：此时 egui 尚未处理
+        // RawInput，`ctx.system_theme()` 可能还是 None/旧值，不能据此把暗色系统
+        // 误判成亮色。
+        if lib.prefs.appearance.is_system()
+            && let Some(dark) = crate::theme::os_system_dark()
+        {
+            picasa_core::prefs::set_system_dark(dark);
         }
         // M5-R3：启动时按偏好应用外观（默认亮色）。样式在 `lib` 被移进结构体前装好，
         // 第一帧就已经是正确主题。
@@ -4482,7 +4529,9 @@ impl OpenPicasaApp {
         v.info_open = self.lib.prefs.viewer_info_open;
         v.scroll_page = self.lib.prefs.viewer_scroll_page;
         // VW-11：背景档位读偏好（产品既有深 / 浅，不扩展档位——§11 #2 未裁定）。
-        v.bg = crate::viewer::Bg::from_code(self.lib.prefs.viewer_bg);
+        // 暗色主题下照片背后的舞台也必须是暗色：旧偏好若停在亮色/灰色舞台，
+        // 进入查看器时回到暗色默认档（会话内仍可用 Space 临时切背景）。
+        v.bg = viewer_bg_for_open(self.theme.dark, self.lib.prefs.viewer_bg);
         if let Some(row) = self.lib.photos.get(index) {
             let exif = self.exif_for(row.id);
             let direct = self.lib.direct_root.is_some();
@@ -4523,17 +4572,44 @@ impl OpenPicasaApp {
     /// 系统深色模式——固定 Linux/Xvfb 主题下也能切换两套主题。
     fn sync_theme(&mut self, ctx: &egui::Context) {
         let pref = self.lib.prefs.appearance;
-        if pref.is_system()
-            && let Some(system) = ctx.system_theme()
-        {
-            picasa_core::prefs::set_system_dark(system == egui::Theme::Dark);
+        let applied_pref = ctx.options(|o| o.theme_preference);
+        if pref.is_system() {
+            // 刚从显式亮/暗切回「跟随系统」：窗口外观此前被钉死，winit 不再转发
+            // 系统外观变化，`ctx.system_theme()` 可能陈旧——此时直接问 OS。
+            // 已经在「跟随系统」时则用 egui 每帧同步来的系统主题（可响应热切换）。
+            let probed = if theme_preference_matches(pref, applied_pref) {
+                None
+            } else {
+                crate::theme::os_system_dark()
+            };
+            if let Some(dark) = probed {
+                picasa_core::prefs::set_system_dark(dark);
+            } else if let Some(system) = ctx.system_theme() {
+                picasa_core::prefs::set_system_dark(system == egui::Theme::Dark);
+            }
         }
         let target = pref.resolve_system();
-        if self.theme.appearance == target {
+        // 不仅看解析后的亮/暗，也要看 egui 的 `theme_preference` 是否真的应用了
+        // 当前偏好：从「亮色」切到「跟随系统」时两者可能都是亮色，但窗口外观还
+        // 被钉在 Light，不重新 apply 就永远收不到系统的深浅色切换。
+        if !theme_needs_apply(
+            pref,
+            target,
+            self.theme.appearance,
+            applied_pref,
+        ) {
             return;
         }
         crate::theme::apply(ctx, pref);
         self.theme = Theme::for_appearance(pref);
+        // 切到暗色主题时，照片背后的舞台也要变暗：此前停在亮色/灰色舞台的
+        // 查看器会留下浅色底，这里清回暗色默认档（Space 仍可临时切背景）。
+        if self.theme.dark
+            && let Some(v) = self.viewer.as_mut()
+            && v.bg != crate::viewer::Bg::Black
+        {
+            v.bg = crate::viewer::Bg::Black;
+        }
         // 纹理本身与主题无关，但缩略图落影 / 圆角在绘制时读取主题，下一帧自然生效。
         ctx.request_repaint();
     }
@@ -9653,5 +9729,82 @@ mod traffic_light_tests {
         assert_eq!(traffic_lights_band_height(false, true), 48.0);
         assert_eq!(traffic_lights_band_height(true, false), 52.0);
         assert_eq!(traffic_lights_band_height(true, true), 52.0);
+    }
+}
+
+#[cfg(test)]
+mod theme_sync_tests {
+    use super::{theme_needs_apply, theme_preference_matches, viewer_bg_for_open};
+    use crate::viewer::Bg;
+    use eframe::egui::ThemePreference;
+    use picasa_core::Appearance;
+
+    /// 回归：设置里把外观从显式亮/暗切到「跟随系统」，即使解析结果恰好与当前
+    /// 亮暗相同，也必须重新 apply（把 egui 的 ThemePreference 从钉死的
+    /// Light/Dark 改回 System），否则系统深浅色后续变化再也传不进来。
+    #[test]
+    fn switching_to_follow_system_must_reapply_theme() {
+        assert!(theme_preference_matches(
+            Appearance::System,
+            ThemePreference::System
+        ));
+        assert!(!theme_preference_matches(
+            Appearance::System,
+            ThemePreference::Light
+        ));
+        assert!(!theme_preference_matches(
+            Appearance::System,
+            ThemePreference::Dark
+        ));
+        // 显式亮色 → 跟随系统（解析仍为亮色）：旧逻辑会因 appearance 相同早退。
+        assert!(
+            theme_needs_apply(
+                Appearance::System,
+                Appearance::Light,
+                Appearance::Light,
+                ThemePreference::Light
+            ),
+            "切到跟随系统必须重新 apply 以解除窗口主题钉死"
+        );
+        // 已经跟随系统且解析结果没变：不每帧重建字体/样式。
+        assert!(!theme_needs_apply(
+            Appearance::System,
+            Appearance::Light,
+            Appearance::Light,
+            ThemePreference::System
+        ));
+        // 跟随系统下 OS 深浅变了：重新 apply。
+        assert!(theme_needs_apply(
+            Appearance::System,
+            Appearance::Dark,
+            Appearance::Light,
+            ThemePreference::System
+        ));
+        // 显式模式同理。
+        assert!(theme_needs_apply(
+            Appearance::Dark,
+            Appearance::Dark,
+            Appearance::Light,
+            ThemePreference::Light
+        ));
+        assert!(!theme_needs_apply(
+            Appearance::Dark,
+            Appearance::Dark,
+            Appearance::Dark,
+            ThemePreference::Dark
+        ));
+    }
+
+    /// 回归：暗色主题下照片背后的舞台也应为暗色；旧偏好若停在亮色/灰色舞台，
+    /// 进入查看器时归回暗色默认档（Session 内 Space 仍可临时切背景）。
+    #[test]
+    fn dark_theme_opens_viewer_on_dark_stage() {
+        assert_eq!(viewer_bg_for_open(true, 1), Bg::Black, "暗色忽略旧的亮色舞台档");
+        assert_eq!(viewer_bg_for_open(true, 2), Bg::Black, "暗色忽略旧的灰色舞台档");
+        assert_eq!(viewer_bg_for_open(true, 0), Bg::Black);
+        // 亮色主题保持三态背景偏好。
+        assert_eq!(viewer_bg_for_open(false, 0), Bg::Black);
+        assert_eq!(viewer_bg_for_open(false, 1), Bg::White);
+        assert_eq!(viewer_bg_for_open(false, 2), Bg::Grey);
     }
 }
