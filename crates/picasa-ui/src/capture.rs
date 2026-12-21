@@ -59,6 +59,9 @@ pub struct Capture {
     /// `=idle`：只把查看器开到实况照片（看静态控件，不播放）。
     live: Option<LiveShot>,
     live_taken: bool,
+    /// `OPENPICASA_SCREENSHOT_SELECT=<index>`：截图前选中一张照片（看检查器的选中态）。
+    select: Option<usize>,
+    select_taken: bool,
 }
 
 impl Capture {
@@ -92,6 +95,9 @@ impl Capture {
         let progress = std::env::var("OPENPICASA_SCREENSHOT_PROGRESS")
             .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
             .unwrap_or(false);
+        let select = std::env::var("OPENPICASA_SCREENSHOT_SELECT")
+            .ok()
+            .and_then(|s| s.parse::<usize>().ok());
         Some(Self {
             path: PathBuf::from(path),
             warmup,
@@ -110,7 +116,20 @@ impl Capture {
             progress_opened: false,
             live,
             live_taken: false,
+            select,
+            select_taken: false,
         })
+    }
+
+    /// 截图模式要预选的照片下标（只返回一次）。
+    pub fn take_select_request(&mut self) -> Option<usize> {
+        if let Some(i) = self.select
+            && !self.select_taken
+        {
+            self.select_taken = true;
+            return Some(i);
+        }
+        None
     }
 
     /// 截图模式要打开的查看器下标（只返回一次）。

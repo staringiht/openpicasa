@@ -159,6 +159,114 @@ impl Pal {
     pub fn badge_red_fg(&self) -> Color32 {
         self.pick(rgb(0xd7, 0x00, 0x15), self.red())
     }
+
+    // =================================================================
+    // M9 评审修订 token（m9-review-refinement.html `:root`）
+    //
+    // 顶栏按钮的配色与选中态是用户明确要求「不要变」的部分，所以上面
+    // 那组 M8 函数原样保留；m9 的新色板只通过下面这组新函数供给
+    // 非顶栏界面（检查器、查看器信息栏、比较、弹层、设置等）。
+    // =================================================================
+
+    /// 次级文字（m9 `--text2`，不透明，对比度 ≥ 5.4:1）。
+    pub fn text2(&self) -> Color32 {
+        self.pick(rgb(0x51, 0x51, 0x54), rgb(0xc7, 0xc7, 0xcc))
+    }
+    /// 三级文字（m9 `--text3`）。
+    pub fn text3(&self) -> Color32 {
+        self.pick(rgb(0x63, 0x63, 0x66), rgb(0xa1, 0xa1, 0xa6))
+    }
+    /// 标准分隔线（m9 `--line`）。
+    pub fn line(&self) -> Color32 {
+        self.pick(rgba(60, 60, 67, 0.14), rgba(255, 255, 255, 0.14))
+    }
+    /// 轻分隔线（m9 `--line-soft`）。
+    pub fn line_soft(&self) -> Color32 {
+        self.pick(rgba(60, 60, 67, 0.09), rgba(255, 255, 255, 0.09))
+    }
+    /// 填充（m9 `--fill`，控件 / 徽章底色）。
+    pub fn fill(&self) -> Color32 {
+        self.pick(rgba(118, 118, 128, 0.12), rgba(120, 120, 128, 0.26))
+    }
+    /// 填充二档（m9 `--fill2`，悬停）。
+    pub fn fill2(&self) -> Color32 {
+        self.pick(rgba(118, 118, 128, 0.18), rgba(120, 120, 128, 0.36))
+    }
+    /// 填充三档（m9 `--fill3`）。
+    pub fn fill3(&self) -> Color32 {
+        self.pick(rgba(118, 118, 128, 0.26), rgba(120, 120, 128, 0.48))
+    }
+    /// 文本用强调蓝（m9 `--blue`，#0066cc / #52a9ff）。
+    pub fn accent(&self) -> Color32 {
+        self.pick(rgb(0x00, 0x66, 0xcc), rgb(0x52, 0xa9, 0xff))
+    }
+    /// 主按钮蓝底（m9 `--blue-fill`）。
+    pub fn accent_fill(&self) -> Color32 {
+        self.pick(rgb(0x00, 0x66, 0xcc), rgb(0x0a, 0x6d, 0xd8))
+    }
+    pub fn accent_fill_hover(&self) -> Color32 {
+        self.pick(rgb(0x00, 0x58, 0xb3), rgb(0x25, 0x80, 0xe5))
+    }
+    /// 蓝色浅底（m9 `--blue-tint`）。
+    pub fn accent_tint(&self) -> Color32 {
+        self.pick(rgba(0, 102, 204, 0.11), rgba(10, 132, 255, 0.20))
+    }
+    /// 浅底上的蓝色文字（m9 `--blue-ink`）。
+    pub fn accent_ink(&self) -> Color32 {
+        self.pick(rgb(0x00, 0x52, 0xa3), rgb(0x82, 0xc2, 0xff))
+    }
+    /// 成功文字（m9 `--green`）。
+    pub fn green_text(&self) -> Color32 {
+        self.pick(rgb(0x17, 0x61, 0x2c), rgb(0x7e, 0xe4, 0x9a))
+    }
+    /// 成功浅底（m9 `--green-bg`）。
+    pub fn green_soft(&self) -> Color32 {
+        self.pick(rgb(0xe7, 0xf6, 0xea), rgb(0x12, 0x35, 0x1f))
+    }
+    /// 收藏橙文字（m9 `--orange`）。
+    pub fn orange_text(&self) -> Color32 {
+        self.pick(rgb(0x8a, 0x45, 0x00), rgb(0xff, 0xb8, 0x4d))
+    }
+    /// 收藏橙浅底（m9 `--orange-bg`）。
+    pub fn orange_soft(&self) -> Color32 {
+        self.pick(rgb(0xff, 0xf0, 0xdb), rgb(0x3a, 0x26, 0x08))
+    }
+    /// 危险文字（m9 `--red`）。
+    pub fn red_text(&self) -> Color32 {
+        self.pick(rgb(0xa1, 0x21, 0x1c), rgb(0xff, 0x8a, 0x80))
+    }
+    /// 危险浅底（m9 `--red-bg`）。
+    pub fn red_soft(&self) -> Color32 {
+        self.pick(rgb(0xff, 0xeb, 0xe9), rgb(0x3a, 0x14, 0x14))
+    }
+    /// 危险实底（m9 `--red-fill`，白字 ≥ 5.0:1）。
+    pub fn red_fill(&self) -> Color32 {
+        self.pick(rgb(0xb8, 0x24, 0x1e), rgb(0xc9, 0x34, 0x2b))
+    }
+    pub fn red_fill_hover(&self) -> Color32 {
+        self.pick(rgb(0x9c, 0x1d, 0x18), rgb(0xde, 0x43, 0x39))
+    }
+    /// 非顶栏分段控件的选中底板（m9 `--seg-active`）。
+    pub fn seg_active_m9(&self) -> Color32 {
+        self.pick(Color32::WHITE, rgb(0x48, 0x48, 0x4a))
+    }
+    /// 浮层 / 弹层底板（m9 `--sheet` / `--glass-sheet` 的实色近似）。
+    pub fn sheet_bg(&self) -> Color32 {
+        self.pick(rgb(0xff, 0xff, 0xff), rgb(0x24, 0x24, 0x27))
+    }
+    /// 抬升卡片（m9 `--raised`）。
+    pub fn raised(&self) -> Color32 {
+        self.pick(Color32::WHITE, rgb(0x2c, 0x2c, 0x2e))
+    }
+    /// 舞台底（m9 `--stage-bg`，比较屏等）。
+    pub fn stage_bg(&self) -> Color32 {
+        self.pick(rgb(0xeb, 0xeb, 0xf0), rgb(0x09, 0x09, 0x0b))
+    }
+    /// 侧栏底（m9 `--sidebar`）。
+    pub fn sidebar_bg(&self) -> Color32 {
+        self.pick(rgb(0xf5, 0xf5, 0xf7), rgb(0x16, 0x16, 0x18))
+    }
+
     /// 浮层阴影。
     pub fn shadow(&self) -> egui::epaint::Shadow {
         egui::epaint::Shadow {
@@ -374,6 +482,77 @@ pub fn icon_button(
     resp
 }
 
+/// 图库顶栏「图标 + 文字」按钮（m9 `.tool-btn`）。
+///
+/// 配色沿用用户要求保持不变的顶栏样式：开启态 = 白底凸起 + 主文字色，
+/// 悬停 = fill_tertiary，禁用 = label_secondary×0.35。`show_label=false`
+/// 时只画图标（窄窗口）。
+#[allow(clippy::too_many_arguments)]
+pub fn toolbar_button(
+    ui: &mut Ui,
+    pal: &Pal,
+    rect: Rect,
+    label: &str,
+    icon: Icon,
+    active: bool,
+    enabled: bool,
+    show_label: bool,
+) -> Response {
+    let id = rect_id(ui, "tbtn", rect);
+    let resp = ui.interact(rect, id, if enabled { Sense::click() } else { Sense::hover() });
+    hover_cursor(ui, &resp, enabled);
+    let painter = ui.painter();
+    let hovered = enabled && resp.hovered();
+    if active && enabled {
+        raised_selected(painter, pal, rect, 8.0);
+    } else if active {
+        painter.rect_filled(rect, 8.0, pal.fill_primary().gamma_multiply(0.5));
+    } else if hovered {
+        painter.rect_filled(rect, 8.0, pal.fill_tertiary());
+    }
+    let color = if !enabled {
+        pal.label_secondary().gamma_multiply(0.35)
+    } else if active || hovered {
+        pal.label()
+    } else {
+        pal.label_secondary()
+    };
+    let font = medium(12.5);
+    let tw = if show_label {
+        text_width(painter, label, font.clone())
+    } else {
+        0.0
+    };
+    let iw = 15.0;
+    let gap = if tw > 0.0 { 5.0 } else { 0.0 };
+    let total = iw + gap + tw;
+    let x0 = rect.center().x - total / 2.0;
+    let ir = Rect::from_center_size(pos2(x0 + iw / 2.0, rect.center().y), vec2(15.0, 15.0));
+    if icon == Icon::Heart && active {
+        icons::draw(painter, icon, ir, color, 0.0);
+    } else {
+        icons::draw(painter, icon, ir, color, 1.7);
+    }
+    if tw > 0.0 {
+        painter.text(
+            pos2(x0 + iw + gap, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            font,
+            color,
+        );
+    }
+    resp
+}
+
+/// 量一个顶栏文字按钮的宽度：左右 padding 8 + 图标 15 + gap 5 + 文字。
+pub fn toolbar_button_width(painter: &Painter, label: &str, show_label: bool) -> f32 {
+    if !show_label {
+        return 31.0;
+    }
+    text_width(painter, label, medium(12.5)) + 16.0 + 15.0 + 5.0
+}
+
 /// 图标 + 文字的小按钮（查看器 `.v-btn`）。
 pub fn text_icon_button(
     ui: &mut Ui,
@@ -558,16 +737,17 @@ pub fn badge(
     let tw = text_width(painter, label, font.clone());
     let dot_w = if dot { 6.0 + 5.0 } else { 0.0 };
     let w = tw + dot_w + 16.0;
-    let h = 18.0;
+    // m9：badge 高 20、padding 0 8、11/500。
+    let h = 20.0;
     let rect = Rect::from_min_size(pos, vec2(w, h));
     let (bg, fg) = match kind {
-        BadgeKind::Neutral => (pal.badge_neutral_bg(), pal.label_secondary()),
-        BadgeKind::Blue => (pal.badge_blue_bg(), pal.blue()),
-        BadgeKind::Green => (pal.badge_green_bg(), pal.badge_green_fg()),
-        BadgeKind::Orange => (pal.badge_orange_bg(), pal.badge_orange_fg()),
-        BadgeKind::Red => (pal.badge_red_bg(), pal.badge_red_fg()),
+        BadgeKind::Neutral => (pal.fill(), pal.text2()),
+        BadgeKind::Blue => (pal.accent_tint(), pal.accent_ink()),
+        BadgeKind::Green => (pal.green_soft(), pal.green_text()),
+        BadgeKind::Orange => (pal.orange_soft(), pal.orange_text()),
+        BadgeKind::Red => (pal.red_soft(), pal.red_text()),
     };
-    painter.rect_filled(rect, 9.0, bg);
+    painter.rect_filled(rect, 10.0, bg);
     if dot {
         painter.circle_filled(
             pos2(rect.left() + 8.0 + 3.0, rect.center().y),
@@ -641,8 +821,8 @@ impl MenuRow {
     }
 }
 
-pub const MENU_ROW_H: f32 = 30.0;
-pub const MENU_PAD: f32 = 5.0;
+pub const MENU_ROW_H: f32 = 28.0;
+pub const MENU_PAD: f32 = 4.0;
 
 /// 菜单高度（含内边距与分隔线）。
 pub fn menu_height(rows: &[MenuRow]) -> f32 {
@@ -656,7 +836,9 @@ pub fn menu_height(rows: &[MenuRow]) -> f32 {
     h
 }
 
-/// 原型 `.popover-menu`：毛玻璃、圆角 12、内边距 5，行高 30、圆角 7、悬停蓝底白字。
+/// m9 `.more-menu`：浮层底板 `--glass-sheet`、圆角 10、内边距 4、边框 `--line`；
+/// 行高 28、圆角 6、12.5px 正文；悬停 `--fill` 底 + 正文色；危险项红字、
+/// 悬停 `--red-bg`；快捷键列 `--text3` 11px。
 pub fn popup_menu(ui: &mut Ui, pal: &Pal, pos: Pos2, width: f32, rows: &[MenuRow]) -> Option<usize> {
     let h = menu_height(rows);
     let rect = Rect::from_min_size(pos, vec2(width, h));
@@ -673,19 +855,19 @@ pub fn popup_menu(ui: &mut Ui, pal: &Pal, pos: Pos2, width: f32, rows: &[MenuRow
     // 阴影（两层近似 .apple-shadow-md）
     painter.rect_filled(
         rect.translate(vec2(0.0, 6.0)).expand(3.0),
-        16.0,
+        14.0,
         Color32::from_black_alpha(if pal.dark { 70 } else { 20 }),
     );
     painter.rect_filled(
         rect.translate(vec2(0.0, 2.0)).expand(1.0),
-        13.0,
+        11.0,
         Color32::from_black_alpha(if pal.dark { 60 } else { 16 }),
     );
     painter.rect(
         rect,
-        12.0,
-        pal.glass_solid(),
-        Stroke::new(1.0, pal.separator().gamma_multiply(1.6)),
+        10.0,
+        pal.sheet_bg(),
+        Stroke::new(1.0, pal.line()),
         StrokeKind::Inside,
     );
     let mut y = rect.top() + MENU_PAD;
@@ -697,29 +879,27 @@ pub fn popup_menu(ui: &mut Ui, pal: &Pal, pos: Pos2, width: f32, rows: &[MenuRow
                     pos2(rect.left() + 8.0, y + 4.5),
                     pos2(rect.right() - 8.0, y + 4.5),
                 ],
-                Stroke::new(1.0, pal.separator()),
+                Stroke::new(1.0, pal.line_soft()),
             );
             y += 9.0;
         }
-        let rr = Rect::from_min_size(pos2(rect.left() + 5.0, y), vec2(rect.width() - 10.0, MENU_ROW_H));
+        let rr = Rect::from_min_size(pos2(rect.left() + 4.0, y), vec2(rect.width() - 8.0, MENU_ROW_H));
         let id = rect_id(ui, "menurow", rr);
         let resp = ui.interact(rr, id, if row.enabled { Sense::click() } else { Sense::hover() });
         hover_cursor(ui, &resp, row.enabled);
         let hovered = row.enabled && resp.hovered();
         if hovered {
-            painter.rect_filled(rr, 7.0, pal.blue());
+            painter.rect_filled(rr, 6.0, if row.danger { pal.red_soft() } else { pal.fill() });
         }
         let fg = if !row.enabled {
-            pal.label_tertiary()
-        } else if hovered {
-            Color32::WHITE
+            pal.text3()
         } else if row.danger {
-            pal.red()
+            pal.red_text()
         } else {
             pal.label()
         };
-        let font = regular(13.0);
-        let mut tx = rr.left() + 7.0;
+        let font = regular(12.5);
+        let mut tx = rr.left() + 10.0;
         if let Some(ic) = row.icon {
             icons::draw(
                 &painter,
@@ -734,11 +914,11 @@ pub fn popup_menu(ui: &mut Ui, pal: &Pal, pos: Pos2, width: f32, rows: &[MenuRow
             icons::draw(
                 &painter,
                 Icon::Check,
-                Rect::from_center_size(pos2(rr.left() + 12.0, rr.center().y), vec2(12.0, 12.0)),
-                if hovered { Color32::WHITE } else { pal.blue() },
+                Rect::from_center_size(pos2(rr.left() + 14.0, rr.center().y), vec2(12.0, 12.0)),
+                pal.text2(),
                 2.0,
             );
-            tx = tx.max(rr.left() + 22.0);
+            tx = tx.max(rr.left() + 26.0);
         }
         let sw = if row.shortcut.is_empty() {
             0.0
@@ -754,15 +934,11 @@ pub fn popup_menu(ui: &mut Ui, pal: &Pal, pos: Pos2, width: f32, rows: &[MenuRow
         );
         if sw > 0.0 {
             painter.text(
-                pos2(rr.right() - 7.0, rr.center().y),
+                pos2(rr.right() - 10.0, rr.center().y),
                 Align2::RIGHT_CENTER,
                 &row.shortcut,
                 regular(11.0),
-                if hovered {
-                    rgba(255, 255, 255, 0.85)
-                } else {
-                    pal.label_tertiary()
-                },
+                pal.text3(),
             );
         }
         if resp.clicked() && row.enabled {

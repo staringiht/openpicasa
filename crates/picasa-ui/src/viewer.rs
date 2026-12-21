@@ -816,6 +816,8 @@ pub enum ViewerAction {
     ToggleFavorite,
     /// M8：顶栏「编辑」进入编辑台。
     Edit,
+    /// m9：说明条星级点击评分（0 = 清除）。
+    SetRating(i64),
 }
 
 /// 缩放读数文案（M6 P0-2：**读数不撒谎**）。
@@ -1527,7 +1529,7 @@ pub fn show(
 
        crate::hig_viewer::topbar(&painter, ui, &lay, viewer, theme, row, &mut action);
         if lay.caption.height() > 0.0 {
-           crate::hig_viewer::caption(&painter, &lay, viewer, theme, row);
+           crate::hig_viewer::caption(&painter, ui, &lay, viewer, theme, row, &mut action);
         }
         if lay.filmstrip.height() > 0.0 {
            crate::hig_viewer::filmstrip(&painter, ui, &lay, viewer, theme, photos, film_thumbs, &mut action);
@@ -3791,7 +3793,8 @@ mod tests {
         let all = texts.join("\n");
         assert!(all.contains("第 1 / 1 张"), "尾段应保留：{all}");
         assert!(all.contains("4000 × 3000"), "尺寸段应保留：{all}");
-        assert!(all.contains("纵向看图占比"), "右侧占比应保留：{all}");
+        assert!(all.contains("缩放 "), "右侧应有真实缩放读数：{all}");
+        assert!(!all.contains("纵向看图占比"), "硬编码假指标必须删除：{all}");
         assert!(texts.iter().any(|t| t.contains('…')), "长文件名应补省略号：{all}");
     }
 
@@ -4596,7 +4599,7 @@ mod tests {
         let mut v = Viewer::new(0);
         let (_a, texts) = run_stage(&mut v, &rows, Appearance::Light, &[]);
         let all = texts.join("\n");
-        for label in ["返回图库", "收藏", "位置", "比较", "编辑", "有说明", "胶片条", "纯净"] {
+        for label in ["返回图库", "收藏", "在访达中显示", "比较", "编辑", "说明", "胶片条", "纯净"] {
             assert!(all.contains(label), "顶栏缺「{label}」：{all}");
         }
         assert!(all.contains("适合"), "{all}");

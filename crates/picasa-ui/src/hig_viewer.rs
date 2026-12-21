@@ -179,13 +179,7 @@ pub fn topbar(
         rbtn("", Some(Icon::Info), viewer.info_open, "info", ViewerAction::ToggleInfo);
         rbtn("纯净", None, false, "clean", ViewerAction::ToggleCleanMode);
         rbtn("胶片条", None, viewer.show_filmstrip, "film", ViewerAction::ToggleFilmstrip);
-        rbtn(
-            if viewer.show_caption { "有说明" } else { "无说明" },
-            None,
-            false,
-            "cap",
-            ViewerAction::ToggleCaption,
-        );
+        rbtn("说明", None, viewer.show_caption, "cap", ViewerAction::ToggleCaption);
     }
 
     // ---- 左端组：返回图库 收藏 位置 比较 编辑 ----
@@ -202,7 +196,7 @@ pub fn topbar(
         };
         lbtn("返回图库", Some(Icon::Back), false, "back", ViewerAction::Close);
         lbtn("收藏", Some(Icon::Heart), _row.starred, "fav", ViewerAction::ToggleFavorite);
-        lbtn("位置", None, false, "reveal", ViewerAction::Reveal);
+        lbtn("在访达中显示", Some(Icon::Reveal), false, "reveal", ViewerAction::Reveal);
         lbtn("比较", None, viewer.compare, "compare", ViewerAction::ToggleCompare);
         lbtn("编辑", None, false, "edit", ViewerAction::Edit);
     }
@@ -226,10 +220,12 @@ pub fn topbar(
 /// 说明条（42 高）：说明 + 标签徽章 + 右端星级。
 pub fn caption(
     painter: &Painter,
+    ui: &Ui,
     lay: &StageLayout,
     viewer: &Viewer,
     theme: &Theme,
     row: &PhotoRow,
+    action: &mut Option<ViewerAction>,
 ) {
     let r = lay.caption;
     if r.height() <= 0.0 {
@@ -248,22 +244,36 @@ pub fn caption(
     let font = hig::regular(12.0);
     let fg = ink(theme, 219);
 
-    // 星级（右端）
-    let star_w = 12.0_f32;
-    let star_gap = 2.0_f32;
-    let stars_total = 5.0 * star_w + 4.0 * star_gap;
+    // 星级（右端，可点击评分：与网格 / 数字键同一条写路径）
+    let star_w = 15.0_f32;
+    let star_h = 26.0_f32;
+    let star_gap = 1.0_f32;
+    let stars_total = 5.0 * (star_w + star_gap) - star_gap;
     let stars_left = r.right() - 20.0 - stars_total;
     for i in 0..5 {
         let filled = (i as i64) < row.rating;
-        let c = pos2(stars_left + i as f32 * (star_w + star_gap) + star_w / 2.0, cy);
+        let cell = Rect::from_min_size(
+            pos2(stars_left + i as f32 * (star_w + star_gap), cy - star_h / 2.0),
+            vec2(star_w, star_h),
+        );
+        let resp = ui.interact(cell, ui.scope_id().with(("viewer-star", i)), Sense::click());
+        if resp.hovered() {
+            painter.rect_filled(cell, 6.0, pal.fill());
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
         let col = if filled { theme.star } else { wt(theme, 70) };
         icons::draw(
             painter,
             Icon::Star,
-            Rect::from_center_size(c, vec2(star_w, star_w)),
+            Rect::from_center_size(cell.center(), vec2(13.0, 13.0)),
             col,
             1.5,
         );
+        if resp.clicked() {
+            let n = i as i64 + 1;
+            *action = Some(ViewerAction::SetRating(if row.rating == n { 0 } else { n }));
+        }
+        let _ = resp.on_hover_text(format!("{} 星", i + 1));
     }
 
     // 说明文字
@@ -405,16 +415,12 @@ pub fn statusbar(
     );
     painter.text(pos2(bar.left() + 16.0, cy), Align2::LEFT_CENTER, left, font.clone(), fg);
 
-    // 纵向看图占比 = 照片区 / 整屏（与原型 JS 的算法一致）。
-    let chrome_h = crate::viewer::TOP_H
-        + crate::viewer::STATUS_H
-        + if lay.caption.height() > 0.0 { crate::viewer::CAPTION_H } else { 0.0 }
-        + if lay.filmstrip.height() > 0.0 { crate::viewer::FILM_H } else { 0.0 };
-    let pct = ((760.0 - chrome_h) / 760.0 * 100.0).round() as i32;
+    // 右端是真实缩放读数与快捷键提示（原型 `#viewer-status-right`）。
+    let pct = (viewer.zoom * 100.0).round() as i32;
     painter.text(
         pos2(bar.right() - 16.0, cy),
         Align2::RIGHT_CENTER,
-        format!("纵向看图占比 {pct}%"),
+        format!("缩放 {pct}% · Esc 返回 · I 信息 · C 比较 · 0–5 评分"),
         font,
         fg,
     );

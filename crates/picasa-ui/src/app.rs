@@ -441,6 +441,13 @@ pub struct OpenPicasaApp {
     /// 只在重载后重算，避免每帧扫一遍已加载照片。
     view_header_title: String,
     view_header_subtitle: String,
+    /// m9 画布顶部「范围切换」所需的计数：当前文件夹直属 / 含子文件夹（仅 Folder 视图有效）。
+    view_scope_direct: usize,
+    view_scope_subtree: usize,
+    /// m9：当前视图是否是索引文件夹视图（直读目录不走文件夹范围切换）。
+    view_is_folder: bool,
+    /// m9：当前文件夹的原路径是否不可用（离线 · 未建立索引）。
+    view_folder_offline: bool,
     /// 顶栏双语境路径面包屑（§7.3；`Library::view_breadcrumb` 的缓存）
     view_breadcrumb: Vec<(String, Option<i64>)>,
     /// 生成上面两行时的输入签名；不同才重算（避免每帧扫照片算日期跨度）。
@@ -820,6 +827,10 @@ impl OpenPicasaApp {
             grid_show_filename: true,
             view_header_title: String::new(),
             view_header_subtitle: String::new(),
+            view_scope_direct: 0,
+            view_scope_subtree: 0,
+            view_is_folder: false,
+            view_folder_offline: false,
             view_breadcrumb: Vec::new(),
             view_header_key: None,
             tray_expanded: false,
@@ -3322,6 +3333,26 @@ impl OpenPicasaApp {
         self.view_header_key = Some(key);
         self.view_header_title = title;
         self.view_breadcrumb = breadcrumb;
+        // m9：画布顶部「仅本文件夹 / 含子文件夹」切换的计数与离线判定。
+        // 只在视图签名变化时算一次（两次 COUNT 查询 + 一次路径探测）。
+        self.view_is_folder =
+            matches!(self.lib.view, View::Folder(_)) && self.lib.direct_root.is_none();
+        self.view_folder_offline = false;
+        if self.view_is_folder {
+            if let Ok((direct, subtree)) = self.lib.count_both_scopes() {
+                self.view_scope_direct = direct;
+                self.view_scope_subtree = subtree;
+            }
+            if let View::Folder(id) = self.lib.view
+                && let Some(row) = self
+                    .lib
+                    .local_visible_folders
+                    .iter()
+                    .find(|r| r.folder_id == Some(id))
+            {
+                self.view_folder_offline = !std::path::Path::new(&row.path).is_dir();
+            }
+        }
         // M7.2：增量更新日期跨度，避免 27 万张库每次补页都从头扫全表。
         if first != self.view_date_first_id || len < self.view_date_scanned {
             self.view_date_first_id = first;
@@ -5715,6 +5746,17 @@ impl OpenPicasaApp {
                     }
                 }
                 Some(ViewerAction::Edit) => self.open_editor(),
+                Some(ViewerAction::SetRating(n)) => {
+                    let cur = self
+                        .viewer
+                        .as_ref()
+                        .and_then(|v| self.lib.photos.get(v.index))
+                        .map(|p| p.id);
+                    if let Some(id) = cur {
+                        self.rate_photos(&[id], n);
+                        self.inspector_rev = self.inspector_rev.wrapping_add(1);
+                    }
+                }
                 Some(ViewerAction::ToggleInfo) => {
                     if let Some(v) = self.viewer.as_mut() {
                         v.toggle_info();
@@ -8846,6 +8888,16 @@ impl eframe::App for OpenPicasaApp {
                     v.compare_rel = rel;
                 }
             }
+        }
+        // 调试：`OPENPICASA_SCREENSHOT_SELECT=<index>` 预选一张照片（检查器选中态对拍）。
+        if let Some(idx) = self
+            .capture
+            .as_mut()
+            .and_then(|cap| cap.take_select_request())
+            && idx < self.lib.photos.len()
+        {
+            self.lib.click_select(idx, false, false);
+            self.lib.current = Some(idx);
         }
         // 调试：`OPENPICASA_SCREENSHOT_LIVE=1` 直接开播实况（M7-EXT-08 对拍）；
         // `=idle` 只开到实况照片，看静态控件的样子。

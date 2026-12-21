@@ -113,6 +113,9 @@ pub enum Icon {
     Check,
     /// 旗标
     Flag,
+    // ---- m9：检查器复制文件名 ----
+    /// 复制（两张叠放的纸）
+    Copy,
 }
 
 /// 图标路径表：全部来自 Lucide（ISC 许可），见 [`crate::icons_lucide`]。
@@ -169,6 +172,7 @@ pub fn paths(icon: Icon) -> &'static [crate::icons_lucide::SubPath] {
         Icon::Filter => crate::icons_lucide::FILTER,
         Icon::Check => crate::icons_lucide::CHECK,
         Icon::Flag => crate::icons_lucide::FLAG,
+        Icon::Copy => crate::icons_lucide::COPY,
     }
 }
 
@@ -271,7 +275,7 @@ mod tests {
     use super::*;
 
     /// 全部 41 个变体：新增图标时必须同步这里，否则下面的覆盖率测试会漏。
-    const ALL: [Icon; 46] = [
+    const ALL: [Icon; 47] = [
         Icon::Back,
         Icon::AddFolder,
         Icon::Reveal,
@@ -318,6 +322,7 @@ mod tests {
         Icon::Filter,
         Icon::Check,
         Icon::Flag,
+        Icon::Copy,
     ];
 
     /// 每个变体都得有路径数据，且点列至少两个点（一个点的「路径」画不出来）。

@@ -51,16 +51,16 @@ pub const SETTINGS_TITLE: &str = "偏好设置";
 pub const OPEN_INDEX_MANAGER_LABEL: &str = "打开索引管理";
 
 /// 页内「图库来源」段落的按钮文案。
-pub const ADD_FOLDER_LABEL: &str = "添加关注文件夹…";
+pub const ADD_FOLDER_LABEL: &str = "添加文件夹…";
 
 /// 外观段落的标题（正式入口只在设置页）。
-pub const APPEARANCE_SECTION: &str = "外观与交互";
+pub const APPEARANCE_SECTION: &str = "外观";
 
 /// 亮色选项文案。
-pub const APPEARANCE_LIGHT_LABEL: &str = "亮色";
+pub const APPEARANCE_LIGHT_LABEL: &str = "浅色";
 
 /// 暗色选项文案。
-pub const APPEARANCE_DARK_LABEL: &str = "暗色";
+pub const APPEARANCE_DARK_LABEL: &str = "深色";
 
 /// 跟随系统选项文案。
 pub const APPEARANCE_SYSTEM_LABEL: &str = "跟随系统";
@@ -138,7 +138,7 @@ pub fn show(
                             .color(theme.text_primary),
                     );
                     ui.label(
-                        RichText::new("更改即时生效，随本机图库一起保存。")
+                        RichText::new("更改立即生效，只保存在本机。")
                             .size(11.5)
                             .color(theme.text_secondary),
                     );
@@ -169,7 +169,7 @@ pub fn show(
                     ui,
                     theme,
                     "主题外观",
-                    "浅色与深色均遵循 Apple 系统语义色板；跟随系统时立即切换",
+                    "跟随系统时，会随 macOS 的浅色 / 深色模式自动切换。",
                     true,
                     |ui| {
                         let mut pick = None;
@@ -197,7 +197,7 @@ pub fn show(
                     ui,
                     theme,
                     "查看器滚轮",
-                    "触控板双指或鼠标滚轮在查看器中的行为",
+                    "在查看器中滚动鼠标时的行为。",
                     false,
                     |ui| {
                         if let Some(i) = sseg(
@@ -218,7 +218,7 @@ pub fn show(
                     ui,
                     theme,
                     "关注文件夹",
-                    "新添加目录立即后台索引；照片目录零写入",
+                    "添加文件夹后，OpenPicasa 会在后台建立索引。不会修改、移动或删除原文件。",
                     true,
                     |ui| {
                         if tool_button(ui, theme, ADD_FOLDER_LABEL, true) {
@@ -229,8 +229,18 @@ pub fn show(
                 setrow_ex(
                     ui,
                     theme,
+                    "后台生成缩略图",
+                    "浏览图库时在后台静默生成缩略图，不卡顿界面。",
+                    true,
+                    |ui| {
+                        status_badge(ui, theme, "运行中");
+                    },
+                );
+                setrow_ex(
+                    ui,
+                    theme,
                     "索引管理",
-                    "来源与实时进度、活动与失败排查、排除规则与存储维护",
+                    "查看照片来源、索引进度与缩略图占用。",
                     false,
                     |ui| {
                         if tool_button(ui, theme, OPEN_INDEX_MANAGER_LABEL, false) {
@@ -240,32 +250,35 @@ pub fn show(
                 );
             });
 
-            // ---- 性能与关于 ----
-            setsec(ui, theme, "性能与关于");
+            // ---- 关于 ----
+            setsec(ui, theme, "关于");
             inset_group(ui, theme, |ui| {
-                setrow_ex(
-                    ui,
-                    theme,
-                    "后台缩略图引擎",
-                    "独立只读 SQLite 连接 + 4 线程并行解码 · 长图库流畅浏览",
-                    true,
-                    |ui| {
-                        status_badge(ui, theme, "已启用");
-                    },
-                );
                 setrow_ex(
                     ui,
                     theme,
                     "OpenPicasa",
                     VERSION_LINE,
-                    false,
+                    true,
                     |ui| {
                         if plain_link(ui, theme, "快捷键速查 ›") {
                             action = Some(SettingsAction::OpenShortcuts);
                         }
                     },
                 );
+                ui.label(
+                    RichText::new("诊断：后台缩略图服务运行中 · 原文件只读")
+                        .size(10.5)
+                        .color(theme.text_secondary),
+                );
             });
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(
+                    "所有改动即时生效。主题切换可在上面的三个选项中选择；缩略图和索引都只保存在本机。",
+                )
+                .size(10.0)
+                .color(theme.text_secondary),
+            );
             ui.add_space(2.0);
         });
     // M7：关闭是**写回**，不是本帧局部变量——上一版忘了写回，按钮点了没反应。
@@ -279,7 +292,7 @@ pub fn show(
 const VERSION_LINE: &str = concat!(
     "版本 ",
     env!("CARGO_PKG_VERSION"),
-    " · 本地优先 · MIT OR Apache-2.0"
+    " · 仅在本机处理你的照片 · MIT OR Apache-2.0"
 );
 
 /// 绿色状态徽章（原型 `.apple-badge.green`：胶囊底 + 绿字）。
@@ -540,7 +553,7 @@ mod tests {
     fn settings_shell_exposes_index_manager_and_reuses_add_folder() {
         assert_eq!(SETTINGS_TITLE, "偏好设置");
         assert_eq!(OPEN_INDEX_MANAGER_LABEL, "打开索引管理");
-        assert!(ADD_FOLDER_LABEL.contains("关注文件夹"));
+        assert_eq!(ADD_FOLDER_LABEL, "添加文件夹…");
         // 动作是分开的枚举值：设置页不直接执行任何动作。
         assert_ne!(SettingsAction::OpenIndexManager, SettingsAction::AddFolder);
         // 「演示与数据」不进正式产品（OUT-C）。
@@ -557,7 +570,7 @@ mod tests {
         // 三件已确认的事各有对应动作。
         assert_eq!(SETTINGS_TITLE, "偏好设置");
         assert_eq!(OPEN_INDEX_MANAGER_LABEL, "打开索引管理");
-        assert!(ADD_FOLDER_LABEL.contains("关注文件夹"));
+        assert_eq!(ADD_FOLDER_LABEL, "添加文件夹…");
         // 动作枚举里只有这三个（没有「演示」「帮助」「评分」之类）。
         let actions = [
             SettingsAction::OpenIndexManager,
@@ -605,9 +618,9 @@ mod tests {
     /// 不再带「清场 / 暗房 / 入口位置未定稿」这类验收期文案。
     #[test]
     fn appearance_is_formal_light_dark_and_system() {
-        assert_eq!(APPEARANCE_SECTION, "外观与交互");
-        assert_eq!(APPEARANCE_LIGHT_LABEL, "亮色");
-        assert_eq!(APPEARANCE_DARK_LABEL, "暗色");
+        assert_eq!(APPEARANCE_SECTION, "外观");
+        assert_eq!(APPEARANCE_LIGHT_LABEL, "浅色");
+        assert_eq!(APPEARANCE_DARK_LABEL, "深色");
         assert_eq!(APPEARANCE_SYSTEM_LABEL, "跟随系统");
         // 三个选项是不同的动作值（切换真的会发生）。
         assert_ne!(

@@ -39,7 +39,7 @@ use super::OpenPicasaApp;
 const SIDEBAR_W: f32 = 236.0;
 pub(super) const TOOLBAR_H: f32 = 52.0;
 const STATUS_H: f32 = 32.0;
-const INSPECTOR_W: f32 = 280.0;
+const INSPECTOR_W: f32 = 300.0;
 const FILTER_H: f32 = 38.0;
 const SB_ITEM_H: f32 = 30.0;
 const GRID_GAP: f32 = 14.0;
@@ -590,7 +590,7 @@ fn sidebar(
         sepline(pal),
     );
     // 侧栏开关（从顶栏搬到侧栏）：点击后收起本栏；侧栏隐藏时按钮也一起隐藏，
-    // 可从顶栏「⋯」菜单里的「显示侧边栏」重新打开。
+    // 折叠后可从顶栏左侧的「显示侧边栏」按钮重新打开。
     let toggle_rect = sidebar_toggle_rect(full);
     let toggle_resp = hig::icon_button(ui, pal, toggle_rect, Icon::SidebarToggle, false, true);
     let toggle_resp = hig::hover_tip(&toggle_resp, "隐藏侧边栏");
@@ -1050,7 +1050,7 @@ fn sidebar(
 }
 
 // =====================================================================
-// 顶栏（52px）：面包屑 ｜ 分段视图 ｜ 收藏 · 编辑 · 幻灯片 · 添加文件夹 · 搜索 · 筛选 · 检查器 · 更多
+// 顶栏（52px，m9）：面包屑+计数 ｜ 分段视图（方格/瀑布/列表） ｜ 收藏 · 编辑 ｜ 搜索 · 排序 · 筛选 · 检查器 · 更多
 // 侧栏开关在侧栏顶部（见 `sidebar_toggle_rect`）；侧栏折叠后，顶栏左侧面包屑
 // 「图库」左边显示展开按钮（`topbar_sidebar_expand_rect`），「⋯」菜单仍可恢复。
 // =====================================================================
@@ -1096,39 +1096,43 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
             let cy = rect.center().y;
 
             // ---------- 右侧按钮组：先算总宽 ----------
-            let icon_s = 28.0_f32;
+            // m9：高频动作是「图标 + 文字」按钮（收藏 / 编辑 / 排序 / 筛选 / 检查器 / 更多），
+            // 窄窗口只保留图标（「更多」除外，原型同样保留文字）。
+            let btn_h = 28.0_f32;
             let gap = 4.0_f32;
-            let pill_label = if narrow { "" } else { "添加文件夹" };
-            let pill_w = hig::pill_width(&painter, pill_label, Some(Icon::Plus));
-            let search_w = if narrow { 136.0_f32 } else { 196.0_f32 };
+            let show_label = !narrow;
+            let search_w = if narrow { 108.0_f32 } else { 156.0_f32 };
             let sep_w = 7.0_f32;
-            let mut widths: Vec<f32> = Vec::new();
-            if !narrow {
-                widths.push(icon_s); // fav
-                widths.push(icon_s); // edit
-                widths.push(icon_s); // slideshow
-                widths.push(sep_w); // sep
-            }
-            widths.push(pill_w); // add folder
-            widths.push(search_w); // search
-            widths.push(icon_s); // sort（搜索框后、筛选前，纯图标）
-            widths.push(icon_s); // filter
-            widths.push(icon_s); // inspector
-            widths.push(icon_s); // more
-            let total: f32 = widths.iter().sum::<f32>() + gap * (widths.len().saturating_sub(1)) as f32;
+            let w_fav = hig::toolbar_button_width(&painter, "收藏", show_label);
+            let w_edit = hig::toolbar_button_width(&painter, "编辑", show_label);
+            let w_sort = hig::toolbar_button_width(&painter, "排序", show_label);
+            let w_filter = hig::toolbar_button_width(&painter, "筛选", show_label);
+            let w_insp = hig::toolbar_button_width(&painter, "检查器", show_label);
+            let w_more = hig::toolbar_button_width(&painter, "更多", true);
+            let widths = [w_fav, w_edit, sep_w, search_w, w_sort, w_filter, w_insp, w_more];
+            let total: f32 = widths.iter().sum::<f32>() + gap * (widths.len() - 1) as f32;
             let right_left = rect.right() - 14.0 - total;
 
-            // 视图切换按钮的尺寸要先算出来：左边的标题区只能使用
+            // 视图切换按钮的尺寸要先算出来：左边的面包屑只能使用
             // 「右侧按钮组之前、减去视图切换按钮」的剩余空间，长目录才不会盖住
             // 方格 / 瀑布 / 列表按钮。
             let seg_items: Vec<(Option<Icon>, &str)> = if narrow {
-                vec![(Some(Icon::LayoutGrid), ""), (Some(Icon::LayoutMasonryV), ""), (Some(Icon::ListLines), "")]
+                vec![
+                    (Some(Icon::LayoutGrid), ""),
+                    (Some(Icon::LayoutMasonryV), ""),
+                    (Some(Icon::ListLines), ""),
+                ]
             } else {
-                vec![(Some(Icon::LayoutGrid), "方格"), (Some(Icon::LayoutMasonryV), "瀑布"), (Some(Icon::ListLines), "列表")]
+                vec![
+                    (Some(Icon::LayoutGrid), "方格"),
+                    (Some(Icon::LayoutMasonryV), "瀑布"),
+                    (Some(Icon::ListLines), "列表"),
+                ]
             };
             let seg_w = hig::segmented_width(&painter, &seg_items, 12.0);
+            let crumb_right = (right_left - 10.0 - seg_w - 8.0).max(rect.left() + 140.0);
 
-            // ---------- 左侧：面包屑 / 标题 ----------
+            // ---------- 左侧：面包屑 ----------
             // 侧栏展开时开关在侧栏顶部；折叠后它在「图库」左侧重新出现，用来展开侧栏。
             let crumb_left = rect.left() + toolbar_left_pad(app.sidebar_visible);
             let mut content_left = crumb_left;
@@ -1141,77 +1145,176 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
                 }
                 content_left = expand_rect.right() + 6.0;
             }
-            let crumb_right = (right_left - 10.0 - seg_w - 8.0).max(content_left + 24.0);
-            let f_link = hig::regular(13.0);
-            let f_title = hig::semibold(15.0);
+
+            let f_link = hig::medium(13.0);
+            let f_current = hig::semibold(14.0);
             let f_count = hig::regular(12.0);
-            let title = app.view_header_title.clone();
             let count_txt = format!(
                 "{} 张",
                 thousands(app.lib.photos_total.max(app.lib.photos.len()) as u64)
             );
-            let cw = hig::text_width(&painter, &count_txt, f_count.clone());
-            // 标题右侧固定要给「计数」留位置；标题最少留 72px
-            // （仍不够时下面会用省略号简化），面包屑的祖先目录也按同一预算取舍。
-            let title_side_w = 8.0 + cw;
-            let title_min = 72.0_f32;
+            let count_w = hig::text_width(&painter, &count_txt, f_count.clone());
+            let crumbs = app.view_breadcrumb.clone();
+            let n = crumbs.len();
+            let is_folder_view = matches!(app.lib.view, View::Folder(_)) && n > 1;
+            let title = app.view_header_title.clone();
+
             let mut x = content_left;
             let mut crumb_click: Option<Option<i64>> = None;
-            let is_folder = matches!(app.lib.view, View::Folder(_));
-            if is_folder {
-                let w = hig::text_width(&painter, "图库", f_link.clone()) + 8.0;
-                let r = Rect::from_min_size(pos2(x, cy - 11.0), vec2(w, 22.0));
-                let resp = ui.interact(r, egui::Id::new("hig-crumb-root"), Sense::click());
-                if resp.hovered() {
+            let link_w = |name: &str| hig::text_width(&painter, name, f_link.clone()) + 12.0;
+            let mut draw_link = |painter: &Painter,
+                                 ui: &mut Ui,
+                                 x: &mut f32,
+                                 name: &str,
+                                 id: Option<i64>,
+                                 key: egui::Id,
+                                 click: &mut Option<Option<i64>>| {
+                let w = link_w(name);
+                let r = Rect::from_min_size(pos2(*x, cy - 11.0), vec2(w, 22.0));
+                let resp = ui.interact(r, key, Sense::click());
+                let hovered = resp.hovered();
+                if hovered {
                     painter.rect_filled(r, 6.0, pal.fill_tertiary());
                 }
-                painter.text(r.center(), Align2::CENTER_CENTER, "图库", f_link.clone(), pal.label_secondary());
+                painter.text(
+                    r.center(),
+                    Align2::CENTER_CENTER,
+                    name,
+                    f_link.clone(),
+                    if hovered { pal.label() } else { pal.label_secondary() },
+                );
                 if resp.clicked() {
-                    crumb_click = Some(None);
+                    *click = Some(id);
                 }
-                x = r.right() + 3.0;
-                painter.text(pos2(x, cy), Align2::LEFT_CENTER, "›", hig::regular(12.0), pal.label_tertiary());
-                x += 8.0;
-                let crumbs = app.view_breadcrumb.clone();
-                let n = crumbs.len();
-                let parents = &crumbs[..n.saturating_sub(1)];
-                let parent_w = |name: &str| hig::text_width(&painter, name, f_link.clone()) + 8.0;
-                let parents_w: f32 = parents.iter().map(|(name, _)| parent_w(name) + 10.0).sum();
-                let path_limit = crumb_right - title_side_w - title_min;
-                let show_last_parent_only = x + parents_w > path_limit;
-                if show_last_parent_only && !parents.is_empty() {
-                    // 目录过深：只保留根节点 › … › 最近一级父目录 › 当前目录
-                    painter.text(pos2(x, cy), Align2::LEFT_CENTER, "…", f_link.clone(), pal.label_tertiary());
-                    x += 14.0;
-                    painter.text(pos2(x, cy), Align2::LEFT_CENTER, "›", hig::regular(12.0), pal.label_tertiary());
-                    x += 8.0;
+                *x = r.right() + 2.0;
+                painter.text(
+                    pos2(*x, cy),
+                    Align2::LEFT_CENTER,
+                    "›",
+                    hig::regular(12.0),
+                    pal.label_tertiary(),
+                );
+                *x += 12.0;
+            };
+
+            if is_folder_view {
+                draw_link(
+                    &painter,
+                    ui,
+                    &mut x,
+                    "图库",
+                    None,
+                    egui::Id::new("hig-crumb-root"),
+                    &mut crumb_click,
+                );
+                // `view_breadcrumb()` 的第一项就是根「图库」——这里跳过它，
+                // 只把中间目录当可点的父级（修复 F3：不再出现「图库 › 图库」）。
+                let parents: Vec<(String, Option<i64>)> = crumbs[1..n - 1].to_vec();
+                let current = &crumbs[n - 1];
+                let cur_min = 56.0_f32;
+                let path_limit = crumb_right - count_w - 8.0 - cur_min;
+                let parents_w: f32 = parents.iter().map(|(name, _)| link_w(name) + 12.0).sum();
+                let mut show_parents: Vec<(usize, (String, Option<i64>))> = Vec::new();
+                let mut ellipsis = false;
+                if x + parents_w <= path_limit {
+                    show_parents = parents.iter().cloned().enumerate().collect();
+                } else if let Some((i, last)) = parents.iter().enumerate().last() {
+                    ellipsis = true;
+                    let w = link_w(&last.0) + 12.0;
+                    if x + 22.0 + w <= path_limit {
+                        show_parents.push((i, last.clone()));
+                    }
                 }
-                let draw_parents = if show_last_parent_only {
-                    let len = parents.len();
-                    parents.iter().enumerate().skip(len.saturating_sub(1)).collect::<Vec<_>>()
-                } else {
-                    parents.iter().enumerate().collect::<Vec<_>>()
-                };
-                for (i, (name, id)) in draw_parents {
-                    let w = parent_w(name);
-                    let r = Rect::from_min_size(pos2(x, cy - 11.0), vec2(w, 22.0));
-                    if show_last_parent_only && r.right() > path_limit {
-                        // 连最近一级父目录也放不下：省略号已经表达了路径被简化
-                        break;
-                    }
-                    let rid = egui::Id::new(("hig-crumb", i));
-                    let resp = ui.interact(r, rid, Sense::click());
-                    if resp.hovered() {
-                        painter.rect_filled(r, 6.0, pal.fill_tertiary());
-                    }
-                    painter.text(r.center(), Align2::CENTER_CENTER, name, f_link.clone(), pal.label_secondary());
-                    if resp.clicked() {
-                        crumb_click = Some(*id);
-                    }
-                    x = r.right() + 2.0;
-                    painter.text(pos2(x, cy), Align2::LEFT_CENTER, "›", hig::regular(12.0), pal.label_tertiary());
-                    x += 8.0;
+                if ellipsis {
+                    painter.text(
+                        pos2(x, cy),
+                        Align2::LEFT_CENTER,
+                        "…",
+                        f_link.clone(),
+                        pal.label_tertiary(),
+                    );
+                    x += 10.0;
+                    painter.text(
+                        pos2(x, cy),
+                        Align2::LEFT_CENTER,
+                        "›",
+                        hig::regular(12.0),
+                        pal.label_tertiary(),
+                    );
+                    x += 12.0;
                 }
+                for (i, (name, id)) in show_parents {
+                    draw_link(
+                        &painter,
+                        ui,
+                        &mut x,
+                        &name,
+                        id,
+                        egui::Id::new(("hig-crumb", i)),
+                        &mut crumb_click,
+                    );
+                }
+                // 当前目录（不可点）+ 计数
+                let name_w = hig::text_width(&painter, &current.0, f_current.clone());
+                let avail = (crumb_right - x - count_w - 8.0).max(24.0);
+                draw_ellipsized(
+                    &painter,
+                    pos2(x, cy),
+                    Align2::LEFT_CENTER,
+                    &current.0,
+                    f_current.clone(),
+                    pal.label(),
+                    avail,
+                );
+                let shown_w = name_w.min(avail);
+                painter.text(
+                    pos2(x + shown_w + 8.0, cy),
+                    Align2::LEFT_CENTER,
+                    &count_txt,
+                    f_count.clone(),
+                    pal.text3(),
+                );
+            } else if n == 1 && matches!(app.lib.view, View::All) {
+                // 根视图：单段「图库」+ 计数（修复 F3：不再重复「图库 › 图库」）
+                let w = hig::text_width(&painter, "图库", f_current.clone());
+                painter.text(pos2(x, cy), Align2::LEFT_CENTER, "图库", f_current.clone(), pal.label());
+                painter.text(
+                    pos2(x + w + 8.0, cy),
+                    Align2::LEFT_CENTER,
+                    &count_txt,
+                    f_count.clone(),
+                    pal.text3(),
+                );
+            } else {
+                // 最近更改 / 星标 / 标签 / 本次导入：图库 › 当前视图
+                draw_link(
+                    &painter,
+                    ui,
+                    &mut x,
+                    "图库",
+                    None,
+                    egui::Id::new("hig-crumb-root"),
+                    &mut crumb_click,
+                );
+                let avail = (crumb_right - x - count_w - 8.0).max(24.0);
+                let w = hig::text_width(&painter, &title, f_current.clone());
+                draw_ellipsized(
+                    &painter,
+                    pos2(x, cy),
+                    Align2::LEFT_CENTER,
+                    &title,
+                    f_current.clone(),
+                    pal.label(),
+                    avail,
+                );
+                let shown_w = w.min(avail);
+                painter.text(
+                    pos2(x + shown_w + 8.0, cy),
+                    Align2::LEFT_CENTER,
+                    &count_txt,
+                    f_count.clone(),
+                    pal.text3(),
+                );
             }
             if let Some(target) = crumb_click {
                 let v = match target {
@@ -1224,25 +1327,8 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
                 app.restore_scroll = Some(0.0);
             }
 
-            // 标题 + 计数
-            let title_avail = (crumb_right - x - title_side_w).max(0.0);
-            let title_shown = ellipsize(&painter, &title, &f_title, title_avail);
-            let tw = hig::text_width(&painter, &title_shown, f_title.clone()).min(title_avail);
-            draw_ellipsized(
-                &painter,
-                pos2(x, cy),
-                Align2::LEFT_CENTER,
-                &title,
-                f_title.clone(),
-                pal.label(),
-                title_avail,
-            );
-            let count_x = x + tw + 8.0;
-            painter.text(pos2(count_x, cy), Align2::LEFT_CENTER, &count_txt, f_count.clone(), pal.label_tertiary());
-
-            let crumbs_end = crumb_right.min(right_left);
-
             // ---------- 中部：分段视图切换 ----------
+            let crumbs_end = crumb_right.min(right_left);
             let seg_h = 28.0_f32;
             let mut seg_cx = (crumbs_end + right_left) * 0.5;
             let min_cx = crumbs_end + 8.0 + seg_w * 0.5;
@@ -1286,50 +1372,56 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
             // ---------- 右侧逐个画 ----------
             let mut rx = right_left;
             let mut slot_rect = |w: f32| -> Rect {
-                let r = Rect::from_min_size(pos2(rx, cy - 14.0), vec2(w, 28.0));
+                let r = Rect::from_min_size(pos2(rx, cy - btn_h * 0.5), vec2(w, btn_h));
                 rx += w + gap;
                 r
             };
             let has_sel = !app.lib.selection.is_empty();
+            // 选中集里至少有一张且全部已收藏 → 心形实心 + 开启态
+            let mut any_sel = false;
+            let mut all_star = true;
+            for p in &app.lib.photos {
+                if app.lib.selection.contains(&p.id) {
+                    any_sel = true;
+                    if !p.starred {
+                        all_star = false;
+                    }
+                }
+            }
+            let starred = any_sel && all_star;
+
+            // 收藏
+            let r = slot_rect(w_fav);
+            let resp = hig::toolbar_button(ui, pal, r, "收藏", Icon::Heart, starred, has_sel, show_label);
+            let resp = hig::hover_tip(
+                &resp,
+                if has_sel { "收藏 / 取消收藏 (P)" } else { "请先选择一张照片" },
+            );
+            if resp.clicked() {
+                app.object_favorite();
+            }
+
+            // 编辑
+            let r = slot_rect(w_edit);
+            let resp = hig::toolbar_button(ui, pal, r, "编辑", Icon::Edit, false, has_sel, show_label);
+            let resp = hig::hover_tip(
+                &resp,
+                if has_sel { "编辑所选照片" } else { "请先选择一张照片" },
+            );
+            if resp.clicked() {
+                app.open_editor();
+            }
+
+            // 分隔线
+            let r = slot_rect(sep_w);
             if !narrow {
-                // 收藏
-                let r = slot_rect(icon_s);
-                let resp = hig::icon_button(ui, pal, r, Icon::Heart, false, has_sel);
-                let resp = hig::hover_tip(&resp, if has_sel { "收藏 / 取消收藏" } else { "请先选择照片" });
-                if resp.clicked() {
-                    app.object_favorite();
-                }
-                // 编辑
-                let r = slot_rect(icon_s);
-                let resp = hig::icon_button(ui, pal, r, Icon::Edit, false, has_sel);
-                let resp = hig::hover_tip(&resp, if has_sel { "编辑选中照片" } else { "请先选择照片" });
-                if resp.clicked() {
-                    app.open_editor();
-                }
-                // 幻灯片
-                let r = slot_rect(icon_s);
-                let resp = hig::icon_button(ui, pal, r, Icon::Slideshow, false, true);
-                let resp = hig::hover_tip(&resp, "幻灯片");
-                if resp.clicked() {
-                    app.start_slideshow();
-                }
-                // 分隔线
-                let r = slot_rect(sep_w);
                 let sx = r.center().x;
                 painter.line_segment(
                     [pos2(sx, cy - 8.0), pos2(sx, cy + 8.0)],
                     Stroke::new(1.0, pal.separator()),
                 );
             }
-            // 添加文件夹（胶囊）
-            // 配色与分段视图切换（方格 / 瀑布 / 列表）保持一致：中性灰底 + 主文字色，
-            // 不用蓝色 Tinted（用户明确要求，覆盖 m8 原型里的蓝色写法）。
-            let r = slot_rect(pill_w);
-            let resp = hig::pill_button(ui, pal, r, pill_label, Some(Icon::Plus), BtnKind::Secondary, true);
-            let _ = hig::hover_tip(&resp, "添加文件夹");
-            if resp.clicked() {
-                app.add_folder();
-            }
+
             // 搜索框
             let sr = slot_rect(search_w);
             let search_id = egui::Id::new("hig-search-input");
@@ -1346,7 +1438,7 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
                 );
                 painter.rect_stroke(sr, chip_r, Stroke::new(1.0, pal.blue()), StrokeKind::Inside);
             }
-            let ir = Rect::from_min_size(pos2(sr.left() + 9.0, cy - 6.5), vec2(13.0, 13.0));
+            let ir = Rect::from_min_size(pos2(sr.left() + 9.0, cy - 7.0), vec2(14.0, 14.0));
             icons::draw(&painter, Icon::Search, ir, pal.label_tertiary(), 1.7);
             let clear_clicked = {
                 let pad_r = if app.search_buf.is_empty() { 8.0 } else { 26.0 };
@@ -1358,7 +1450,7 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
                     .id(search_id)
                     .frame(egui::Frame::NONE)
                     .hint_text(RichText::new("搜索照片…").color(pal.label_tertiary()))
-                    .font(hig::regular(13.0))
+                    .font(hig::regular(12.5))
                     .text_color(pal.label())
                     .margin(egui::Margin::ZERO)
                     .desired_width(f32::INFINITY);
@@ -1404,20 +1496,25 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
                 }
             }
 
-            // 排序：搜索框后、筛选按钮前，只保留图标（hover 提示说明用途）。
-            let sort_rect = slot_rect(icon_s);
-            let sort_resp = hig::icon_button(ui, pal, sort_rect, Icon::SortArrows, false, true);
+            // 排序
+            let sort_open = popup_get(ctx).is_some_and(|p| p.which == Popup::Sort);
+            let sort_rect = slot_rect(w_sort);
+            let sort_resp = hig::toolbar_button(ui, pal, sort_rect, "排序", Icon::SortArrows, sort_open, true, show_label);
             let sort_resp = hig::hover_tip(&sort_resp, "排序方式");
             if sort_resp.clicked() {
-                sort_anchor = Some(sort_rect.left_bottom() + vec2(0.0, 4.0));
+                if sort_open {
+                    popup_set(ctx, None);
+                } else {
+                    sort_anchor = Some(sort_rect.left_bottom() + vec2(0.0, 4.0));
+                }
             }
 
             // 筛选
-            let fr = slot_rect(icon_s);
+            let fr = slot_rect(w_filter);
             let filter_count = chip_count(app);
             let f_active = filter_is_active(app) && app.filter_bar_open;
-            let resp = hig::icon_button(ui, pal, fr, Icon::Filter, f_active, true);
-            let resp = hig::hover_tip(&resp, "切换筛选条");
+            let resp = hig::toolbar_button(ui, pal, fr, "筛选", Icon::Filter, f_active, true, show_label);
+            let resp = hig::hover_tip(&resp, "筛选条件");
             if resp.clicked() {
                 if filter_is_active(app) {
                     app.filter_bar_open = !app.filter_bar_open;
@@ -1425,28 +1522,28 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
                     open_filter_panel(app, ctx, fr.left_bottom() + vec2(-180.0, 2.0));
                 }
             }
-            if filter_count > 0 && !narrow {
-                let bx = fr.right() - 2.0;
-                let by = fr.top() + 1.0;
+            if filter_count > 0 {
+                let bx = fr.right() - 6.0;
+                let by = fr.top() + 2.0;
                 let num = format!("{filter_count}");
                 let nw = hig::text_width(&painter, &num, hig::medium(9.0)).max(7.0) + 6.0;
-                let br = Rect::from_min_size(pos2(bx, by), vec2(nw, 13.0));
+                let br = Rect::from_min_size(pos2(bx - nw, by), vec2(nw, 13.0));
                 painter.rect_filled(br, 6.5, pal.blue());
                 painter.text(br.center(), Align2::CENTER_CENTER, &num, hig::medium(9.0), pal.bg_primary());
             }
 
             // 检查器
-            let ir2 = slot_rect(icon_s);
-            let resp = hig::icon_button(ui, pal, ir2, Icon::Info, app.inspector_open, true);
-            let resp = hig::hover_tip(&resp, "检查器 (I)");
+            let ir2 = slot_rect(w_insp);
+            let resp = hig::toolbar_button(ui, pal, ir2, "检查器", Icon::Info, app.inspector_open, true, show_label);
+            let resp = hig::hover_tip(&resp, "显示 / 隐藏检查器 (I)");
             if resp.clicked() {
                 app.inspector_open = !app.inspector_open;
             }
 
             // 更多
-            let mr = slot_rect(icon_s);
+            let mr = slot_rect(w_more);
             let open = popup_get(ctx).is_some_and(|p| p.which == Popup::More);
-            let resp = hig::icon_button(ui, pal, mr, Icon::Ellipsis, open, true);
+            let resp = hig::toolbar_button(ui, pal, mr, "更多", Icon::Ellipsis, open, true, true);
             let resp = hig::hover_tip(&resp, "更多操作");
             if resp.clicked() {
                 if open {
@@ -1683,7 +1780,7 @@ fn filter_bar(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Conte
 // 中央画布：空态 / 网格 / 瀑布 / 列表
 // =====================================================================
 
-const CANVAS_PAD: f32 = 20.0;
+const CANVAS_PAD: f32 = 24.0;
 
 #[derive(Clone, Debug)]
 enum CanvasAction {
@@ -2063,15 +2160,169 @@ fn canvas(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) 
         vis.widgets.active.bg_fill = pal.label_secondary();
     }
     let rect = ui.max_rect();
+    // m9：画布顶部一行——视图标题 + 张数（左），文件夹范围切换 / 静态范围说明（右）。
+    let body = canvas_top(app, ui, pal, rect);
     if app.lib.photos.is_empty() {
-        empty_state(app, ui, pal, rect);
+        empty_state(app, ui, pal, body);
         return;
     }
+    // 滚动区必须收在顶部条以下（body）：否则时间线分组头会画到标题条上叠字。
+    let mut body_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(body)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
     match app.lib.view_mode {
-        ViewMode::List => canvas_list(app, ui, pal, ctx, rect),
-        ViewMode::MasonryV => canvas_tiles(app, ui, pal, ctx, rect, true),
-        ViewMode::Grid => canvas_tiles(app, ui, pal, ctx, rect, false),
+        ViewMode::List => canvas_list(app, &mut body_ui, pal, ctx, body),
+        ViewMode::MasonryV => canvas_tiles(app, &mut body_ui, pal, ctx, body, true),
+        ViewMode::Grid => canvas_tiles(app, &mut body_ui, pal, ctx, body, false),
     }
+}
+
+/// m9 画布顶部条高度（含原型 canvas padding-top 16 + 标题 24 + 底部间距 16）。
+const CANVAS_TOP_H: f32 = 56.0;
+
+/// m9 画布顶部：标题（19/650）+ 张数；右侧是「仅本文件夹 / 含子文件夹」切换，
+/// 没有子目录（或非文件夹视图）时显示一条静态范围说明（F21）。
+/// 返回标题栏以下可用于滚动内容的矩形。
+fn canvas_top(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, rect: Rect) -> Rect {
+    let painter = ui.painter().clone();
+    let left = rect.left() + CANVAS_PAD;
+    let right = rect.right() - CANVAS_PAD;
+    let cy = rect.top() + 16.0 + 12.0;
+
+    // ---------- 右：范围切换 / 静态范围说明 ----------
+    let mut new_recurse: Option<bool> = None;
+    let mut scope_left = right;
+    let folder_scope = app.view_is_folder && !app.view_folder_offline;
+    if folder_scope && app.view_scope_subtree > app.view_scope_direct {
+        let items = [
+            ("仅本文件夹", app.view_scope_direct),
+            ("含子文件夹", app.view_scope_subtree),
+        ];
+        let f_lab = hig::medium(11.5);
+        let f_num = hig::semibold(11.5);
+        let mut widths = [0.0_f32; 2];
+        for (i, (lab, n)) in items.iter().enumerate() {
+            let num = thousands(*n as u64);
+            widths[i] = 10.0
+                + hig::text_width(&painter, lab, f_lab.clone())
+                + 4.0
+                + hig::text_width(&painter, &num, f_num.clone())
+                + 10.0;
+        }
+        let inner_w = widths[0] + 2.0 + widths[1];
+        let cont = Rect::from_min_size(
+            pos2(right - inner_w - 4.0, cy - 15.0),
+            vec2(inner_w + 4.0, 30.0),
+        );
+        painter.rect_filled(cont, 10.0, pal.fill());
+        scope_left = cont.left();
+        let mut ix = cont.left() + 2.0;
+        for (i, (lab, n)) in items.iter().enumerate() {
+            let r = Rect::from_min_size(pos2(ix, cy - 13.0), vec2(widths[i], 26.0));
+            let active = if i == 0 { !app.lib.recurse } else { app.lib.recurse };
+            let resp = ui.interact(r, egui::Id::new(("hig-scope", i)), Sense::click());
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            if active {
+                painter.rect_filled(r, 8.0, pal.seg_active_m9());
+            }
+            let num = thousands(*n as u64);
+            let nw = hig::text_width(&painter, &num, f_num.clone());
+            let tx = r.center().x
+                - (hig::text_width(&painter, lab, f_lab.clone()) + 4.0 + nw) * 0.5;
+            let fg = if active { pal.label() } else { pal.text2() };
+            painter.text(
+                pos2(tx, cy),
+                Align2::LEFT_CENTER,
+                *lab,
+                f_lab.clone(),
+                fg,
+            );
+            painter.text(
+                pos2(tx + hig::text_width(&painter, lab, f_lab.clone()) + 4.0, cy),
+                Align2::LEFT_CENTER,
+                num,
+                f_num.clone(),
+                fg,
+            );
+            if resp.clicked() && !active {
+                new_recurse = Some(i == 1);
+            }
+            ix += widths[i] + 2.0;
+        }
+    } else {
+        let text = if !app.view_is_folder {
+            format!(
+                "全部关注文件夹 · {} 张",
+                thousands(app.lib.total_in_db)
+            )
+        } else if app.view_folder_offline {
+            "离线 · 未建立索引".to_string()
+        } else {
+            format!(
+                "仅本文件夹 · {} 张（无子文件夹）",
+                thousands(app.view_scope_direct as u64)
+            )
+        };
+        let tw = hig::text_width(&painter, &text, hig::regular(11.5));
+        let pill = Rect::from_min_size(pos2(right - tw - 20.0, cy - 14.0), vec2(tw + 20.0, 28.0));
+        painter.rect_filled(pill, 14.0, pal.fill());
+        painter.text(
+            pill.center(),
+            Align2::CENTER_CENTER,
+            &text,
+            hig::regular(11.5),
+            pal.text2(),
+        );
+        scope_left = pill.left();
+    }
+
+    // ---------- 左：标题 + 张数 ----------
+    let title = app.view_header_title.clone();
+    let count_txt = format!(
+        "{} 张照片",
+        thousands(app.lib.photos_total.max(app.lib.photos.len()) as u64)
+    );
+    // 「标签：X · N 张」「本次导入 · N 张」标题自带张数，不再重复。
+    let show_count = !(title.contains(" · ") && title.ends_with("张"));
+    let count_w = if show_count {
+        hig::text_width(&painter, &count_txt, hig::regular(12.0)) + 10.0
+    } else {
+        0.0
+    };
+    let avail = (scope_left - 14.0 - count_w - left).max(40.0);
+    let f_title = hig::semibold(19.0);
+    let title_w = hig::text_width(&painter, &title, f_title.clone());
+    draw_ellipsized(
+        &painter,
+        pos2(left, cy),
+        Align2::LEFT_CENTER,
+        &title,
+        f_title,
+        pal.label(),
+        avail,
+    );
+    if show_count {
+        let shown = title_w.min(avail);
+        painter.text(
+            pos2(left + shown + 10.0, cy + 1.0),
+            Align2::LEFT_CENTER,
+            &count_txt,
+            hig::regular(12.0),
+            pal.text3(),
+        );
+    }
+
+    if let Some(next) = new_recurse {
+        if next != app.lib.recurse {
+            app.toggle_recurse();
+        }
+    }
+
+    Rect::from_min_max(pos2(rect.left(), rect.top() + CANVAS_TOP_H), rect.max)
 }
 
 fn empty_state(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, rect: Rect) {
@@ -3011,6 +3262,48 @@ fn draw_histogram(painter: &Painter, rect: Rect, h: &picasa_imaging::Histogram) 
     }
 }
 
+/// m9 / F4：没有选中照片时检查器的空态（不再把光标/第一张当选中照片展示）。
+fn inspector_empty(ui: &Ui, pal: &Pal, rect: Rect) {
+    let painter = ui.painter();
+    let cx = rect.center().x;
+    let cy = rect.center().y - 24.0;
+    let ir = Rect::from_center_size(pos2(cx, cy - 54.0), vec2(52.0, 52.0));
+    painter.rect_filled(ir, 14.0, pal.fill());
+    icons::draw(
+        painter,
+        Icon::Image,
+        Rect::from_center_size(ir.center(), vec2(24.0, 24.0)),
+        pal.text2(),
+        1.7,
+    );
+    painter.text(
+        pos2(cx, cy),
+        Align2::CENTER_CENTER,
+        "未选择照片",
+        hig::semibold(13.5),
+        pal.label(),
+    );
+    let w = (rect.width() - 48.0).max(80.0);
+    let galley = painter.layout(
+        "点选一张照片，查看它的尺寸、相机、标签与直方图。".to_string(),
+        hig::regular(12.0),
+        pal.text2(),
+        w,
+    );
+    let gh = galley.size().y;
+    painter.galley(pos2(cx - w * 0.5, cy + 14.0), galley, pal.text2());
+    let kr = Rect::from_center_size(pos2(cx, cy + 14.0 + gh + 14.0), vec2(34.0, 20.0));
+    painter.rect_filled(kr, 5.0, pal.raised());
+    painter.rect_stroke(kr, 5.0, Stroke::new(1.0, pal.line()), StrokeKind::Inside);
+    painter.text(
+        kr.center(),
+        Align2::CENTER_CENTER,
+        "↑↓",
+        hig::regular(11.0),
+        pal.text2(),
+    );
+}
+
 fn inspector(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) {
     let rect = ui.max_rect();
     let painter = ui.painter().clone();
@@ -3019,24 +3312,23 @@ fn inspector(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Contex
             pos2(rect.left() + 0.5, rect.top()),
             pos2(rect.left() + 0.5, rect.bottom()),
         ],
-        sepline(pal),
+        Stroke::new(1.0, pal.line()),
     );
 
-    // 当前展示的照片：选中集首个 → cursor → 首张（先 O(1) 检查 cursor 是否匹配）
-    let active_id = app.lib.selection.iter().next().copied();
-    let idx = active_id
-        .and_then(|id| {
-            app.lib
-                .current
-                .filter(|&c| app.lib.photos.get(c).is_some_and(|p| p.id == id))
-                .or_else(|| app.lib.photos.iter().position(|p| p.id == id))
-        })
-        .or(app.lib.current)
-        .or(if app.lib.photos.is_empty() { None } else { Some(0) });
+    // m9 / F4：检查器只展示「当前选中」的照片——没有选中就显示空态，
+    // 不再回退到光标/首张（否则顶栏的收藏/编辑是禁用的，检查器却显示另一张）。
+    let idx = app
+        .lib
+        .selection
+        .iter()
+        .next()
+        .and_then(|id| app.lib.photos.iter().position(|p| p.id == *id));
     let Some(idx) = idx else {
+        inspector_empty(ui, pal, rect);
         return;
     };
     let Some(p) = app.lib.photos.get(idx).cloned() else {
+        inspector_empty(ui, pal, rect);
         return;
     };
     let cache_hit = app
@@ -3057,7 +3349,7 @@ fn inspector(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Contex
             date,
         });
     }
-    let (exif, caption, tags, date) = {
+    let (exif, _caption, tags, date) = {
         let c = app.inspector_cache.as_ref().expect("just populated");
         (c.exif.clone(), c.caption.clone(), c.tags.clone(), c.date.clone())
     };
@@ -3076,16 +3368,16 @@ fn inspector(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Contex
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let base = ui.max_rect().left_top();
-            let x = base.x + 14.0;
-            let w = (ui.available_width() - 28.0).max(60.0);
-            let mut y = base.y + 14.0;
+            // m9 .inspector：padding 16 18 22
+            let x = base.x + 18.0;
+            let w = (ui.available_width() - 36.0).max(60.0);
+            let mut y = base.y + 16.0;
             let painter = ui.painter().clone();
-            let gap = 12.0_f32;
 
-            // ---- 预览 4:3 ----
-            let ph = w * 0.75;
+            // ---- 预览（3:2）----
+            let ph = w / 1.5;
             let pr = Rect::from_min_size(pos2(x, y), vec2(w, ph));
-            painter.rect_filled(pr, 12.0, pal.bg_tertiary());
+            painter.rect_filled(pr, 10.0, pal.fill());
             paint_thumb(
                 &painter,
                 pal,
@@ -3094,136 +3386,161 @@ fn inspector(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Contex
                 &app.service,
                 db_opt,
                 pr,
-                12.0,
+                10.0,
                 &p,
                 true,
             );
-            painter.rect_stroke(pr, 12.0, Stroke::new(0.5, pal.separator()), StrokeKind::Inside);
-            y += ph + gap;
+            y += ph + 13.0;
 
-            // ---- 标题 ----
-            let title_w = w - if p.starred { 64.0 } else { 0.0 };
-            draw_ellipsized(
+            // ---- 标题行：文件名（可换行）+ 复制按钮 + 已收藏徽章（F20）----
+            let badge_w = if p.starred {
+                hig::badge_width(&painter, "已收藏", false) + 8.0
+            } else {
+                0.0
+            };
+            let title_block_w = (w - badge_w).max(40.0);
+            let avail = (title_block_w - 24.0 - 4.0).max(40.0);
+            let galley = painter.layout(p.name.clone(), hig::semibold(14.0), pal.label(), avail);
+            let th = galley.size().y;
+            let title_h = th.max(24.0);
+            let title_rect = Rect::from_min_size(pos2(x, y), vec2(title_block_w, title_h));
+            let title_resp = ui.interact(title_rect, egui::Id::new("hig-insp-title"), Sense::hover());
+            let _ = hig::hover_tip(
+                &title_resp,
+                &format!("{}（{}）", p.name, base_name(&p.folder_path)),
+            );
+            painter.galley(pos2(x, y), galley, pal.label());
+            // 复制完整文件名
+            let cr = Rect::from_min_size(
+                pos2(x + title_block_w - 24.0, y - 1.0),
+                vec2(24.0, 24.0),
+            );
+            let cresp = ui.interact(cr, egui::Id::new("hig-insp-copy"), Sense::click());
+            let chov = cresp.hovered();
+            if chov {
+                painter.rect_filled(cr, 6.0, pal.fill());
+            }
+            icons::draw(
                 &painter,
-                pos2(x, y),
-                Align2::LEFT_TOP,
-                &p.name,
-                hig::semibold(13.0),
-                pal.label(),
-                title_w,
+                Icon::Copy,
+                Rect::from_center_size(cr.center(), vec2(13.0, 13.0)),
+                if chov { pal.label() } else { pal.text3() },
+                1.6,
             );
-            painter.text(
-                pos2(x, y + 19.0),
-                Align2::LEFT_TOP,
-                &date,
-                hig::regular(11.0),
-                pal.label_secondary(),
-            );
+            let _ = hig::hover_tip(&cresp, "复制完整文件名");
+            if cresp.clicked() {
+                ctx.copy_text(p.name.clone());
+                app.lib.toast = Some((format!("已复制文件名：{}", p.name), 2.0));
+            }
             if p.starred {
-                let bw = hig::badge_width(&painter, "已收藏", false);
                 hig::badge(
                     &painter,
                     pal,
-                    pos2(x + w - bw, y),
+                    pos2(x + w - hig::badge_width(&painter, "已收藏", false), y - 1.0),
                     "已收藏",
                     BadgeKind::Orange,
                     false,
                 );
             }
-            y += 36.0 + gap;
+            y += title_h + 3.0;
 
-            // ---- 说明 ----
-            if !caption.trim().is_empty() {
-                let galley = painter.layout(
-                    caption.clone(),
-                    hig::regular(12.0),
-                    pal.label_secondary(),
-                    w,
-                );
-                let h = galley.size().y;
-                painter.galley(pos2(x, y), galley, pal.label_secondary());
-                y += h + gap;
-            }
+            // ---- 日期 ----
+            painter.text(
+                pos2(x, y),
+                Align2::LEFT_TOP,
+                &date,
+                hig::regular(12.0),
+                pal.text2(),
+            );
+            y += 18.0 + 10.0;
 
-            // ---- 标签 + 格式 ----
+            // ---- 徽章：格式 + 标签（全部 neutral）----
             {
-                let mut badges: Vec<(String, BadgeKind)> = tags
-                    .iter()
-                    .map(|t| (t.clone(), BadgeKind::Neutral))
-                    .collect();
-                badges.push((format_label(p.format).to_string(), badge_kind_for_format(p.format)));
+                let mut badges: Vec<String> = vec![format_label(p.format).to_string()];
+                badges.extend(tags.iter().cloned());
                 let mut tx = x;
                 let mut ty = y;
-                for (label, kind) in &badges {
+                for label in &badges {
                     let bw = hig::badge_width(&painter, label, false);
                     if tx + bw > x + w && tx > x {
                         tx = x;
-                        ty += 23.0;
+                        ty += 20.0 + 5.0;
                     }
-                    hig::badge(&painter, pal, pos2(tx, ty), label, *kind, false);
+                    hig::badge(&painter, pal, pos2(tx, ty), label, BadgeKind::Neutral, false);
                     tx += bw + 5.0;
                 }
-                y = ty + 18.0 + gap;
+                y = ty + 20.0 + 14.0;
             }
 
-            // ---- 曝光四宫格 ----
+            // ---- 曝光四宫格 / 全空折叠成一行（F6）----
             {
                 let ex = exif.as_ref();
                 let vals: [(&str, String); 4] = [
-                    ("ISO", ex.and_then(|e| e.iso.clone()).unwrap_or_else(|| "—".into())),
-                    (
-                        "焦距",
-                        ex.and_then(|e| e.focal_length.clone())
-                            .unwrap_or_else(|| "—".into()),
-                    ),
-                    (
-                        "光圈",
-                        ex.and_then(|e| e.f_number.clone())
-                            .unwrap_or_else(|| "—".into()),
-                    ),
-                    (
-                        "快门",
-                        ex.and_then(|e| e.exposure_time.clone())
-                            .unwrap_or_else(|| "—".into()),
-                    ),
+                    ("ISO", ex.and_then(|e| e.iso.clone()).unwrap_or_default()),
+                    ("焦距", ex.and_then(|e| e.focal_length.clone()).unwrap_or_default()),
+                    ("光圈", ex.and_then(|e| e.f_number.clone()).unwrap_or_default()),
+                    ("快门", ex.and_then(|e| e.exposure_time.clone()).unwrap_or_default()),
                 ];
-                let cw = (w - 6.0) / 2.0;
-                let ch = 46.0;
-                for (i, (lab, val)) in vals.iter().enumerate() {
-                    let col = i % 2;
-                    let row = i / 2;
-                    let cell = Rect::from_min_size(
-                        pos2(x + col as f32 * (cw + 6.0), y + row as f32 * (ch + 6.0)),
-                        vec2(cw, ch),
-                    );
-                    painter.rect_filled(cell, 10.0, pal.bg_elevated());
+                let all_empty = vals.iter().all(|(_, v)| v.trim().is_empty() || v.trim() == "—");
+                if all_empty {
+                    let msg = "无相机 / 曝光信息 · 仅包含基本文件尺寸。";
+                    let mh = 36.0_f32;
+                    let er = Rect::from_min_size(pos2(x, y), vec2(w, mh));
+                    painter.rect_filled(er, 10.0, pal.raised());
                     painter.rect_stroke(
-                        cell,
+                        er,
                         10.0,
-                        Stroke::new(1.0, pal.separator()),
+                        Stroke::new(1.0, pal.line()),
                         StrokeKind::Inside,
                     );
-                    draw_ellipsized(
-                        &painter,
-                        pos2(cell.left() + 10.0, cell.top() + 7.0),
-                        Align2::LEFT_TOP,
-                        val,
-                        hig::semibold(13.0),
-                        pal.label(),
-                        cw - 20.0,
-                    );
                     painter.text(
-                        pos2(cell.left() + 10.0, cell.top() + 26.0),
-                        Align2::LEFT_TOP,
-                        *lab,
-                        hig::regular(10.5),
-                        pal.label_tertiary(),
+                        er.center(),
+                        Align2::CENTER_CENTER,
+                        msg,
+                        hig::regular(12.0),
+                        pal.text2(),
                     );
+                    y += mh + 12.0;
+                } else {
+                    let cw = (w - 7.0) / 2.0;
+                    let ch = 52.0_f32;
+                    for (i, (lab, val)) in vals.iter().enumerate() {
+                        let col = i % 2;
+                        let row = i / 2;
+                        let cell = Rect::from_min_size(
+                            pos2(x + col as f32 * (cw + 7.0), y + row as f32 * (ch + 7.0)),
+                            vec2(cw, ch),
+                        );
+                        painter.rect_filled(cell, 10.0, pal.raised());
+                        painter.rect_stroke(
+                            cell,
+                            10.0,
+                            Stroke::new(1.0, pal.line_soft()),
+                            StrokeKind::Inside,
+                        );
+                        let shown = if val.trim().is_empty() { "—" } else { val.as_str() };
+                        draw_ellipsized(
+                            &painter,
+                            pos2(cell.left() + 10.0, cell.top() + 8.0),
+                            Align2::LEFT_TOP,
+                            shown,
+                            hig::semibold(13.0),
+                            pal.label(),
+                            cw - 20.0,
+                        );
+                        painter.text(
+                            pos2(cell.left() + 10.0, cell.top() + 29.0),
+                            Align2::LEFT_TOP,
+                            *lab,
+                            hig::regular(10.5),
+                            pal.text2(),
+                        );
+                    }
+                    y += 2.0 * ch + 7.0 + 12.0;
                 }
-                y += 2.0 * ch + 6.0 + gap;
             }
 
-            // ---- 键值 inset group ----
+            // ---- 键值 inset group（F5：位置 → 所在文件夹）----
             {
                 let camera = exif
                     .as_ref()
@@ -3238,60 +3555,60 @@ fn inspector(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Contex
                     ("尺寸", format!("{} · {}", dims_text(&p), megapixels(&p))),
                     ("大小", list::human_size(p.size_bytes)),
                     ("相机", camera),
-                    ("位置", base_name(&p.folder_path).to_string()),
+                    ("所在文件夹", base_name(&p.folder_path).to_string()),
                 ];
-                let row_h = 30.0_f32;
-                let grp_h = row_h * rows.len() as f32 + 8.0;
+                let row_h = 33.0_f32;
+                let grp_h = row_h * rows.len() as f32;
                 let grp = Rect::from_min_size(pos2(x, y), vec2(w, grp_h));
-                painter.rect_filled(grp, 12.0, pal.bg_elevated());
-                painter.rect_stroke(grp, 12.0, Stroke::new(1.0, pal.separator()), StrokeKind::Inside);
+                painter.rect_filled(grp, 12.0, pal.raised());
+                painter.rect_stroke(grp, 12.0, Stroke::new(1.0, pal.line_soft()), StrokeKind::Inside);
                 for (i, (lab, val)) in rows.iter().enumerate() {
-                    let ry = y + 4.0 + i as f32 * row_h;
+                    let ry = y + i as f32 * row_h;
                     let cyv = ry + row_h / 2.0;
                     painter.text(
-                        pos2(x + 12.0, cyv),
+                        pos2(x + 14.0, cyv),
                         Align2::LEFT_CENTER,
                         *lab,
                         hig::regular(11.5),
-                        pal.label_tertiary(),
+                        pal.text2(),
                     );
-                    let vw = w - 24.0 - 44.0;
+                    let vw = w - 28.0 - 64.0;
                     draw_ellipsized(
                         &painter,
-                        pos2(x + w - 12.0, cyv),
+                        pos2(x + w - 14.0, cyv),
                         Align2::RIGHT_CENTER,
                         val,
-                        hig::regular(11.5),
+                        hig::medium(11.5),
                         pal.label(),
                         vw,
                     );
                     if i + 1 < rows.len() {
                         painter.line_segment(
                             [
-                                pos2(x + 12.0, ry + row_h),
-                                pos2(x + w - 12.0, ry + row_h),
+                                pos2(x + 16.0, ry + row_h),
+                                pos2(x + w - 16.0, ry + row_h),
                             ],
-                            sepline(pal),
+                            Stroke::new(1.0, pal.line_soft()),
                         );
                     }
                 }
-                y += grp_h + gap;
+                y += grp_h + 12.0;
             }
 
             // ---- RGB 直方图 ----
             {
                 let card_h = 102.0_f32;
                 let card = Rect::from_min_size(pos2(x, y), vec2(w, card_h));
-                painter.rect_filled(card, 12.0, pal.bg_elevated());
-                painter.rect_stroke(card, 12.0, Stroke::new(1.0, pal.separator()), StrokeKind::Inside);
+                painter.rect_filled(card, 12.0, pal.raised());
+                painter.rect_stroke(card, 12.0, Stroke::new(1.0, pal.line_soft()), StrokeKind::Inside);
                 painter.text(
                     pos2(x + 12.0, y + 10.0),
                     Align2::LEFT_TOP,
                     "RGB 直方图",
                     hig::semibold(11.0),
-                    pal.label_tertiary(),
+                    pal.text2(),
                 );
-                let plot = Rect::from_min_size(pos2(x + 12.0, y + 34.0), vec2(w - 24.0, 58.0));
+                let plot = Rect::from_min_size(pos2(x + 12.0, y + 32.0), vec2(w - 24.0, 56.0));
                 if let Some(h) = hist.as_ref() {
                     draw_histogram(&painter, plot, h);
                 } else {
@@ -3300,13 +3617,13 @@ fn inspector(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Contex
                         Align2::CENTER_CENTER,
                         "暂无直方图",
                         hig::regular(11.0),
-                        pal.label_tertiary(),
+                        pal.text3(),
                     );
                 }
-                y += card_h + gap;
+                y += card_h + 12.0;
             }
 
-            ui.allocate_space(vec2(w, (y - base.y) + 14.0));
+            ui.allocate_space(vec2(w, (y - base.y) + 22.0));
         });
 }
 
@@ -3416,7 +3733,7 @@ fn status_bar(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Conte
         if resp.hovered() {
             ctx.set_cursor_icon(CursorIcon::PointingHand);
         }
-        hig::badge(&painter, pal, pos2(x, cy - 9.0), "索引中", BadgeKind::Blue, true);
+        hig::badge(&painter, pal, pos2(x, cy - 10.0), "索引中", BadgeKind::Blue, true);
         x += bw + 7.0;
         painter.text(
             pos2(x, cy),
@@ -3445,7 +3762,7 @@ fn status_bar(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Conte
         if resp.hovered() {
             ctx.set_cursor_icon(CursorIcon::PointingHand);
         }
-        hig::badge(&painter, pal, pos2(x, cy - 9.0), "迁移中", BadgeKind::Blue, true);
+        hig::badge(&painter, pal, pos2(x, cy - 10.0), "迁移中", BadgeKind::Blue, true);
         x += bw + 7.0;
         painter.text(
             pos2(x, cy),
@@ -3469,7 +3786,7 @@ fn status_bar(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Conte
         if resp.hovered() {
             ctx.set_cursor_icon(CursorIcon::PointingHand);
         }
-        hig::badge(&painter, pal, pos2(x, cy - 9.0), "校验中", BadgeKind::Blue, true);
+        hig::badge(&painter, pal, pos2(x, cy - 10.0), "校验中", BadgeKind::Blue, true);
         x += bw + 7.0;
         painter.text(
             pos2(x, cy),
@@ -3732,27 +4049,23 @@ fn menus(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) {
             (220.0, rows)
         }
         Popup::More => {
+            // m9 原型「更多」菜单：三组、7 项，快捷键右对齐。
+            // F10：索引管理不再是顶栏第一层入口，收进这里。
             let mut rows = vec![
-                MenuRow::new("索引管理…").shortcut("来源/维护"),
-                MenuRow::new("偏好设置…").shortcut("⌘,"),
-                // 侧栏开关搬进侧栏后，侧栏隐藏时按钮也一起不见了——这里留一个恢复入口。
-                MenuRow::new(if app.sidebar_visible {
-                    "隐藏侧边栏"
-                } else {
-                    "显示侧边栏"
-                }),
                 MenuRow::new("包含子文件夹")
-                    .shortcut("⌘⇧R")
-                    .sep()
+                    .shortcut("⇧⌘R")
                     .checked(app.lib.recurse),
-                MenuRow::new("在暗房查看器打开").shortcut("Enter"),
-                MenuRow::new("关于 OpenPicasa")
-                    .shortcut(format!("v{}", env!("CARGO_PKG_VERSION"))),
+                MenuRow::new("开始幻灯片"),
+                MenuRow::new("添加关注文件夹…"),
+                MenuRow::new("索引管理").sep(),
+                MenuRow::new("偏好设置").shortcut("⌘,"),
+                MenuRow::new("键盘快捷键").shortcut("?"),
+                MenuRow::new("移到废纸篓…").shortcut("Delete").sep().danger(),
             ];
             if !app.lib.recurse_available() {
-                rows[3].enabled = false;
+                rows[0].enabled = false;
             }
-            (210.0, rows)
+            (214.0, rows)
         }
     };
 
@@ -3789,28 +4102,23 @@ fn menus(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) {
                 _ => {}
             },
             Popup::More => match i {
-                0 => {
+                0 => app.toggle_recurse(),
+                1 => app.start_slideshow(),
+                2 => app.add_folder(),
+                3 => {
                     app.refresh_mgmt();
                     app.index_mgr.open_at(&app.mgmt);
                 }
-                1 => app.settings_open = true,
-                2 => app.sidebar_visible = !app.sidebar_visible,
-                3 => app.toggle_recurse(),
-                4 => {
-                    let idx = app.lib.current.or_else(|| {
-                        app.lib.selection.iter().next().and_then(|id| {
-                            app.lib.photos.iter().position(|p| p.id == *id)
-                        })
-                    });
-                    if let Some(idx) = idx {
-                        app.open_viewer(idx);
+                4 => app.settings_open = true,
+                5 => app.shortcuts_help_open = true,
+                6 => {
+                    let ids: Vec<i64> = app.lib.selection.iter().copied().collect();
+                    if ids.is_empty() {
+                        app.lib.toast = Some(("请先选择一张照片".into(), 2.0));
+                    } else {
+                        let scope = picasa_core::trash_plan::library_scope(&ids);
+                        app.open_trash_confirm(scope, false);
                     }
-                }
-                5 => {
-                    app.lib.toast = Some((
-                        crate::copy_text::about_text(env!("CARGO_PKG_VERSION")),
-                        7.0,
-                    ));
                 }
                 _ => {}
             },
@@ -3842,7 +4150,7 @@ mod m8_library_fix_tests {
 
     /// 用户要求：侧栏展开时开关在侧栏顶部右端；折叠后按钮不能消失，
     /// 要出现在顶栏「图库」面包屑左侧（这里同样先让开 macOS 红绿灯），点击展开侧栏。
-    /// 「⋯」菜单里保留「显示侧边栏」入口。
+    /// m9：侧栏隐藏后由顶栏左侧的展开按钮恢复（「更多」菜单不再放侧栏开关）。
     #[test]
     fn sidebar_toggle_lives_in_sidebar_and_menu_can_restore_it() {
         let src = include_str!("hig_library.rs");
@@ -3868,8 +4176,8 @@ mod m8_library_fix_tests {
                 && tb.contains("let mut x = content_left;"),
             "面包屑 / 标题必须从展开按钮右侧开始，不能压住按钮"
         );
-        assert!(code.contains("\"显示侧边栏\""), "侧栏隐藏后必须有恢复入口");
-        assert!(code.contains("app.sidebar_visible = !app.sidebar_visible,"), "菜单项应切换侧栏可见性");
+        assert!(code.contains("hig::hover_tip(&resp, \"显示侧边栏\")"), "顶栏展开按钮应有「显示侧边栏」提示");
+        assert!(!code.contains("app.sidebar_visible = !app.sidebar_visible,"), "m9 菜单不再承担侧栏开关");
         // 侧栏里的开关不能压住 macOS 红绿灯（x≈14..74），并且落在侧栏内。
         let full = Rect::from_min_size(pos2(0.0, 0.0), vec2(SIDEBAR_W, 800.0));
         let r = sidebar_toggle_rect(full);
@@ -4035,22 +4343,24 @@ mod m8_library_fix_tests {
 
     /// 回归（用户要求）：「添加文件夹」按钮与分段视图切换（方格 / 瀑布 / 列表）同色——
     /// 中性灰底 + 主文字色（BtnKind::Secondary），不是蓝色 Tinted。
+    /// m9：顶栏不再放「添加文件夹」（收进「更多」菜单），空态保留 Secondary 胶囊。
     #[test]
     fn add_folder_pill_matches_segmented_control_colors() {
         let src = include_str!("hig_library.rs");
         // 只看生产代码，别把本测试里的断言字符串也算进去。
         let code = &src[..src.find("#[cfg(test)]").unwrap()];
-        let expected = "hig::pill_button(ui, pal, r, pill_label, Some(Icon::Plus), BtnKind::Secondary, true)";
-        assert!(code.contains(expected), "顶栏「添加文件夹」必须用中性 Secondary 胶囊");
+        let expected = "hig::pill_button(ui, pal, br, \"添加文件夹\", Some(Icon::Plus), BtnKind::Secondary, true)";
+        assert!(code.contains(expected), "空态「添加文件夹」必须用中性 Secondary 胶囊");
         let plus_pills: Vec<&str> = code
             .lines()
             .filter(|l| l.contains("pill_button(") && l.contains("Icon::Plus"))
             .collect();
-        assert_eq!(plus_pills.len(), 2, "顶栏与空态两处「添加文件夹」都要覆盖");
+        assert_eq!(plus_pills.len(), 1, "只剩空态一处「添加文件夹」胶囊");
         for line in plus_pills {
             assert!(!line.contains("BtnKind::Tinted"), "「添加文件夹」不应再出现蓝色 Tinted：{line}");
             assert!(line.contains("BtnKind::Secondary"), "「添加文件夹」应为中性 Secondary：{line}");
         }
+        assert!(code.contains("MenuRow::new(\"添加关注文件夹…\")"), "m9 把添加文件夹收进「更多」菜单");
     }
 
     fn mk_photo(id: i64, eff_taken_at: i64, w: i64, h: i64) -> PhotoRow {
