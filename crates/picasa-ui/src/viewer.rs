@@ -3748,23 +3748,19 @@ mod tests {
         row.name = long.to_string();
         // 文件名槽位上限 340 px，远小于这段 54 字符的文件名。
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(760.0, 820.0));
-        assert!(
-            filename_slot_rect(rect).width() <= TB_NAME_MAX + 0.01,
-            "测试需要收窄的槽位"
-        );
         let mut v = Viewer::new(0);
         let (_, texts) = run_stage_in(&mut v, &[row], Appearance::Light, rect);
-        // 顶栏槽位被压到 ~42 px，画的是最短的那条省略文本；
-        // 信息栏里还会画几条更长的截断文本，取最短的才是顶栏那条。
+        // m9：顶栏不再放文件名，长文件名在右侧检查器标题里按可用宽度换行（原型行为），
+        // 不再截断成省略号——完整文件名必须留在文本里，不能硬裁掉尾部。
         let shown = texts
             .iter()
-            .filter(|t| t.contains('…') && t.starts_with("a-ver"))
-            .min_by_key(|t| t.len())
-            .expect("顶栏应画出省略的文件名")
-            .as_str();
-        assert!(shown.ends_with('…'), "截断应补省略号：{shown}");
-        assert!(shown.len() < long.len(), "长名应被截短：{shown}");
-        assert!(!shown.contains(".jpg"), "被吞掉的尾部不应残留半截：{shown}");
+            .find(|t| t.starts_with("a-very-long"))
+            .expect("检查器标题应画出文件名");
+        assert_eq!(shown, long, "长名应换行完整显示而不是被裁掉：{shown}");
+        assert!(
+            !texts.iter().any(|t| t.starts_with("a-ver") && t.ends_with('…')),
+            "m9 不再用省略号截断标题：{texts:?}"
+        );
     }
 
     /// 宽窗（文件名槽位够宽）不应出现省略号，完整文件名照常显示。
@@ -4464,21 +4460,19 @@ mod tests {
             let mut v = Viewer::new(0);
             let (_a, texts) = run_stage(&mut v, &rows, appearance, &[]);
             let all = texts.join("\n");
-            for needle in ["IMG_0001", "ISO", "焦距", "光圈", "快门"] {
+            // m9 检查器：标题、日期、格式徽章、键值组与直方图。
+            for needle in ["IMG_0001", "尺寸", "大小", "相机", "所在文件夹"] {
                 assert!(
                     all.contains(needle),
                     "{appearance:?} 信息栏缺少「{needle}」：{all}"
                 );
             }
-            // M8：单套暗房信息栏（尺寸/大小/相机/位置 + 直方图）。
-            for needle in ["尺寸", "大小", "相机", "位置"] {
-                assert!(
-                    all.contains(needle),
-                    "{appearance:?} 信息栏缺少「{needle}」：{all}"
-                );
-            }
-            // 缺 EXIF 时用「—」占位，不编造数据
-            assert!(all.contains("—"), "{appearance:?} 缺字段应显示占位：{all}");
+            // 没有相机 / 曝光信息时折叠成一行提示（不再画四张「—」空卡）。
+            assert!(
+                all.contains("无相机 / 曝光信息"),
+                "{appearance:?} 缺 EXIF 应给一行说明：{all}"
+            );
+            assert!(!all.contains("ISO"), "{appearance:?} 全空时不应画曝光格：{all}");
             // 真实直方图入口仍在
             assert!(all.contains("RGB 直方图"), "{appearance:?}: {all}");
             // 不复制原型的示例 / 只读演示文案
@@ -4489,6 +4483,26 @@ mod tests {
             assert!(!all.contains("只读演示"), "{appearance:?}: {all}");
             assert!(!all.contains("不会移动真实照片"), "{appearance:?}: {all}");
         }
+    }
+
+    /// m9：有 EXIF 时检查器画 2×2 曝光格（ISO / 焦距 / 光圈 / 快门）。
+    #[test]
+    fn info_panel_exposure_grid_shows_when_exif_present() {
+        let rows = photos(3);
+        let mut v = Viewer::new(0);
+        v.exif = picasa_imaging::ExifSummary {
+            iso: Some("100".into()),
+            focal_length: Some("35 mm".into()),
+            f_number: Some("f/4.0".into()),
+            exposure_time: Some("1/250 s".into()),
+            ..Default::default()
+        };
+        let (_a, texts) = run_stage(&mut v, &rows, Appearance::Light, &[]);
+        let all = texts.join("\n");
+        for needle in ["ISO", "焦距", "光圈", "快门", "100", "35 mm", "f/4.0", "1/250 s"] {
+            assert!(all.contains(needle), "曝光格缺少「{needle}」：{all}");
+        }
+        assert!(!all.contains("无相机 / 曝光信息"), "{all}");
     }
 
     /// M5-V1 r7：亮 / 暗两套信息栏是**两套结构**，不是同一张表格换配色。
@@ -4506,18 +4520,17 @@ mod tests {
             let mut v = Viewer::new(0);
             let (_a, texts) = run_stage(&mut v, &rows, appearance, &[]);
             let all = texts.join("\n");
-            for label in ["尺寸", "大小", "相机", "位置"] {
+            for label in ["尺寸", "大小", "相机", "所在文件夹"] {
                 assert!(
                     all.contains(label),
                     "{appearance:?} 缺字段「{label}」：{all}"
                 );
             }
-            for expo in ["ISO", "光圈", "快门", "焦距"] {
-                assert!(
-                    all.contains(expo),
-                    "{appearance:?} 缺曝光格「{expo}」：{all}"
-                );
-            }
+            // 无 EXIF 时两套外观都给同一行空态说明（m9 检查器结构一致）。
+            assert!(
+                all.contains("无相机 / 曝光信息"),
+                "{appearance:?} 缺空态说明：{all}"
+            );
         }
     }
 

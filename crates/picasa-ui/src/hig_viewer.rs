@@ -556,7 +556,8 @@ pub fn clean_hint(painter: &Painter, full: Rect, theme: &Theme) {
     painter.text(r.center(), Align2::CENTER_CENTER, text, font, ink(theme, 230));
 }
 
-/// 右侧「照片信息」栏（暗房 288 宽 `#1c1c1e` / 亮色 328 宽浅灰底，无预览图）。
+/// 右侧「照片信息」栏：m9 检查器样式（预览 3:2、标题+复制、日期、徽章、
+/// 曝光四宫格 / 空态一行、键值组、RGB 直方图）。
 pub fn info_panel(
     painter: &Painter,
     ui: &mut Ui,
@@ -584,143 +585,196 @@ pub fn info_panel(
         .auto_shrink([false, false])
         .show(&mut child, |ui| {
             let base = ui.max_rect().left_top();
-            let x = base.x + 16.0;
-            let w = (panel.width() - 32.0).max(60.0);
+            // m9 .inspector：padding 16 18 22
+            let x = base.x + 18.0;
+            let w = (ui.available_width() - 36.0).max(60.0);
             let mut y = base.y + 16.0;
-            let gap = 14.0_f32;
+            let gap = 12.0_f32;
             let painter = ui.painter().clone();
 
-            // 次要/主要文字：暗色浅字、亮色深字（同一档透明度）。
-            let sub = ink(theme, 128);
-            let label = ink(theme, 255);
-            // 信息卡片：暗色 `#2c2c2e`，亮色白卡 + 发丝边。
-            let card_bg = if pal.dark {
-                Color32::from_rgb(0x2c, 0x2c, 0x2e)
-            } else {
-                pal.bg_elevated()
-            };
+            // ---- 预览（3:2，等比内接）----
+            {
+                let ph = w / 1.5;
+                let pr = Rect::from_min_size(pos2(x, y), vec2(w, ph));
+                painter.rect_filled(pr, 10.0, pal.fill());
+                if let Some(t) = viewer.tex.as_ref() {
+                    let size = t.size_vec2();
+                    if size.x > 0.0 && size.y > 0.0 {
+                        let s = (pr.width() / size.x).min(pr.height() / size.y);
+                        let ir = Rect::from_center_size(pr.center(), size * s);
+                        let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                        crate::viewer::paint_rounded_image(&painter, t.id(), ir, 8.0, full);
+                    }
+                } else {
+                    icons::draw(
+                        &painter,
+                        Icon::Image,
+                        Rect::from_center_size(pr.center(), vec2(24.0, 24.0)),
+                        pal.text2(),
+                        1.7,
+                    );
+                }
+                y += ph + 13.0;
+            }
 
-            // ---- 标题 + 日期（+ 已收藏徽章）----
-            let title_w = w - if row.starred { 64.0 } else { 0.0 };
-            let nm = hig_library::ellipsize(&painter, &row.name, &hig::semibold(13.0), title_w);
+            // ---- 标题行：文件名（可换行）+ 复制按钮 + 已收藏徽章 ----
+            {
+                let badge_w = if row.starred {
+                    hig::badge_width(&painter, "已收藏", false) + 8.0
+                } else {
+                    0.0
+                };
+                let title_block_w = (w - badge_w).max(40.0);
+                let avail = (title_block_w - 24.0 - 4.0).max(40.0);
+                let galley = painter.layout(row.name.clone(), hig::semibold(14.0), pal.label(), avail);
+                let th = galley.size().y;
+                let title_h = th.max(24.0);
+                let title_rect = Rect::from_min_size(pos2(x, y), vec2(title_block_w, title_h));
+                let title_resp = ui.interact(title_rect, egui::Id::new("hig-vinsp-title"), Sense::hover());
+                let _ = hig::hover_tip(
+                    &title_resp,
+                    &format!("{}（{}）", row.name, hig_library::base_name(&row.folder_path)),
+                );
+                painter.galley(pos2(x, y), galley, pal.label());
+                let cr = Rect::from_min_size(
+                    pos2(x + title_block_w - 24.0, y - 1.0),
+                    vec2(24.0, 24.0),
+                );
+                let cresp = ui.interact(cr, egui::Id::new("hig-vinsp-copy"), Sense::click());
+                let chov = cresp.hovered();
+                if chov {
+                    painter.rect_filled(cr, 6.0, pal.fill());
+                }
+                icons::draw(
+                    &painter,
+                    Icon::Copy,
+                    Rect::from_center_size(cr.center(), vec2(13.0, 13.0)),
+                    if chov { pal.label() } else { pal.text3() },
+                    1.6,
+                );
+                let _ = hig::hover_tip(&cresp, "复制完整文件名");
+                if cresp.clicked() {
+                    ui.ctx().copy_text(row.name.clone());
+                }
+                if row.starred {
+                    hig::badge(
+                        &painter,
+                        &pal,
+                        pos2(x + w - hig::badge_width(&painter, "已收藏", false), y - 1.0),
+                        "已收藏",
+                        hig::BadgeKind::Orange,
+                        false,
+                    );
+                }
+                y += title_h + 3.0;
+            }
+
+            // ---- 日期 ----
             painter.text(
                 pos2(x, y),
                 Align2::LEFT_TOP,
-                nm,
-                hig::semibold(13.0),
-                label,
-            );
-            painter.text(
-                pos2(x, y + 18.0),
-                Align2::LEFT_TOP,
                 &hig_library::date_short(row.eff_taken_at),
-                hig::regular(11.0),
-                ink(theme, 166),
+                hig::regular(12.0),
+                pal.text2(),
             );
-            if row.starred {
-                let bw = hig::badge_width(&painter, "已收藏", false);
-                hig::badge(
-                    &painter,
-                    &pal,
-                    pos2(x + w - bw, y),
-                    "已收藏",
-                    hig::BadgeKind::Orange,
-                    false,
-                );
-            }
-            y += 36.0 + gap;
+            y += 18.0 + 10.0;
 
-            // ---- 说明 ----
-            if !viewer.caption_text.trim().is_empty() {
-                let galley = painter.layout(
-                    viewer.caption_text.clone(),
-                    hig::regular(12.0),
-                    ink(theme, 199),
-                    w,
-                );
-                let h = galley.size().y;
-                painter.galley(pos2(x, y), galley, ink(theme, 199));
-                y += h + gap;
-            }
-
-            // ---- 标签 + 格式（可换行）----
+            // ---- 徽章：格式 + 标签（全部 neutral）----
             {
-                let mut badges: Vec<(String, hig::BadgeKind)> = viewer
-                    .tags
-                    .iter()
-                    .map(|t| (t.clone(), hig::BadgeKind::Neutral))
-                    .collect();
-                badges.push((
-                    hig_library::format_label(row.format).to_string(),
-                    hig_library::badge_kind_for_format(row.format),
-                ));
+                let mut badges: Vec<String> =
+                    vec![hig_library::format_label(row.format).to_string()];
+                badges.extend(viewer.tags.iter().cloned());
                 let mut tx = x;
                 let mut ty = y;
-                for (lab, kind) in &badges {
-                    let bw = hig::badge_width(&painter, lab, false);
+                for label in &badges {
+                    let bw = hig::badge_width(&painter, label, false);
                     if tx + bw > x + w && tx > x {
                         tx = x;
-                        ty += 23.0;
+                        ty += 20.0 + 5.0;
                     }
-                    hig::badge(&painter, &pal, pos2(tx, ty), lab, *kind, false);
+                    hig::badge(&painter, &pal, pos2(tx, ty), label, hig::BadgeKind::Neutral, false);
                     tx += bw + 5.0;
                 }
-                y = ty + 18.0 + gap;
+                y = ty + 20.0 + 14.0;
             }
 
-            // ---- 曝光四宫格 ----
+            // ---- 曝光四宫格 / 全空折叠成一行 ----
             {
                 let ex = &viewer.exif;
-                let or_dash = |o: &Option<String>| {
-                    o.clone()
-                        .filter(|s| !s.trim().is_empty())
-                        .unwrap_or_else(|| "—".into())
-                };
                 let vals: [(&str, String); 4] = [
-                    ("ISO", or_dash(&ex.iso)),
-                    ("焦距", or_dash(&ex.focal_length)),
-                    ("光圈", or_dash(&ex.f_number)),
-                    ("快门", or_dash(&ex.exposure_time)),
+                    ("ISO", ex.iso.clone().unwrap_or_default()),
+                    ("焦距", ex.focal_length.clone().unwrap_or_default()),
+                    ("光圈", ex.f_number.clone().unwrap_or_default()),
+                    ("快门", ex.exposure_time.clone().unwrap_or_default()),
                 ];
-                let cw = (w - 6.0) / 2.0;
-                let ch = 46.0;
-                for (i, (lab, val)) in vals.iter().enumerate() {
-                    let col = i % 2;
-                    let row_i = i / 2;
-                    let cell = Rect::from_min_size(
-                        pos2(x + col as f32 * (cw + 6.0), y + row_i as f32 * (ch + 6.0)),
-                        vec2(cw, ch),
-                    );
-                    painter.rect_filled(cell, 10.0, card_bg);
-                    painter.rect_stroke(cell, 10.0, Stroke::new(1.0, wt(theme, 20)), StrokeKind::Inside);
-                    painter.text(
-                        pos2(cell.left() + 10.0, cell.top() + 7.0),
-                        Align2::LEFT_TOP,
-                        hig_library::ellipsize(&painter, val, &hig::semibold(13.0), cw - 20.0),
-                        hig::semibold(13.0),
-                        label,
+                let all_empty = vals
+                    .iter()
+                    .all(|(_, v)| v.trim().is_empty() || v.trim() == "—");
+                if all_empty {
+                    let msg = "无相机 / 曝光信息 · 仅包含基本文件尺寸。";
+                    let mh = 36.0_f32;
+                    let er = Rect::from_min_size(pos2(x, y), vec2(w, mh));
+                    painter.rect_filled(er, 10.0, pal.raised());
+                    painter.rect_stroke(
+                        er,
+                        10.0,
+                        Stroke::new(1.0, pal.line()),
+                        egui::StrokeKind::Inside,
                     );
                     painter.text(
-                        pos2(cell.left() + 10.0, cell.top() + 26.0),
-                        Align2::LEFT_TOP,
-                        *lab,
-                        hig::regular(10.5),
-                        sub,
+                        er.center(),
+                        Align2::CENTER_CENTER,
+                        msg,
+                        hig::regular(12.0),
+                        pal.text2(),
                     );
+                    y += mh + gap;
+                } else {
+                    let cw = (w - 7.0) / 2.0;
+                    let ch = 52.0_f32;
+                    for (i, (lab, val)) in vals.iter().enumerate() {
+                        let col = i % 2;
+                        let row_i = i / 2;
+                        let cell = Rect::from_min_size(
+                            pos2(x + col as f32 * (cw + 7.0), y + row_i as f32 * (ch + 7.0)),
+                            vec2(cw, ch),
+                        );
+                        painter.rect_filled(cell, 10.0, pal.raised());
+                        painter.rect_stroke(
+                            cell,
+                            10.0,
+                            Stroke::new(1.0, pal.line_soft()),
+                            egui::StrokeKind::Inside,
+                        );
+                        let shown = if val.trim().is_empty() { "—" } else { val.as_str() };
+                        let clipped = hig_library::ellipsize(
+                            &painter,
+                            shown,
+                            &hig::semibold(13.0),
+                            cw - 20.0,
+                        );
+                        painter.text(
+                            pos2(cell.left() + 10.0, cell.top() + 8.0),
+                            Align2::LEFT_TOP,
+                            clipped,
+                            hig::semibold(13.0),
+                            pal.label(),
+                        );
+                        painter.text(
+                            pos2(cell.left() + 10.0, cell.top() + 29.0),
+                            Align2::LEFT_TOP,
+                            *lab,
+                            hig::regular(10.5),
+                            pal.text2(),
+                        );
+                    }
+                    y += 2.0 * ch + 7.0 + gap;
                 }
-                y += 2.0 * ch + 6.0 + gap;
             }
 
-            // ---- 键值 inset group ----
+            // ---- 键值 inset group（位置 → 所在文件夹）----
             {
-                let camera = {
-                    let m = viewer.exif.model.clone().filter(|s| !s.trim().is_empty());
-                    match m {
-                        Some(m) => Some(m),
-                        None => viewer.exif.make.clone().filter(|s| !s.trim().is_empty()),
-                    }
-                }
-                .unwrap_or_else(|| "—".into());
+                let camera = exif_camera(viewer);
                 let rows: [(&str, String); 4] = [
                     (
                         "尺寸",
@@ -732,38 +786,39 @@ pub fn info_panel(
                     ),
                     ("大小", crate::list::human_size(row.size_bytes)),
                     ("相机", camera),
-                    ("位置", hig_library::base_name(&row.folder_path).to_string()),
+                    ("所在文件夹", hig_library::base_name(&row.folder_path).to_string()),
                 ];
-                let row_h = 30.0_f32;
-                let grp_h = row_h * rows.len() as f32 + 8.0;
+                let row_h = 33.0_f32;
+                let grp_h = row_h * rows.len() as f32;
                 let grp = Rect::from_min_size(pos2(x, y), vec2(w, grp_h));
-                painter.rect_filled(grp, 12.0, card_bg);
-                painter.rect_stroke(grp, 12.0, Stroke::new(1.0, wt(theme, 20)), StrokeKind::Inside);
+                painter.rect_filled(grp, 12.0, pal.raised());
+                painter.rect_stroke(grp, 12.0, Stroke::new(1.0, pal.line_soft()), egui::StrokeKind::Inside);
                 for (i, (lab, val)) in rows.iter().enumerate() {
-                    let ry = y + 4.0 + i as f32 * row_h;
+                    let ry = y + i as f32 * row_h;
                     let cyv = ry + row_h / 2.0;
                     painter.text(
-                        pos2(x + 12.0, cyv),
+                        pos2(x + 14.0, cyv),
                         Align2::LEFT_CENTER,
                         *lab,
                         hig::regular(11.5),
-                        sub,
+                        pal.text2(),
                     );
-                    let vw = w - 24.0 - 44.0;
+                    let vw = w - 28.0 - 64.0;
+                    let vshow = hig_library::ellipsize(&painter, val, &hig::medium(11.5), vw);
                     painter.text(
-                        pos2(x + w - 12.0, cyv),
+                        pos2(x + w - 14.0, cyv),
                         Align2::RIGHT_CENTER,
-                        hig_library::ellipsize(&painter, val, &hig::regular(11.5), vw),
-                        hig::regular(11.5),
-                        label,
+                        vshow,
+                        hig::medium(11.5),
+                        pal.label(),
                     );
                     if i + 1 < rows.len() {
                         painter.line_segment(
                             [
-                                pos2(x + 12.0, ry + row_h),
-                                pos2(x + w - 12.0, ry + row_h),
+                                pos2(x + 16.0, ry + row_h),
+                                pos2(x + w - 16.0, ry + row_h),
                             ],
-                            Stroke::new(1.0, wt(theme, 20)),
+                            Stroke::new(1.0, pal.line_soft()),
                         );
                     }
                 }
@@ -774,16 +829,16 @@ pub fn info_panel(
             {
                 let card_h = 102.0_f32;
                 let card = Rect::from_min_size(pos2(x, y), vec2(w, card_h));
-                painter.rect_filled(card, 12.0, card_bg);
-                painter.rect_stroke(card, 12.0, Stroke::new(1.0, wt(theme, 20)), StrokeKind::Inside);
+                painter.rect_filled(card, 12.0, pal.raised());
+                painter.rect_stroke(card, 12.0, Stroke::new(1.0, pal.line_soft()), egui::StrokeKind::Inside);
                 painter.text(
                     pos2(x + 12.0, y + 10.0),
                     Align2::LEFT_TOP,
                     "RGB 直方图",
                     hig::semibold(11.0),
-                    sub,
+                    pal.text2(),
                 );
-                let plot = Rect::from_min_size(pos2(x + 12.0, y + 34.0), vec2(w - 24.0, 58.0));
+                let plot = Rect::from_min_size(pos2(x + 12.0, y + 32.0), vec2(w - 24.0, 56.0));
                 if let Some(h) = viewer.histogram.as_ref() {
                     histo(&painter, plot, h);
                 } else {
@@ -792,7 +847,7 @@ pub fn info_panel(
                         Align2::CENTER_CENTER,
                         "暂无直方图",
                         hig::regular(11.0),
-                        sub,
+                        pal.text3(),
                     );
                 }
                 y += card_h + gap;
@@ -800,6 +855,17 @@ pub fn info_panel(
 
             ui.allocate_space(vec2(w, (y - base.y) + 16.0));
         });
+}
+
+/// 相机型号（model 优先，其次 make；空 → —）。
+fn exif_camera(viewer: &Viewer) -> String {
+    viewer
+        .exif
+        .model
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| viewer.exif.make.clone().filter(|s| !s.trim().is_empty()))
+        .unwrap_or_else(|| "—".into())
 }
 
 #[cfg(test)]
@@ -847,7 +913,7 @@ mod tests {
         }
         let info = &prod[prod.find("pub fn info_panel(").unwrap()..];
         assert!(info.contains("painter.rect_filled(panel, 0.0, pal.bg_secondary())"));
-        assert!(info.contains("pal.bg_elevated()"), "亮色信息卡片应为白卡");
-        assert!(info.contains("ink(theme, 128)"), "次要文字应跟主题切深浅");
+        assert!(info.contains("pal.raised()"), "信息卡片应跟随主题（亮色白卡 / 暗色浮起）");
+        assert!(info.contains("pal.text2()"), "次要文字应跟主题切深浅");
     }
 }
