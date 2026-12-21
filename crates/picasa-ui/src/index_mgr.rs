@@ -1021,7 +1021,11 @@ pub fn show(
     })
     .corner_radius(theme.radius_card)
     .inner_margin(egui::Margin::same(24));
-    let center = ctx.content_rect().center() - egui::vec2(500.0, 332.0);
+    // F16：窗口随可用屏幕收缩（900×600 这类小窗不再把卡片顶出屏幕）。
+    let screen = ctx.content_rect();
+    let win_w = (screen.width() - 32.0).clamp(620.0, 1000.0);
+    let win_h = (screen.height() - 32.0).clamp(420.0, 664.0);
+    let center = screen.center() - egui::vec2(win_w / 2.0, win_h / 2.0);
     egui::Window::new("索引管理")
         // ⚠️ 非模态（`04` §2.1）：关闭**不影响后台任务**——这不是"取消"，
         // 只是把窗口收起来。用户关掉页面后索引必须继续跑。
@@ -1031,11 +1035,10 @@ pub fn show(
         .collapsible(false)
         // 原型是固定尺寸卡片（1000×664）；egui 的 Window 只有在
         // 「不可缩放 + 固定尺寸」时才会严格服从，否则内容宽度会把窗口撑满。
-        .fixed_size([1000.0, 664.0])
+        .fixed_size([win_w, win_h])
         .current_pos(center)
-        .min_height(480.0)
         .show(ctx, |ui| {
-            ui.set_width(952.0);
+            ui.set_width(win_w - 48.0);
             // ---- 头：标题 + 副题 + 圆形关闭（原型 `.m-head`）
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
@@ -1047,7 +1050,7 @@ pub fn show(
                     );
                     ui.add_space(5.0);
                     ui.label(
-                        RichText::new("管理关注文件夹的索引、实时进度与存储维护。所有照片原文件绝不写入。")
+                        RichText::new("管理本机照片的索引、缩略图和磁盘占用。只读原文件，从不修改。")
                             .size(11.5)
                             .color(theme.text_secondary),
                     );
@@ -1196,7 +1199,7 @@ pub fn show(
                 .collect();
             egui::ScrollArea::vertical()
                 .id_salt("index-mgr-scroll")
-                .max_height(432.0)
+                .max_height((win_h - 232.0).max(120.0))
                 .auto_shrink([false, false])
                 .show(ui, |ui| match tab {
                     MgmtTab::Sources => sources_page(
@@ -1238,10 +1241,14 @@ pub fn show(
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(format!(
-                        "共 {} 个来源 · 已索引 {} 张 · 索引 {} · 最近更新 {}",
+                        "{} 个来源 · 已索引 {} 张 · 缩略图占用 {} · 更新于 {}",
                         snap.roots.len(),
                         group_thousands(snap.all_photos as u64),
-                        human_bytes(snap.storage.db_bytes + snap.storage.wal_bytes),
+                        if snap.storage.thumb_stats_known {
+                            human_bytes(snap.storage.thumb_bytes)
+                        } else {
+                            "计算中…".to_string()
+                        },
                         match snap
                             .roots
                             .iter()
@@ -1258,7 +1265,7 @@ pub fn show(
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
-                        RichText::new("关闭文件夹不删照片；删除索引仅清记录")
+                        RichText::new("移除来源不会删除磁盘上的照片。")
                             .size(11.0)
                             .color(theme.text_disabled),
                     );
@@ -2617,10 +2624,11 @@ fn folders_table(
     let full_w = ui.available_width();
     let gap = 12.0;
     let use_w = full_w - gap * 3.0;
-    let c_src = (use_w * 0.44).max(220.0);
-    let c_status = (use_w * 0.14).max(96.0);
-    let c_prog = (use_w * 0.26).max(150.0);
-    let c_ops = (use_w - c_src - c_status - c_prog).max(110.0);
+    // m9 原型列宽：来源 34% / 状态 18% / 索引 38% / 操作 10%。
+    let c_src = (use_w * 0.34).max(200.0);
+    let c_status = (use_w * 0.18).max(96.0);
+    let c_prog = (use_w * 0.38).max(150.0);
+    let c_ops = (use_w - c_src - c_status - c_prog).max(96.0);
     let head = |ui: &mut Ui, text: &str, w: f32| {
         ui.allocate_ui_with_layout(
             egui::vec2(w, 16.0),
@@ -2642,7 +2650,7 @@ fn folders_table(
         ui.add_space(gap);
         head(ui, "状态", c_status);
         ui.add_space(gap);
-        head(ui, "进度", c_prog);
+        head(ui, "索引", c_prog);
         ui.add_space(gap);
         ui.allocate_ui_with_layout(
             egui::vec2(c_ops, 16.0),
@@ -2769,24 +2777,37 @@ fn folders_table(
                         ui.add_space(4.0);
                         if r.index_removed {
                             // 恢复说明已移到来源列（路径下方），这里不再重复占宽。
-                        } else if running {
-                            ui.label(
-                                RichText::new(format!("监视 {}", r.watch.label()))
-                                    .size(10.0)
-                                    .color(theme.text_disabled),
-                            );
                         } else {
-                            let watch_color = if r.watch.counts_for_badge() {
+                            // m9：「监视中 · 最近索引 2 分钟前」一行；降级状态仍走
+                            // WatchState 的措辞与可悬停建议（唯一措辞来源）。
+                            let watching = matches!(
+                                r.watch,
+                                picasa_core::watcher::WatchState::Active { .. }
+                            );
+                            let watch_text = if watching {
+                                "监视中".to_string()
+                            } else {
+                                format!("监视 {}", r.watch.label())
+                            };
+                            let line = format!(
+                                "{} · 最近索引 {}",
+                                watch_text,
+                                relative_time(r.last_indexed_at, now)
+                            );
+                            let watch_color = if running {
+                                theme.text_disabled
+                            } else if r.watch.counts_for_badge() {
                                 theme.warn
                             } else {
                                 theme.text_disabled
                             };
-                            let resp = ui.label(
-                                RichText::new(format!("监视 {}", r.watch.label()))
-                                    .size(10.0)
-                                    .color(watch_color),
+                            let resp = ui.add(
+                                egui::Label::new(RichText::new(line).size(10.0).color(watch_color))
+                                    .truncate()
+                                    .sense(egui::Sense::hover()),
                             );
-                            if r.watch.counts_for_badge()
+                            if !running
+                                && r.watch.counts_for_badge()
                                 && let Some(advice) = r.watch.advice()
                             {
                                 resp.on_hover_text(advice);
@@ -2871,6 +2892,25 @@ fn folders_table(
                                 RichText::new(sub)
                                     .size(11.5)
                                     .color(theme.text_secondary),
+                            );
+                        });
+                        ui.add_space(2.0);
+                        // m9：索引列第二行——进度结论 / 离线说明。
+                        let sub2 = if r.index_removed {
+                            "索引已移除".to_string()
+                        } else if r.offline {
+                            "连接磁盘后可建立索引".to_string()
+                        } else if r.closed {
+                            "不参与索引".to_string()
+                        } else if r.failed > 0 {
+                            format!("{} 张失败", group_thousands(r.failed as u64))
+                        } else {
+                            "索引进度已完成".to_string()
+                        };
+                        ui.horizontal(|ui| {
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(sub2).size(10.0).color(theme.text_disabled),
                             );
                         });
                     }
@@ -5240,7 +5280,7 @@ mod m5r6_tests {
     fn ac_idx_roots_watch_row_is_always_visible_and_explains_degradation() {
         let src = prod_src();
         assert!(
-            src.contains("RichText::new(format!(\"监视 {}\", r.watch.label()))"),
+            src.contains("format!(\"监视 {}\", r.watch.label())"),
             "监视行要常驻（不是有问题才出现）"
         );
         assert!(src.contains("为什么？"), "降级要给「为什么？」");
