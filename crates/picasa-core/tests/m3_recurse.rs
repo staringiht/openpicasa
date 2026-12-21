@@ -20,6 +20,7 @@ use picasa_db::{Db, PhotoInput};
 
 struct Fixture {
     _tmp: tempfile::TempDir,
+    paths: AppPaths,
     lib: Library,
     ids: Ids,
 }
@@ -79,9 +80,10 @@ fn fixture() -> Fixture {
     let c = mk("c", 0, Some(root_fid));
     drop(db);
 
-    let lib = Library::open(paths).unwrap();
+    let lib = Library::open(paths.clone()).unwrap();
     Fixture {
         _tmp: tmp,
+        paths,
         lib,
         ids: Ids {
             root: root_fid,
@@ -254,4 +256,27 @@ fn tc_m3_recurse_005b_closing_a_subfolder_removes_it_from_the_subtree() {
             .unwrap_or_default()
     };
     let _ = b_path; // 恢复路径在本用例里不重要（重建索引属于别的用例）
+}
+
+#[test]
+fn tc_m3_recurse_010_choice_is_remembered_across_folder_switch_and_restart() {
+    // 用户要求：切换文件夹时默认记住「更多」里「包含子文件夹」的选择。
+    let mut f = fixture();
+    f.lib.set_view(View::Folder(f.ids.a)).unwrap();
+    assert!(f.lib.set_recurse(true).unwrap());
+    // 与 App::toggle_recurse 相同的写回路径：设置落库。
+    f.lib.db().unwrap().set_recurse_subfolders(true).unwrap();
+
+    // 切到 c（0 张）再切回 a：开关保持开启，a 仍是整棵子树（2 + 3 = 5）。
+    f.lib.set_view(View::Folder(f.ids.c)).unwrap();
+    assert!(f.lib.recurse, "切文件夹后保持开启");
+    f.lib.set_view(View::Folder(f.ids.a)).unwrap();
+    assert!(f.lib.recurse);
+    assert_eq!(f.lib.photos_total, 5, "a 视图仍含子目录 b 的 3 张");
+
+    // 重开库：从 settings.recurse_subfolders 读回开启态。
+    let paths = f.paths.clone();
+    drop(f.lib);
+    let lib = Library::open(paths).unwrap();
+    assert!(lib.recurse, "重启后仍记住开启");
 }

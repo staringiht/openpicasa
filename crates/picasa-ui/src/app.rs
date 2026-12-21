@@ -5241,19 +5241,8 @@ impl OpenPicasaApp {
                     // 于是新视图一张都不加载——实机「点索引文件夹变 0 张、
                     // 中间写着『没有符合条件的照片』」。
                     self.exit_direct_mode();
-                    // 用户要求：点侧栏目录只展示该文件夹直接包含的图片，不把
-                    // 子文件夹的照片并进来。全局「包含子文件夹」若开着，先关掉
-                    // 并写回设置，避免菜单/快捷键显示与实际视图不一致。
-                    if self.lib.recurse {
-                        if let Err(e) = self.lib.set_recurse(false) {
-                            tracing::warn!(error = %e, "关闭包含子文件夹失败");
-                        }
-                        if let Ok(db) = self.lib.db()
-                            && let Err(e) = db.set_recurse_subfolders(false)
-                        {
-                            tracing::warn!(error = %e, "写 recurse_subfolders 失败");
-                        }
-                    }
+                    // 用户要求：切换文件夹时默认记住「更多」里「包含子文件夹」
+                    // 的选择，不再自动关掉并写回设置；全局开关原样沿用。
                     if let Err(e) = self.lib.set_view(View::Folder(id)) {
                         tracing::warn!(error = %e, "切换视图失败");
                     }
@@ -9371,14 +9360,15 @@ mod m6_direct_nav_tests {
         assert!(done.contains("node.count_known = true"));
         assert!(done.contains("node.expanded = false"), "新建直读根节点默认收起");
 
-        // 索引目录点行名：强制关掉全局「包含子文件夹」并写回，只显示本目录。
+        // 索引目录点行名：沿用全局「包含子文件夹」的当前选择，不再自动关掉
+        // 并写回设置（用户要求切换文件夹时记住「更多」里的选择）。
         let start = prod
             .find("SidebarAction::OpenFolder { path, id } =>")
             .unwrap();
         let end = start + prod[start..].find("SidebarAction::ShowView(view) =>").unwrap();
         let open = &prod[start..end];
-        assert!(open.contains("self.lib.set_recurse(false)"));
-        assert!(open.contains("db.set_recurse_subfolders(false)"));
+        assert!(!open.contains("set_recurse(false)"), "切换文件夹不得关掉包含子文件夹");
+        assert!(!open.contains("set_recurse_subfolders(false)"), "切换文件夹不得改写记住的设置");
         assert!(open.contains("self.lib.set_view(View::Folder(id))"));
         // 直读目录点行名进入被点中的那个目录本身，不是一律回到直读根。
         assert!(open.contains("self.enter_direct_for_root(std::path::Path::new(&path))"));
