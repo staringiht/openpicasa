@@ -326,7 +326,7 @@ mod tests {
         let paths = cache.paths(1, &scope, 1, &photos);
         let expected: Vec<String> = [3, 7, 40]
             .iter()
-            .map(|i| format!("/home/me/Pictures/2024/p{i}.jpg"))
+            .map(|i| format!("/home/me/Pictures/2024{}p{i}.jpg", std::path::MAIN_SEPARATOR))
             .collect();
         assert_eq!(paths, expected.as_slice(), "应取 id 最小的三条，且按升序");
         assert_eq!(scope.len(), 5, "张数仍是完整集合");

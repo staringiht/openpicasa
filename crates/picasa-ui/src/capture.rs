@@ -62,6 +62,11 @@ pub struct Capture {
     /// `OPENPICASA_SCREENSHOT_SELECT=<index>`：截图前选中一张照片（看检查器的选中态）。
     select: Option<usize>,
     select_taken: bool,
+    /// 截图前打开筛选浮层 / 照片说明弹窗（0.8 对拍用）。
+    filter: bool,
+    filter_opened: bool,
+    caption: bool,
+    caption_opened: bool,
 }
 
 impl Capture {
@@ -98,6 +103,13 @@ impl Capture {
         let select = std::env::var("OPENPICASA_SCREENSHOT_SELECT")
             .ok()
             .and_then(|s| s.parse::<usize>().ok());
+        let flag = |name: &str| {
+            std::env::var(name)
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false)
+        };
+        let filter = flag("OPENPICASA_SCREENSHOT_FILTER");
+        let caption = flag("OPENPICASA_SCREENSHOT_CAPTION");
         Some(Self {
             path: PathBuf::from(path),
             warmup,
@@ -118,6 +130,10 @@ impl Capture {
             live_taken: false,
             select,
             select_taken: false,
+            filter,
+            filter_opened: false,
+            caption,
+            caption_opened: false,
         })
     }
 
@@ -156,6 +172,22 @@ impl Capture {
     pub fn take_settings_request(&mut self) -> bool {
         if self.settings && !self.settings_opened {
             self.settings_opened = true;
+            return true;
+        }
+        false
+    }
+
+    pub fn take_filter_request(&mut self) -> bool {
+        if self.filter && !self.filter_opened {
+            self.filter_opened = true;
+            return true;
+        }
+        false
+    }
+
+    pub fn take_caption_request(&mut self) -> bool {
+        if self.caption && !self.caption_opened {
+            self.caption_opened = true;
             return true;
         }
         false

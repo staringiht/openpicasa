@@ -276,6 +276,71 @@ impl Pal {
             color: Color32::from_black_alpha(if self.dark { 120 } else { 36 }),
         }
     }
+
+    // =================================================================
+    // 0.8 界面重设计 token（docs/prototypes/openpicasa-app-redesign-prototype.html）
+    // 旧 m8/m9 方法与顶栏按钮配色保持不动；新主界面只读这组 token。
+    // =================================================================
+    pub fn p_text(&self) -> Color32 { self.pick(rgb(0x1a,0x1b,0x1e), rgb(0xf2,0xf2,0xef)) }
+    pub fn p_text2(&self) -> Color32 { self.pick(rgb(0x6b,0x6b,0x66), rgb(0x96,0x98,0x9e)) }
+    pub fn p_text3(&self) -> Color32 { self.pick(rgb(0x9a,0x9a,0x94), rgb(0x64,0x66,0x6c)) }
+    pub fn p_icon(&self) -> Color32 { self.pick(rgb(0x4d,0x4d,0x48), rgb(0x9e,0x9f,0xa6)) }
+    pub fn p_icon_strong(&self) -> Color32 { self.p_text() }
+    pub fn p_line(&self) -> Color32 { self.pick(rgb(0xe5,0xe5,0xe0), rgba(255,255,255,0.085)) }
+    pub fn sb_bg(&self) -> Color32 { self.pick(rgb(0xfa,0xfa,0xf8), rgb(0x16,0x17,0x19)) }
+    pub fn sb_border(&self) -> Color32 { self.pick(rgba(24,24,22,0.08), rgba(255,255,255,0.08)) }
+    pub fn sb_card(&self) -> Color32 { self.pick(Color32::WHITE, rgb(0x1f,0x20,0x24)) }
+    pub fn sb_card_border(&self) -> Color32 { self.pick(rgba(24,24,22,0.075), rgba(255,255,255,0.07)) }
+    pub fn card_border(&self) -> Color32 { self.pick(rgba(24,24,22,0.07), rgba(255,255,255,0.065)) }
+    pub fn canvas_bg(&self) -> Color32 { self.pick(Color32::WHITE, rgb(0x11,0x12,0x14)) }
+    // 原型里顶栏是 88% 画布底色叠在 --canvas-bg 上；egui 面板会直接叠到窗口底色，
+    // 这里取叠加后的实色，避免透出窗口/旧主题底色发灰。
+    pub fn topbar_bg(&self) -> Color32 { self.pick(Color32::WHITE, rgb(0x11, 0x12, 0x14)) }
+    pub fn topbar_border(&self) -> Color32 { self.pick(rgba(24,24,22,0.07), rgba(255,255,255,0.07)) }
+    pub fn status_bg(&self) -> Color32 { self.pick(rgb(0xfa,0xfa,0xf8), rgb(0x16,0x17,0x19)) }
+    pub fn status_border(&self) -> Color32 { self.pick(rgba(24,24,22,0.075), rgba(255,255,255,0.075)) }
+    pub fn p_track(&self) -> Color32 { self.pick(rgb(0xef,0xef,0xed), rgb(0x20,0x21,0x26)) }
+    pub fn p_seg_active(&self) -> Color32 { self.pick(Color32::WHITE, rgb(0x2e,0x30,0x36)) }
+    pub fn p_hover(&self) -> Color32 { self.pick(rgba(24,24,22,0.042), rgba(255,255,255,0.05)) }
+    pub fn p_active(&self) -> Color32 { self.pick(rgb(0xec,0xec,0xe8), rgb(0x29,0x2b,0x30)) }
+    pub fn p_btn_bg(&self) -> Color32 { self.pick(Color32::WHITE, rgb(0x1f,0x20,0x25)) }
+    pub fn p_btn_border(&self) -> Color32 { self.pick(rgba(24,24,22,0.095), rgba(255,255,255,0.085)) }
+    pub fn cta_bg(&self) -> Color32 { self.pick(Color32::WHITE, rgb(0x21,0x23,0x28)) }
+    pub fn cta_hover(&self) -> Color32 { self.pick(rgb(0xf5,0xf5,0xf1), rgb(0x28,0x2a,0x31)) }
+    pub fn cta_border(&self) -> Color32 { self.pick(rgba(24,24,22,0.11), rgba(255,255,255,0.09)) }
+    pub fn cta_border_hover(&self) -> Color32 { self.pick(rgba(24,24,22,0.16), rgba(255,255,255,0.15)) }
+    pub fn cta_kbd_bg(&self) -> Color32 { self.pick(rgba(24,24,22,0.055), rgba(255,255,255,0.07)) }
+    pub fn cta_kbd_text(&self) -> Color32 { self.pick(rgb(0x6b,0x6b,0x66), rgb(0x96,0x98,0x9e)) }
+    pub fn solid_bg(&self) -> Color32 { self.pick(rgb(0x1a,0x1b,0x1e), rgb(0xf2,0xf2,0xef)) }
+    pub fn solid_text(&self) -> Color32 { self.pick(Color32::WHITE, rgb(0x14,0x15,0x17)) }
+    pub fn accent_warm(&self) -> Color32 { self.pick(rgb(0xd9,0x77,0x42), rgb(0xe5,0x95,0x62)) }
+    pub fn accent_warm_soft(&self) -> Color32 { self.pick(rgba(217,119,66,0.12), rgba(229,149,98,0.15)) }
+    pub fn accent_warm_text(&self) -> Color32 { self.pick(rgb(0xb8,0x5a,0x28), rgb(0xf0,0xb1,0x84)) }
+    pub fn p_ok(&self) -> Color32 { self.pick(rgb(0x2e,0x7d,0x5b), rgb(0x7b,0xd8,0xa8)) }
+    pub fn p_ok_soft(&self) -> Color32 { self.pick(rgba(46,125,91,0.10), rgba(123,216,168,0.13)) }
+    pub fn p_progress(&self) -> Color32 { self.pick(rgb(0x3b,0x7d,0xd8), rgb(0x6b,0xa6,0xff)) }
+    pub fn p_progress_soft(&self) -> Color32 { self.pick(rgba(59,125,216,0.11), rgba(107,166,255,0.14)) }
+    pub fn p_warn(&self) -> Color32 { self.pick(rgb(0xc8,0x86,0x1e), rgb(0xe0,0x9f,0x5a)) }
+    pub fn p_warn_soft(&self) -> Color32 { self.pick(rgba(200,134,30,0.12), rgba(224,159,90,0.14)) }
+    pub fn p_danger(&self) -> Color32 { self.pick(rgb(0xc0,0x39,0x2b), rgb(0xeb,0x6e,0x64)) }
+    pub fn p_offline(&self) -> Color32 { self.pick(rgb(0x9a,0x9a,0x94), rgb(0x64,0x66,0x6c)) }
+    pub fn p_offline_bg(&self) -> Color32 { self.pick(rgba(24,24,22,0.055), rgba(255,255,255,0.06)) }
+    pub fn p_tick_off(&self) -> Color32 { self.pick(rgb(0xe6,0xe6,0xe1), rgb(0x2c,0x2e,0x34)) }
+    pub fn p_tick_prog(&self) -> Color32 { self.pick(rgb(0x3b,0x7d,0xd8), rgb(0x6b,0xa6,0xff)) }
+    pub fn p_heat(&self, lv: u8) -> Color32 {
+        match lv {
+            1 => self.pick(rgb(0xcf,0xe4,0xd9), rgb(0x2f,0x49,0x3f)),
+            2 => self.pick(rgb(0x94,0xc9,0xae), rgb(0x41,0x70,0x5c)),
+            3 => self.pick(rgb(0x57,0xa6,0x80), rgb(0x5c,0xa8,0x86)),
+            4 => self.pick(rgb(0x2e,0x7d,0x5b), rgb(0x9b,0xe8,0xbf)),
+            _ => self.pick(rgb(0xef,0xef,0xed), rgb(0x27,0x29,0x2f)),
+        }
+    }
+    pub fn p_pop_bg(&self) -> Color32 { self.pick(Color32::WHITE, rgb(0x1f,0x20,0x25)) }
+    pub fn p_pop_border(&self) -> Color32 { self.pick(rgba(24,24,22,0.10), rgba(255,255,255,0.10)) }
+    pub fn sel_ring(&self) -> Color32 { self.pick(rgb(0x3b,0x7d,0xd8), rgb(0x6b,0xa6,0xff)) }
+    pub fn sticky_bg(&self) -> Color32 { self.pick(rgba(255,255,255,0.90), rgba(17,18,20,0.90)) }
+    pub fn p_scrollbar(&self) -> Color32 { self.pick(rgba(24,24,22,0.14), rgba(255,255,255,0.15)) }
 }
 
 pub fn rgb(r: u8, g: u8, b: u8) -> Color32 {

@@ -133,6 +133,10 @@ pub struct Preferences {
     pub editor_lut_open: bool,
     /// 编辑台「内置特效」分组是否展开（M6.2；默认展开）。
     pub editor_fx_open: bool,
+    /// 启动时自动扫描关注文件夹（偏好设置：启动时自动扫描关注文件夹）。
+    pub auto_scan_on_start: bool,
+    /// 监听文件变更（偏好设置：监听文件变更）。
+    pub watch_fs_changes: bool,
     /// 栅格排序时把「已经有缩略图」的照片排在前面（用户要求）。
     ///
     /// 打开时两桶各自按当前排序键排：先整桶有图、再整桶没图。
@@ -164,6 +168,8 @@ impl Default for Preferences {
             appearance: Appearance::Light,
             editor_lut_open: true,
             editor_fx_open: true,
+            auto_scan_on_start: true,
+            watch_fs_changes: true,
             thumbs_first: true,
         }
     }

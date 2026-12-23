@@ -17,6 +17,7 @@
 //! 视觉积木全部来自 [`crate::hig`]（原型 CSS 变量的逐项翻译）；本文件只管摆放与交互，
 //! 数据/动作仍复用 [super::OpenPicasaApp] 与 [picasa_core::Library] 的既有接口。
 
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use eframe::egui::{
@@ -27,6 +28,7 @@ use picasa_core::{ListDensity, View, ViewMode};
 use picasa_db::{PhotoFilter, PhotoRow, SortKey};
 
 use crate::hig::{self, BadgeKind, BtnKind, MenuRow, Pal};
+use crate::sidebar::SidebarAction;
 use crate::icons::{self, Icon};
 use crate::list;
 
@@ -36,20 +38,20 @@ use super::OpenPicasaApp;
 // 尺寸常量（原型 CSS 逐项）
 // =====================================================================
 
-const SIDEBAR_W: f32 = 236.0;
-pub(super) const TOOLBAR_H: f32 = 52.0;
-const STATUS_H: f32 = 32.0;
+const SIDEBAR_W: f32 = 276.0;
+pub(super) const TOOLBAR_H: f32 = 82.0;
+const STATUS_H: f32 = 28.0;
 const INSPECTOR_W: f32 = 300.0;
 const FILTER_H: f32 = 38.0;
 const SB_ITEM_H: f32 = 30.0;
-const GRID_GAP: f32 = 14.0;
-const MASONRY_GAP: f32 = 14.0;
-const MASONRY_COL_GAP: f32 = 12.0;
-const TILE_META_H: f32 = 37.0;
+const GRID_GAP: f32 = 11.0;
+const MASONRY_GAP: f32 = 11.0;
+const MASONRY_COL_GAP: f32 = 11.0;
+const TILE_META_H: f32 = 28.0;
 const LIST_ROW_H: f32 = 54.0;
 const LIST_ROW_H_CMP: f32 = 40.0;
 const LIST_HEAD_H: f32 = 32.0;
-const MONTH_HEAD_H: f32 = 48.0;
+const MONTH_HEAD_H: f32 = 42.0;
 const FILTER_BAR_H: f32 = 38.0;
 
 const MIN_CELL: f32 = 110.0;
@@ -197,7 +199,7 @@ pub(crate) fn show(app: &mut OpenPicasaApp, ui: &mut egui::Ui) {
     }
     let narrow = ui.available_width() < 920.0;
 
-    // ① 左栏（毛玻璃）：底色与顶栏对调（用户要求）——用原顶栏的 glass_bg
+    // ① 左栏（0.8 重设计）
     if app.sidebar_visible {
         let mut actions: Vec<crate::sidebar::SidebarAction> = Vec::new();
         egui::Panel::left("hig-sidebar-panel")
@@ -206,7 +208,7 @@ pub(crate) fn show(app: &mut OpenPicasaApp, ui: &mut egui::Ui) {
             .show_separator_line(false)
             .frame(
                 egui::Frame::new()
-                    .fill(pal.glass_bg())
+                    .fill(pal.sb_bg())
                     .inner_margin(egui::Margin::ZERO),
             )
             .show(ui, |ui| {
@@ -218,17 +220,17 @@ pub(crate) fn show(app: &mut OpenPicasaApp, ui: &mut egui::Ui) {
         app.lib.prefs.sidebar_width = SIDEBAR_W;
     }
 
-    // ② 顶栏 52
+    // ② 顶栏 82（双行）
     toolbar_panel(app, ui, &pal, narrow, &ctx);
 
-    // ③ 底部状态栏 32
+    // ③ 底部状态栏 28
     egui::Panel::bottom("hig-status-panel")
         .exact_size(STATUS_H)
         .resizable(false)
         .show_separator_line(false)
         .frame(
             egui::Frame::new()
-                .fill(pal.glass_bg())
+                .fill(pal.status_bg())
                 .inner_margin(egui::Margin::ZERO),
         )
         .show(ui, |ui| {
@@ -251,29 +253,15 @@ pub(crate) fn show(app: &mut OpenPicasaApp, ui: &mut egui::Ui) {
             });
     }
 
-    // ⑤ 中央：筛选条 + 画布
+    // ⑤ 中央：画布（筛选 chips 在视图头内）
     egui::CentralPanel::no_frame()
         .frame(
             egui::Frame::new()
-                .fill(pal.bg_primary())
+                .fill(pal.canvas_bg())
                 .inner_margin(egui::Margin::ZERO),
         )
         .show(ui, |ui| {
-            let rect = ui.max_rect();
-            let show_filter = app.filter_bar_open && filter_is_active(app);
-            let top = if show_filter {
-                let bar = Rect::from_min_max(
-                    rect.min,
-                    pos2(rect.max.x, rect.min.y + FILTER_BAR_H),
-                );
-                ui.scope_builder(egui::UiBuilder::new().max_rect(bar), |ui| {
-                    filter_bar(app, ui, &pal, &ctx);
-                });
-                bar.max.y
-            } else {
-                rect.min.y
-            };
-            let canvas_rect = Rect::from_min_max(pos2(rect.min.x, top), rect.max);
+            let canvas_rect = ui.max_rect();
             ui.scope_builder(egui::UiBuilder::new().max_rect(canvas_rect), |ui| {
                 canvas(app, ui, &pal, &ctx);
             });
@@ -292,175 +280,400 @@ pub(crate) fn show(app: &mut OpenPicasaApp, ui: &mut egui::Ui) {
 // 侧栏
 // =====================================================================
 
-enum SbIcon {
-    Glyph(Icon, Color32),
-    Cover(Option<egui::TextureId>),
+
+// =====================================================================
+// 0.8 侧栏（docs/prototypes/openpicasa-app-redesign-prototype.html）
+// =====================================================================
+
+#[derive(Clone, Copy)]
+enum SbGlyph {
+    Icon(Icon),
+    Hash,
+    Dot(Color32),
 }
 
-/// 侧栏一行（30px，圆角 8，左右 8 内边距，图标 15 + gap 8 + 13px 文字 + 右侧计数）。
-#[allow(clippy::too_many_arguments)]
-fn sb_item(
-    ui: &mut Ui,
-    pal: &Pal,
-    id: egui::Id,
-    bg_rect: Rect,
-    icon: SbIcon,
-    label: &str,
+fn compact_count(n: u64) -> String {
+    if n >= 1000 {
+        format!("{:.1}k", n as f64 / 1000.0)
+    } else {
+        n.to_string()
+    }
+}
+
+/// 侧栏品牌位用的正式安装图标（与窗口/安装包同源：`assets/logo-256.png`）。
+/// 安装图标带白色底板与投影；侧栏只取中间的彩色风车徽标：按色度抠出透明底，
+/// 裁到徽标外接框后预乘双线性缩到 64×64，避免深色主题出现白方块或白边。
+fn openpicasa_logo_image() -> &'static egui::ColorImage {
+    static LOGO: OnceLock<egui::ColorImage> = OnceLock::new();
+    LOGO.get_or_init(|| {
+        let src = image::load_from_memory(include_bytes!("../../assets/logo-256.png"))
+            .expect("内置 OpenPicasa 安装图标解码失败")
+            .to_rgba8();
+        let (sw, sh) = (src.width() as usize, src.height() as usize);
+        let mut px: Vec<[f32; 4]> = Vec::with_capacity(sw * sh);
+        let (mut min_x, mut min_y, mut max_x, mut max_y) = (sw, sh, 0usize, 0usize);
+        let mut found = false;
+        for y in 0..sh {
+            for x in 0..sw {
+                let [r, g, b, _] = src.get_pixel(x as u32, y as u32).0;
+                let ch = (r.max(g).max(b) - r.min(g).min(b)) as f32;
+                let a = ((ch - 3.0) / 10.0).clamp(0.0, 1.0);
+                if a >= 0.5 {
+                    found = true;
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                    min_y = min_y.min(y);
+                    max_y = max_y.max(y);
+                }
+                let unblend = |c: u8| {
+                    if a > 0.0 {
+                        ((c as f32 - (1.0 - a) * 255.0) / a).clamp(0.0, 255.0)
+                    } else {
+                        0.0
+                    }
+                };
+                px.push([unblend(r), unblend(g), unblend(b), a]);
+            }
+        }
+        if !found {
+            return egui::ColorImage::from_rgba_unmultiplied([sw, sh], src.as_raw());
+        }
+        // 徽标中心与边长（留 1px 余量防止抗锯齿边被裁掉）。
+        let bw = (max_x - min_x + 1) as f32;
+        let bh = (max_y - min_y + 1) as f32;
+        let side = bw.max(bh).max(1.0) + 2.0;
+        let cx = (min_x + max_x + 1) as f32 * 0.5;
+        let cy = (min_y + max_y + 1) as f32 * 0.5;
+        let sample = |fx: f32, fy: f32| -> [f32; 4] {
+            let sx = cx + (fx * 2.0 - 1.0) * side * 0.5 - 0.5;
+            let sy = cy + (fy * 2.0 - 1.0) * side * 0.5 - 0.5;
+            let x0 = sx.floor() as i32;
+            let y0 = sy.floor() as i32;
+            let tx = sx - x0 as f32;
+            let ty = sy - y0 as f32;
+            let mut acc = [0.0f32; 4];
+            for (dx, dy, w) in [
+                (0, 0, (1.0 - tx) * (1.0 - ty)),
+                (1, 0, tx * (1.0 - ty)),
+                (0, 1, (1.0 - tx) * ty),
+                (1, 1, tx * ty),
+            ] {
+                let xx = (x0 + dx).clamp(0, sw as i32 - 1) as usize;
+                let yy = (y0 + dy).clamp(0, sh as i32 - 1) as usize;
+                let p = px[yy * sw + xx];
+                let k = w * p[3];
+                acc[0] += p[0] * k;
+                acc[1] += p[1] * k;
+                acc[2] += p[2] * k;
+                acc[3] += k;
+            }
+            acc
+        };
+        const N: usize = 64;
+        let mut out = vec![0u8; N * N * 4];
+        for y in 0..N {
+            for x in 0..N {
+                let s = sample((x as f32 + 0.5) / N as f32, (y as f32 + 0.5) / N as f32);
+                let a = s[3];
+                if a <= 1e-5 {
+                    continue;
+                }
+                let o = (y * N + x) * 4;
+                out[o] = (s[0] / a).round().clamp(0.0, 255.0) as u8;
+                out[o + 1] = (s[1] / a).round().clamp(0.0, 255.0) as u8;
+                out[o + 2] = (s[2] / a).round().clamp(0.0, 255.0) as u8;
+                out[o + 3] = (a.clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+        }
+        egui::ColorImage::from_rgba_unmultiplied([N, N], &out)
+    })
+}
+
+fn paint_sliders(painter: &Painter, c: Pos2, s: f32, color: Color32) {
+    let sw = 1.5;
+    for (dy, kx) in [(-4.0_f32, -1.5_f32), (0.0, 1.5), (4.0, -0.5)] {
+        let y = c.y + dy * s / 16.0;
+        let half = 6.0 * s / 16.0;
+        painter.line_segment(
+            [pos2(c.x - half, y), pos2(c.x + half, y)],
+            Stroke::new(sw, color),
+        );
+        painter.circle_filled(pos2(c.x + kx * s / 16.0, y), 1.55 * s / 16.0, color);
+    }
+}
+
+fn paint_dot(painter: &Painter, c: Pos2, color: Color32, r: f32) {
+    painter.circle_filled(c, r, color);
+}
+
+fn sb_hover_bg(painter: &Painter, pal: &Pal, rect: Rect, radius: f32, hovered: bool, active: bool) {
+    if active {
+        painter.rect_filled(rect, radius, pal.p_active());
+    } else if hovered {
+        painter.rect_filled(rect, radius, pal.p_hover());
+    }
+}
+
+fn paint_sb_icon(painter: &Painter, glyph: SbGlyph, center: Pos2, size: f32, color: Color32) {
+    match glyph {
+        SbGlyph::Icon(ic) => {
+            icons::draw(
+                painter,
+                ic,
+                Rect::from_center_size(center, vec2(size, size)),
+                color,
+                1.6,
+            );
+        }
+        SbGlyph::Hash => {
+            let r = Rect::from_center_size(center, vec2(size + 2.0, size + 2.0));
+            painter.text(r.center(), Align2::CENTER_CENTER, "#", hig::semibold(13.0), color);
+        }
+        SbGlyph::Dot(c) => {
+            let d = 7.0_f32.min(size);
+            painter.rect_filled(Rect::from_center_size(center, vec2(d, d)), 2.5, c);
+        }
+    }
+}
+
+struct NavSpec {
+    glyph: Option<SbGlyph>,
+    label: String,
     count: Option<String>,
+    badge: Option<String>,
+    inview: Option<String>,
     active: bool,
+    dot: Option<Color32>,
     indent: f32,
-) -> Response {
-    let resp = ui.interact(bg_rect, id, Sense::click());
+}
+
+impl Default for NavSpec {
+    fn default() -> Self {
+        Self {
+            glyph: None,
+            label: String::new(),
+            count: None,
+            badge: None,
+            inview: None,
+            active: false,
+            dot: None,
+            indent: 0.0,
+        }
+    }
+}
+
+fn sb_nav_row(ui: &mut Ui, pal: &Pal, w: f32, key: egui::Id, spec: NavSpec) -> Response {
+    let (rect, _) = ui.allocate_exact_size(vec2(w, 29.0), Sense::hover());
+    let resp = ui.interact(rect, key, Sense::click());
     let hovered = resp.hovered();
     if hovered {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     let painter = ui.painter();
-    if active {
-        painter.rect_filled(bg_rect, 8.0, pal.fill_tertiary());
-    } else if hovered {
-        painter.rect_filled(bg_rect, 8.0, pal.fill_quaternary());
+    sb_hover_bg(painter, pal, rect, 8.0, hovered, spec.active);
+    let cy = rect.center().y;
+    let mut x = rect.left() + 8.0 + spec.indent;
+    if let Some(g) = spec.glyph {
+        let color = if spec.active { pal.p_icon_strong() } else { pal.p_icon() };
+        paint_sb_icon(painter, g, pos2(x + 7.5, cy), 15.0, color);
+        x += 22.5;
     }
-    let cy = bg_rect.center().y;
-    let x0 = bg_rect.left() + 8.0 + indent;
-    match icon {
-        SbIcon::Glyph(ic, color) => {
-            let r = Rect::from_center_size(pos2(x0 + 7.5, cy), vec2(15.0, 15.0));
-            icons::draw(painter, ic, r, color, 1.65);
-        }
-        SbIcon::Cover(tex) => {
-            let r = Rect::from_center_size(pos2(x0 + 9.0, cy), vec2(18.0, 18.0));
-            match tex {
-                Some(t) => {
-                    painter.add(crate::grid::rounded_image_shape_r(
-                        r,
-                        t,
-                        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                        5.0,
-                    ));
-                    painter.rect_stroke(r, 5.0, Stroke::new(0.5, pal.separator()), StrokeKind::Inside);
-                }
-                None => {
-                    painter.rect_filled(r, 5.0, pal.fill_tertiary());
-                    icons::draw(painter, Icon::Album, r.shrink(3.0), pal.text3(), 1.5);
-                }
-            }
-        }
+    let mut right = rect.right() - 8.0;
+    if let Some(dot) = spec.dot {
+        paint_dot(&painter, pos2(right - 3.0, cy), dot, 3.0);
+        right -= 10.5;
     }
-    let text_x = x0 + 15.0 + 8.0;
-    let count_w = count
-        .as_ref()
-        .map(|c| hig::text_width(painter, c, hig::regular(11.5)) + 8.0)
-        .unwrap_or(0.0);
-    let clip = Rect::from_min_max(
-        pos2(text_x, bg_rect.top()),
-        pos2(bg_rect.right() - 8.0 - count_w, bg_rect.bottom()),
-    );
-    let font = if active { hig::medium(13.0) } else { hig::regular(13.0) };
-    hig::text_clipped(painter, clip, pos2(text_x, cy), Align2::LEFT_CENTER, label, font, pal.label());
-    if let Some(c) = count {
+    if let Some(inview) = spec.inview {
+        let f = hig::regular(10.0);
+        let tw = hig::text_width(painter, &inview, f.clone());
         painter.text(
-            pos2(bg_rect.right() - 8.0, cy),
+            pos2(right, cy),
             Align2::RIGHT_CENTER,
-            &c,
-            hig::regular(11.5),
-            pal.text3(),
+            &inview,
+            f,
+            pal.p_text3().gamma_multiply(0.72),
         );
+        right -= tw + 4.0;
     }
+    if let Some(badge) = spec.badge {
+        let f = hig::semibold(10.0);
+        let bw = (hig::text_width(painter, &badge, f.clone()) + 10.0).max(19.0);
+        let br = Rect::from_center_size(pos2(right - bw / 2.0, cy), vec2(bw, 17.0));
+        painter.rect_filled(br, 5.5, pal.solid_bg());
+        painter.text(br.center(), Align2::CENTER_CENTER, &badge, f, pal.solid_text());
+        right -= br.width() + 4.5;
+    }
+    if let Some(count) = spec.count {
+        let f = hig::medium(10.8);
+        let tw = hig::text_width(painter, &count, f.clone());
+        painter.text(pos2(right, cy), Align2::RIGHT_CENTER, &count, f, pal.p_text3());
+        right -= tw + 7.0;
+    }
+    let font = if spec.active { hig::semibold(12.2) } else { hig::regular(12.2) };
+    let clip = Rect::from_min_max(pos2(x, rect.top()), pos2((right - 2.0).max(x + 4.0), rect.bottom()));
+    hig::text_clipped(painter, clip, pos2(x, cy), Align2::LEFT_CENTER, &spec.label, font, pal.p_text());
     resp
 }
 
-/// Apple HIG 侧栏文件夹行：disclosure 箭头展开/折叠子目录，稳定路径 ID。
-/// 返回 `(是否点了箭头, 行主区域 Response)`，两块热区互斥。
-fn sb_folder_item(
+fn sb_section_head(
     ui: &mut Ui,
     pal: &Pal,
+    _w: f32,
+    key: &str,
+    title: &str,
+    collapsed: bool,
+    tools: &[Icon],
+) -> (bool, Vec<usize>) {
+    let (rect, _) = ui.allocate_exact_size(vec2(_w, 22.0), Sense::hover());
+    let painter = ui.painter().clone();
+    let cy = rect.center().y;
+    let f_title = hig::semibold(10.2);
+    let tw = hig::text_width(&painter, title, f_title.clone());
+    let title_rect = Rect::from_min_size(
+        pos2(rect.left() + 2.0, rect.top()),
+        vec2(tw + 23.0, rect.height()),
+    );
+    let title_resp = ui.interact(title_rect, egui::Id::new(("p8-sec-title", key)), Sense::click());
+    let t_hover = title_resp.hovered();
+    if t_hover {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    painter.text(
+        pos2(rect.left() + 5.0, cy),
+        Align2::LEFT_CENTER,
+        title,
+        f_title,
+        if t_hover { pal.p_text2() } else { pal.p_text3() },
+    );
+    let chev_c = pos2(rect.left() + 5.0 + tw + 7.0, cy);
+    icons::draw(
+        &painter,
+        if collapsed { Icon::ChevronRight } else { Icon::ChevronDown },
+        Rect::from_center_size(chev_c, vec2(9.0, 9.0)),
+        if t_hover { pal.p_text2() } else { pal.p_text3() },
+        1.7,
+    );
+    let mut clicked_tools = Vec::new();
+    let mut rx = rect.right() - 3.0;
+    for (i, ic) in tools.iter().enumerate().rev() {
+        let r = Rect::from_center_size(pos2(rx - 10.0, cy), vec2(20.0, 20.0));
+        let resp = ui.interact(r, egui::Id::new(("p8-sec-tool", key, i)), Sense::click());
+        if resp.hovered() {
+            painter.rect_filled(r, 5.0, pal.p_hover());
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        icons::draw(
+            &painter,
+            *ic,
+            Rect::from_center_size(r.center(), vec2(12.0, 12.0)),
+            if resp.hovered() { pal.p_text() } else { pal.p_text3() },
+            1.6,
+        );
+        if resp.clicked() {
+            clicked_tools.push(i);
+        }
+        rx -= 22.0;
+    }
+    clicked_tools.sort_unstable();
+    (title_resp.clicked(), clicked_tools)
+}
+
+fn paint_sb_divider(ui: &mut Ui, pal: &Pal, w: f32) {
+    let (r, _) = ui.allocate_exact_size(vec2(w, 1.0), Sense::hover());
+    ui.painter().rect_filled(
+        Rect::from_min_max(pos2(r.left() + 2.0, r.top()), pos2(r.right() - 2.0, r.bottom())),
+        0.0,
+        pal.p_line().gamma_multiply(0.72),
+    );
+}
+
+fn sb_tree_row(
+    ui: &mut Ui,
+    pal: &Pal,
+    w: f32,
     id_prefix: &str,
-    bg_rect: Rect,
     row: &picasa_core::FolderRowView,
     active: bool,
-    extra_depth: usize,
+    indent: f32,
+    depth_levels: usize,
+    status: Option<Color32>,
 ) -> (bool, Response) {
-    let indent = ((row.depth + extra_depth) as f32).min(10.0) * 12.0;
-    let cy = bg_rect.center().y;
-    let x0 = bg_rect.left() + 6.0 + indent;
-
-    let (chev_rect, row_hit_rect) = if row.has_children {
-        let l = (x0 - 3.0).max(bg_rect.left());
-        let r = (x0 + 15.0).min(bg_rect.right());
+    let (rect, _) = ui.allocate_exact_size(vec2(w, 28.0), Sense::hover());
+    let painter = ui.painter().clone();
+    for level in 1..=depth_levels {
+        let lx = rect.left() + (level.saturating_sub(1) as f32) * 24.0 + 13.0;
+        painter.line_segment(
+            [pos2(lx, rect.top()), pos2(lx, rect.bottom())],
+            Stroke::new(1.0, pal.p_line()),
+        );
+    }
+    if indent > 0.0 {
+        let lx = rect.left() + indent - 11.0;
+        let y = rect.top() + 13.5;
+        painter.line_segment(
+            [pos2(lx, y), pos2(rect.left() + indent - 2.0, y)],
+            Stroke::new(1.0, pal.p_line()),
+        );
+    }
+    let content_x = rect.left() + indent + 3.0;
+    let cy = rect.center().y;
+    let chev_rect = Rect::from_min_size(pos2(content_x, rect.top()), vec2(15.0, rect.height()));
+    let (chev_resp_opt, row_hit) = if row.has_children {
         (
-            Some(Rect::from_min_max(pos2(l, bg_rect.top()), pos2(r, bg_rect.bottom()))),
-            Rect::from_min_max(pos2(r, bg_rect.top()), bg_rect.max),
+            Some(ui.interact(
+                chev_rect,
+                egui::Id::new(("p8-sb-chev", id_prefix, row.path.as_str())),
+                Sense::click(),
+            )),
+            Rect::from_min_max(pos2(chev_rect.right(), rect.top()), rect.max),
         )
     } else {
-        (None, bg_rect)
+        (None, rect)
     };
-    let chev_resp = chev_rect.map(|cr| {
-        ui.interact(
-            cr,
-            egui::Id::new(("hig-sb-chev", id_prefix, row.path.as_str())),
-            Sense::click(),
-        )
-    });
-    let row_resp = ui.interact(
-        row_hit_rect,
-        egui::Id::new((id_prefix, row.path.as_str())),
-        Sense::click(),
-    );
-    let chev_hovered = chev_resp.as_ref().is_some_and(|r| r.hovered());
+    let row_resp = ui.interact(row_hit, egui::Id::new((id_prefix, row.path.as_str())), Sense::click());
+    let chev_hovered = chev_resp_opt.as_ref().is_some_and(|r| r.hovered());
     let hovered = row_resp.hovered() || chev_hovered;
     if hovered {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
-    let painter = ui.painter();
-    if active {
-        painter.rect_filled(bg_rect, 8.0, pal.fill_tertiary());
-    } else if hovered {
-        painter.rect_filled(bg_rect, 8.0, pal.fill_quaternary());
-    }
-    if chev_rect.is_some() {
-        let btn = Rect::from_center_size(pos2(x0 + 6.0, cy), vec2(16.0, 18.0));
+    sb_hover_bg(&painter, pal, rect, 7.5, hovered, active);
+    if row.has_children {
         if chev_hovered {
-            painter.rect_filled(btn, 4.0, pal.fill_tertiary());
+            painter.rect_filled(chev_rect.shrink(1.0), 4.0, pal.p_hover());
         }
         icons::draw(
-            painter,
+            &painter,
             if row.collapsed { Icon::ChevronRight } else { Icon::ChevronDown },
-            Rect::from_center_size(pos2(x0 + 6.0, cy), vec2(10.0, 10.0)),
-            if chev_hovered || active { pal.label() } else { pal.text3() },
+            Rect::from_center_size(chev_rect.center(), vec2(9.0, 9.0)),
+            if chev_hovered || active { pal.p_text() } else { pal.p_text3() },
             1.6,
         );
     }
-    let icon_color = if active { pal.blue() } else { pal.label_secondary() };
+    let icon_c = pos2(content_x + 15.0 + 7.0 + 7.5, cy);
     icons::draw(
-        painter,
+        &painter,
         Icon::Folder,
-        Rect::from_center_size(pos2(x0 + 14.0 + 7.5, cy), vec2(15.0, 15.0)),
-        icon_color,
-        1.65,
+        Rect::from_center_size(icon_c, vec2(15.0, 15.0)),
+        if active { pal.p_icon_strong() } else { pal.p_icon() },
+        1.6,
     );
-    let text_x = x0 + 14.0 + 15.0 + 6.0;
-    let count_str = row.count_known.then(|| thousands(row.count as u64));
-    let count_w = count_str
-        .as_ref()
-        .map(|c| hig::text_width(painter, c, hig::regular(11.5)) + 8.0)
-        .unwrap_or(0.0);
-    let clip = Rect::from_min_max(
-        pos2(text_x, bg_rect.top()),
-        pos2((bg_rect.right() - 8.0 - count_w).max(text_x), bg_rect.bottom()),
-    );
-    let font = if active { hig::medium(13.0) } else { hig::regular(13.0) };
-    hig::text_clipped(painter, clip, pos2(text_x, cy), Align2::LEFT_CENTER, &row.name, font, pal.label());
-    if let Some(c) = count_str {
-        painter.text(
-            pos2(bg_rect.right() - 8.0, cy),
-            Align2::RIGHT_CENTER,
-            &c,
-            hig::regular(11.5),
-            pal.text3(),
-        );
+    let text_x = content_x + 15.0 + 7.0 + 15.0 + 6.0;
+    let mut right = rect.right() - 7.0;
+    if let Some(dot) = status {
+        paint_dot(&painter, pos2(right - 3.0, cy), dot, 3.0);
+        right -= 10.5;
     }
-    (chev_resp.as_ref().is_some_and(|r| r.clicked()), row_resp)
+    let count_str = row.count_known.then(|| thousands(row.count as u64));
+    if let Some(c) = &count_str {
+        let f = hig::medium(10.8);
+        let tw = hig::text_width(&painter, c, f.clone());
+        painter.text(pos2(right, cy), Align2::RIGHT_CENTER, c, f, pal.p_text3());
+        right -= tw + 6.0;
+    }
+    let clip = Rect::from_min_max(pos2(text_x, rect.top()), pos2((right - 2.0).max(text_x + 4.0), rect.bottom()));
+    let font = if active { hig::semibold(12.0) } else { hig::regular(12.0) };
+    hig::text_clipped(&painter, clip, pos2(text_x, cy), Align2::LEFT_CENTER, &row.name, font, pal.p_text());
+    (chev_resp_opt.is_some_and(|r| r.clicked()), row_resp)
 }
 
 /// 文件夹行交互（用户要求）：
@@ -472,9 +685,8 @@ fn folder_row_actions(
     chev_clicked: bool,
     resp: &Response,
     fallback_pos: Pos2,
-    acts: &mut Vec<crate::sidebar::SidebarAction>,
+    acts: &mut Vec<SidebarAction>,
 ) {
-    use crate::sidebar::SidebarAction;
     let toggle = || {
         if row.direct {
             SidebarAction::DirectExpand(row.path.clone())
@@ -497,77 +709,47 @@ fn folder_row_actions(
     }
 }
 
-/// 分组标题（24px 高，含右侧 `+` 按钮）。返回 `+` 是否被点。
-fn sb_group_header(ui: &mut Ui, pal: &Pal, rect: Rect, title: &str, plus: bool) -> bool {
-    let painter = ui.painter().clone();
-    painter.text(
-        pos2(rect.left() + 8.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        title,
-        hig::semibold(11.0),
-        pal.text3(),
-    );
-    if !plus {
-        return false;
-    }
-    let pr = Rect::from_center_size(pos2(rect.right() - 10.0, rect.center().y), vec2(20.0, 20.0));
-    let id = egui::Id::new(("hig-sb-plus", title));
-    let resp = ui.interact(pr, id, Sense::click());
-    if resp.hovered() {
-        painter.rect_filled(pr, 6.0, pal.fill_tertiary());
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
-    icons::draw(
-        &painter,
-        Icon::Plus,
-        Rect::from_center_size(pr.center(), vec2(12.0, 12.0)),
-        if resp.hovered() { pal.label() } else { pal.text3() },
-        1.6,
-    );
-    resp.clicked()
+fn source_expanded(ctx: &egui::Context, id: i64) -> bool {
+    ctx.memory(|m| {
+        m.data
+            .get_temp::<std::collections::HashSet<i64>>(egui::Id::new("p8-source-expanded"))
+            .is_some_and(|s| s.contains(&id))
+    })
 }
 
-/// 可折叠的分组头（「时间」）：「标题 + 右侧 disclosure 箭头」，整行可点。
-/// 标题仍从 rect.left()+8 起，与其它组头对齐；箭头放在其它组「＋」的同一位置。
-fn sb_group_header_collapsible(
-    ui: &mut Ui,
-    pal: &Pal,
-    rect: Rect,
-    title: &str,
-    collapsed: bool,
-) -> bool {
-    let painter = ui.painter().clone();
-    let resp = ui.interact(rect, egui::Id::new(("hig-sb-collapse", title)), Sense::click());
-    let hovered = resp.hovered();
-    if hovered {
-        painter.rect_filled(rect, 6.0, pal.fill_tertiary());
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
-    painter.text(
-        pos2(rect.left() + 8.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        title,
-        hig::semibold(11.0),
-        pal.text3(),
-    );
-    let pr = Rect::from_center_size(pos2(rect.right() - 10.0, rect.center().y), vec2(20.0, 20.0));
-    icons::draw(
-        &painter,
-        if collapsed { Icon::ChevronRight } else { Icon::ChevronDown },
-        Rect::from_center_size(pr.center(), vec2(12.0, 12.0)),
-        if hovered { pal.label() } else { pal.text3() },
-        1.6,
-    );
-    resp.clicked()
+fn source_toggle_expanded(ctx: &egui::Context, id: i64) {
+    ctx.memory_mut(|m| {
+        let mut set = m
+            .data
+            .get_temp::<std::collections::HashSet<i64>>(egui::Id::new("p8-source-expanded"))
+            .unwrap_or_default();
+        if !set.remove(&id) {
+            set.insert(id);
+        }
+        m.data.insert_temp(egui::Id::new("p8-source-expanded"), set);
+    });
 }
 
-/// 侧栏开关按钮的矩形：放在侧栏顶部 52px 留白的右端（垂直居中）。
-/// 靠右是为了避开 macOS 原生红绿灯（它们占左侧 x≈14..74）。
-fn sidebar_toggle_rect(full: Rect) -> Rect {
-    Rect::from_min_size(
-        pos2(full.right() - 16.0 - 28.0, full.top() + (52.0 - 28.0) * 0.5),
-        vec2(28.0, 28.0),
-    )
+fn folder_status_for(app: &OpenPicasaApp, row: &picasa_core::FolderRowView) -> Color32 {
+    let pal = Pal::new(&app.theme);
+    let snap = app.progress.snapshot();
+    for t in &snap.tasks {
+        let matches = row.path == t.path
+            || row.path.starts_with(&format!("{}{}", t.path, std::path::MAIN_SEPARATOR))
+            || t.path.starts_with(&format!("{}{}", row.path, std::path::MAIN_SEPARATOR));
+        if matches {
+            if t.state.is_running() {
+                return pal.p_progress();
+            }
+            if t.failed > 0 || t.state == picasa_core::IndexState::Unreachable {
+                return pal.p_warn();
+            }
+            if t.state == picasa_core::IndexState::Completed {
+                return pal.p_ok();
+            }
+        }
+    }
+    pal.p_ok()
 }
 
 /// 侧栏主体；返回本帧产生的动作（外部统一 apply）。
@@ -581,479 +763,1045 @@ fn sidebar(
     let mut acts: Vec<SidebarAction> = Vec::new();
     let full = ui.max_rect();
     let painter = ui.painter().clone();
-    // 右侧分隔线
     painter.line_segment(
         [
             pos2(full.right() - 0.5, full.top()),
             pos2(full.right() - 0.5, full.bottom()),
         ],
-        sepline(pal),
-    );
-    // 侧栏开关（从顶栏搬到侧栏）：点击后收起本栏；侧栏隐藏时按钮也一起隐藏，
-    // 折叠后可从顶栏左侧的「显示侧边栏」按钮重新打开。
-    let toggle_rect = sidebar_toggle_rect(full);
-    let toggle_resp = hig::icon_button(ui, pal, toggle_rect, Icon::SidebarToggle, false, true);
-    let toggle_resp = hig::hover_tip(&toggle_resp, "隐藏侧边栏");
-    if toggle_resp.clicked() {
-        app.sidebar_visible = false;
-    }
-    // 顶部 52 留给原生红绿灯
-    let top = full.top() + 52.0;
-    painter.text(
-        pos2(full.left() + 16.0, top + 2.0),
-        Align2::LEFT_TOP,
-        "本机图库",
-        hig::semibold(13.0),
-        pal.label(),
-    );
-    painter.text(
-        pos2(full.right() - 16.0, top + 4.0),
-        Align2::RIGHT_TOP,
-        &format!("{} 张", thousands(app.lib.total_in_db)),
-        hig::regular(11.0),
-        pal.text3(),
+        Stroke::new(1.0, pal.sb_border()),
     );
 
-    // ---- 数据快照：年月 / 标签 / 相册 / 封面纹理 / 文件夹（全部走内存缓存，零每帧查库） ----
-    let years: &[(i32, i64)] = &app.sidebar_timeline_years;
-    let tags: Vec<(String, i64)> = app.sidebar_tags.clone();
-    let albums: Vec<(String, i64)> = app.sidebar_albums.clone();
-    let album_covers: Vec<(String, Option<PhotoRow>)> = app.sidebar_album_covers.clone();
-    let folder_rows: Vec<picasa_core::FolderRowView> = match app.direct_tree.as_ref() {
-        Some(tree) => crate::sidebar::merge_direct_tree(&app.lib.local_visible_folders, tree),
-        None => app.lib.local_visible_folders.clone(),
+    let tray_rows = app.tray_rows.clone();
+    let tray_n = tray_rows.len();
+    let tray_cell_w = ((full.width() - 22.0 - 18.0 - 15.0) / 4.0).max(32.0);
+    let tray_card_h = if app.tray_expanded {
+        if tray_n == 0 { 80.0 } else { 33.0 + tray_cell_w + 9.0 }
+    } else {
+        33.0
     };
-    let fav_count: u64 = app.sidebar_fav_count;
-    // 相册封面缩略图（有就画，无就图标；启用后台 loader 时零 DB 锁）
-    let mut album_tex: Vec<Option<egui::TextureId>> = vec![None; albums.len()];
+    let dock_h = 6.0 + tray_card_h + 7.0 + 20.0 + 10.0;
+    let scroll_top = full.top() + 127.0;
+    let scroll_bottom = full.bottom() - dock_h;
+    let top_w = (full.width() - 26.0).max(40.0);
+    let top_left = full.left() + 13.0;
+
+    // ================= 顶部（brand + CTA + 三页签） =================
     {
-        let db_arc = app.lib.db.clone();
-        let db_guard = if app.cache.has_loader() {
-            None
-        } else {
-            Some(db_arc.lock().expect("db 锁"))
-        };
-        for (i, (name, _)) in albums.iter().enumerate() {
-            if let Some((_, Some(row))) = album_covers.iter().find(|(n, _)| n == name) {
-                if let crate::textures::TexState::Ready(t, _) =
-                    app.cache.get_opt_db(ctx, db_guard.as_deref(), &app.service, row)
-                {
-                    album_tex[i] = Some(t);
-                }
+        let painter = ui.painter().clone();
+        let y0 = full.top();
+        let header_cy = y0 + 13.0 + 11.0;
+        let brand_rect = Rect::from_min_size(pos2(top_left, y0 + 13.0), vec2(160.0, 22.0));
+        let brand_resp = ui.interact(brand_rect, egui::Id::new("p8-sb-brand"), Sense::click());
+        if brand_resp.hovered() {
+            ctx.set_cursor_icon(CursorIcon::PointingHand);
+        }
+        let logo = ctx.load_texture_cached(
+            "p8-openpicasa-logo",
+            egui::Id::new("p8-openpicasa-logo"),
+            openpicasa_logo_image().clone(),
+            egui::TextureOptions::LINEAR,
+        );
+        painter.image(
+            logo.id(),
+            Rect::from_min_size(pos2(top_left, header_cy - 15.0), vec2(30.0, 30.0)),
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        let word_f = crate::theme::serif(16.5);
+        painter.text(
+            pos2(top_left + 38.0, header_cy),
+            Align2::LEFT_CENTER,
+            "OpenPicasa",
+            word_f,
+            pal.p_text(),
+        );
+        if brand_resp.clicked() {
+            acts.push(SidebarAction::ShowView(View::All));
+        }
+
+        let cta_y = y0 + 13.0 + 22.0 + 10.0;
+        let cta_rect = Rect::from_min_size(pos2(top_left, cta_y), vec2(top_w, 34.0));
+        let cta_resp = ui.interact(cta_rect, egui::Id::new("p8-sb-add"), Sense::click());
+        let cta_hover = cta_resp.hovered();
+        if cta_hover {
+            ctx.set_cursor_icon(CursorIcon::PointingHand);
+        }
+        painter.rect_filled(cta_rect, 9.0, if cta_hover { pal.cta_hover() } else { pal.cta_bg() });
+        painter.rect_stroke(
+            cta_rect,
+            9.0,
+            Stroke::new(
+                1.0,
+                if cta_hover { pal.cta_border_hover() } else { pal.cta_border() },
+            ),
+            StrokeKind::Inside,
+        );
+        icons::draw(
+            &painter,
+            Icon::Plus,
+            Rect::from_center_size(pos2(cta_rect.left() + 18.0, cta_rect.center().y), vec2(13.0, 13.0)),
+            pal.p_icon(),
+            1.7,
+        );
+        painter.text(
+            pos2(cta_rect.left() + 31.0, cta_rect.center().y),
+            Align2::LEFT_CENTER,
+            "添加文件夹",
+            hig::medium(12.2),
+            pal.p_text(),
+        );
+        let kbd_f = hig::medium(10.0);
+        let kbd_w = hig::text_width(&painter, "⌘O", kbd_f.clone()) + 10.0;
+        let kbd_rect = Rect::from_center_size(
+            pos2(cta_rect.right() - 10.0 - kbd_w / 2.0, cta_rect.center().y),
+            vec2(kbd_w, 18.0),
+        );
+        painter.rect_filled(kbd_rect, 5.0, pal.cta_kbd_bg());
+        painter.text(kbd_rect.center(), Align2::CENTER_CENTER, "⌘O", kbd_f, pal.cta_kbd_text());
+        if cta_resp.clicked() {
+            acts.push(SidebarAction::NewFolder);
+        }
+
+        let seg_y = cta_y + 34.0 + 10.0;
+        let seg_rect = Rect::from_min_size(pos2(top_left, seg_y), vec2(top_w, 29.0));
+        painter.rect_filled(seg_rect, 9.0, pal.p_track());
+        let labels = ["全部", "文件夹", "整理"];
+        let seg_w = (top_w - 5.0 - 4.0) / 3.0;
+        for (i, lab) in labels.iter().enumerate() {
+            let br = Rect::from_min_size(
+                pos2(top_left + 2.5 + i as f32 * (seg_w + 2.0), seg_y + 2.5),
+                vec2(seg_w, 24.0),
+            );
+            let resp = ui.interact(br, egui::Id::new(("p8-sb-tab", i)), Sense::click());
+            let active = app.ui_sidebar_tab as usize == i;
+            if resp.hovered() && !active {
+                ctx.set_cursor_icon(CursorIcon::PointingHand);
+            }
+            if active {
+                painter.rect_filled(br, 7.0, pal.p_seg_active());
+            }
+            painter.text(
+                br.center(),
+                Align2::CENTER_CENTER,
+                *lab,
+                if active { hig::semibold(11.2) } else { hig::medium(11.2) },
+                if active { pal.p_text() } else { pal.p_text2() },
+            );
+            if resp.clicked() {
+                app.ui_sidebar_tab = i as u8;
             }
         }
     }
 
-    let starred = app.lib.filter.as_ref().is_some_and(|f| f.starred_only);
-    let view = app.lib.view;
-    let active_tag: Option<String> = app.lib.filter.as_ref().and_then(|f| f.tag.clone());
-    let active_album: Option<String> = app.lib.filter.as_ref().and_then(|f| f.album.clone());
-    let active_year: Option<i32> = app.lib.filter.as_ref().and_then(|f| {
-        f.taken_range.map(|(a, _)| {
-            use chrono::{Datelike, TimeZone};
-            chrono::Local.timestamp_opt(a, 0)
-                .single()
-                .map(|d| d.year())
-                .unwrap_or(0)
-        })
-    });
+    // ================= 可滚动区域 =================
+    let snap = app.progress.snapshot().clone();
+    let is_indexing = snap.running()
+        || matches!(
+            app.index_mgr.io.state,
+            crate::index_mgr::IoState::Preparing | crate::index_mgr::IoState::Running
+        );
+    let processed = snap.processed_running();
+    let total_in_db = app.lib.total_in_db.max(app.lib.photos_total as u64).max(1);
+    let pct = if is_indexing {
+        snap.percent
+            .map(|p| p as f32)
+            .unwrap_or_else(|| (processed as f32 / total_in_db as f32 * 100.0).clamp(0.0, 100.0))
+    } else {
+        100.0
+    };
 
-    // footer 高度：托盘行 28 + padding；进度 pill（gap 4 + 44）用户关闭后不占位
-    let show_progress = app.progress.sidebar_pill_visible();
-    let footer_h = 8.0 + 28.0 + if show_progress { 4.0 + 44.0 } else { 0.0 } + 10.0;
-    let scroll_top = top + 24.0;
-    let scroll_bottom = full.bottom() - footer_h;
-    let sb_scroll_w = full.width() - 20.0; // .sb-scroll padding 0 10px
-
-    if scroll_bottom > scroll_top + 10.0 {
+    let scroll_actions = {
+        let mut sacts: Vec<SidebarAction> = Vec::new();
         let srect = Rect::from_min_max(
-            pos2(full.left() + 10.0, scroll_top),
-            pos2(full.right() - 10.0, scroll_bottom),
+            pos2(full.left(), scroll_top),
+            pos2(full.right(), scroll_bottom),
         );
         ui.scope_builder(egui::UiBuilder::new().max_rect(srect), |ui| {
+            let sp = &mut ui.style_mut().spacing.scroll;
+            sp.bar_width = 5.0;
+            sp.floating = true;
+            sp.floating_width = 5.0;
             egui::ScrollArea::vertical()
-                .id_salt("hig-sb-scroll")
+                .id_salt("p8-sb-scroll")
                 .auto_shrink([false, false])
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
-                    let w = sb_scroll_w;
+                    let inner = ui.available_rect_before_wrap();
+                    let left = inner.left() + 13.0;
+                    let w = (inner.width() - 26.0).max(40.0);
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(Rect::from_min_size(pos2(left, inner.top()), vec2(w, 10_000.0))),
+                        |ui| {
+                            ui.spacing_mut().item_spacing = Vec2::ZERO;
+                            ui.add_space(2.0);
 
-                    // ---------- 图库 ----------
-                    let (hr, _) = ui.allocate_exact_size(vec2(w, 24.0), Sense::hover());
-                    let _ = sb_group_header(ui, pal, hr, "图库", false);
-                    let rows: [(&str, Icon, Color32, Option<String>, bool, SidebarAction); 3] = [
-                        (
-                            "所有照片",
-                            Icon::Image,
-                            pal.blue(),
-                            Some(thousands(app.lib.total_in_db)),
-                            matches!(view, View::All) && !starred,
-                            SidebarAction::ShowView(View::All),
-                        ),
-                        (
-                            "最近更改",
-                            Icon::Index,
-                            pal.blue(),
-                            None,
-                            matches!(view, View::Recent) && !starred,
-                            SidebarAction::ShowView(View::Recent),
-                        ),
-                        (
-                            "已收藏",
-                            Icon::Star,
-                            pal.orange(),
-                            Some(thousands(fav_count)),
-                            starred,
-                            SidebarAction::ToggleStarredFilter,
-                        ),
-                    ];
-                    for (label, icon, color, count, active, act) in rows {
-                        let (r, _) = ui.allocate_exact_size(vec2(w, SB_ITEM_H), Sense::hover());
-                        let resp = sb_item(
-                            ui,
-                            pal,
-                            egui::Id::new(("hig-sb-fixed", label)),
-                            r,
-                            SbIcon::Glyph(icon, color),
-                            label,
-                            count,
-                            active,
-                            0.0,
-                        );
-                        if resp.clicked() {
-                            if starred && !matches!(act, SidebarAction::ToggleStarredFilter) {
-                                acts.push(SidebarAction::ToggleStarredFilter);
-                            }
-                            acts.push(act);
-                        }
-                    }
-
-                    // ---------- 时间 ----------
-                    if !years.is_empty() {
-                        ui.add_space(12.0);
-                        let (hr, _) = ui.allocate_exact_size(vec2(w, 24.0), Sense::hover());
-                        if sb_group_header_collapsible(ui, pal, hr, "时间", app.timeline_collapsed) {
-                            // 走既有侧栏动作：app 里统一 toggle_section_collapsed("timeline")
-                            // 并写偏好（重启后保持），与旧侧栏行为一致。
-                            acts.push(SidebarAction::ToggleSection("时间".to_string()));
-                        }
-                        if !app.timeline_collapsed {
-                            for (year, n) in years.iter().take(12) {
-                                let (r, _) = ui.allocate_exact_size(vec2(w, SB_ITEM_H), Sense::hover());
-                                let resp = sb_item(
-                                    ui,
-                                    pal,
-                                    egui::Id::new(("hig-sb-year", *year)),
-                                    r,
-                                    SbIcon::Glyph(Icon::Calendar, pal.label_secondary()),
-                                    &format!("{year} 年"),
-                                    Some(thousands(*n as u64)),
-                                    active_year == Some(*year),
-                                    0.0,
+                            // ---------- 遥测卡 ----------
+                            {
+                                let heat_cols = 14usize;
+                                let heat_rows = 7usize;
+                                let inner_w = w - 22.0;
+                                let cell = ((inner_w - (heat_cols as f32 - 1.0) * 2.5) / heat_cols as f32).max(4.0);
+                                let heat_h = heat_rows as f32 * cell + (heat_rows as f32 - 1.0) * 2.5;
+                                let card_h = if is_indexing { 108.0 } else { 69.0 + heat_h };
+                                let (rect, _) = ui.allocate_exact_size(vec2(w, card_h), Sense::hover());
+                                let resp = ui.interact(rect, egui::Id::new("p8-sb-telemetry"), Sense::click());
+                                let mut clicked_cell: Option<(i64, i64)> = None;
+                                let mut heat_zone: Option<Rect> = None;
+                                if resp.hovered() {
+                                    ctx.set_cursor_icon(CursorIcon::PointingHand);
+                                }
+                                let p = ui.painter().clone();
+                                p.rect_filled(rect, 12.0, pal.sb_card());
+                                p.rect_stroke(
+                                    rect,
+                                    12.0,
+                                    Stroke::new(1.0, if resp.hovered() { pal.p_line() } else { pal.sb_card_border() }),
+                                    StrokeKind::Inside,
                                 );
-                                if resp.clicked() {
-                                    acts.push(SidebarAction::TimelineYear(*year));
-                                }
-                            }
-                        }
-                    }
-
-                    // ---------- 相册 ----------
-                    ui.add_space(12.0);
-                    let (hr, _) = ui.allocate_exact_size(vec2(w, 24.0), Sense::hover());
-                    if sb_group_header(ui, pal, hr, "相册", true) {
-                        acts.push(SidebarAction::NewAlbum);
-                    }
-                    for (i, (name, n)) in albums.iter().enumerate() {
-                        let (r, _) = ui.allocate_exact_size(vec2(w, SB_ITEM_H), Sense::hover());
-                        let resp = sb_item(
-                            ui,
-                            pal,
-                            egui::Id::new(("hig-sb-album", name.as_str())),
-                            r,
-                            SbIcon::Cover(album_tex[i]),
-                            name,
-                            Some(thousands(*n as u64)),
-                            active_album.as_deref() == Some(name.as_str()),
-                            0.0,
-                        );
-                        if resp.clicked() {
-                            acts.push(SidebarAction::FilterByAlbum(name.clone()));
-                        }
-                        if resp.secondary_clicked() {
-                            let pos = resp.interact_pointer_pos().unwrap_or(r.center());
-                            acts.push(SidebarAction::AlbumContext(name.clone(), pos));
-                        }
-                    }
-
-                    // ---------- 标签 ----------
-                    ui.add_space(12.0);
-                    let (hr, _) = ui.allocate_exact_size(vec2(w, 24.0), Sense::hover());
-                    if sb_group_header(ui, pal, hr, "标签", true) {
-                        acts.push(SidebarAction::NewTag);
-                    }
-                    for (name, n) in tags.iter() {
-                        let (r, _) = ui.allocate_exact_size(vec2(w, SB_ITEM_H), Sense::hover());
-                        let resp = sb_item(
-                            ui,
-                            pal,
-                            egui::Id::new(("hig-sb-tag", name.as_str())),
-                            r,
-                            SbIcon::Glyph(Icon::Tag, pal.label_secondary()),
-                            name,
-                            Some(thousands(*n as u64)),
-                            active_tag.as_deref() == Some(name.as_str()),
-                            0.0,
-                        );
-                        if resp.clicked() {
-                            acts.push(SidebarAction::FilterByTag(name.clone()));
-                        }
-                    }
-
-                    // ---------- 文件夹 ----------
-                    ui.add_space(12.0);
-                    let (hr, _) = ui.allocate_exact_size(vec2(w, 24.0), Sense::hover());
-                    if sb_group_header(ui, pal, hr, "文件夹", true) {
-                        acts.push(SidebarAction::NewFolder);
-                    }
-                    for row in &folder_rows {
-                        let (r, _) = ui.allocate_exact_size(vec2(w, SB_ITEM_H), Sense::hover());
-                        let active = if row.direct {
-                            app.lib.direct_root_matches(&row.path)
-                        } else {
-                            matches!((view, row.folder_id), (View::Folder(v), Some(id)) if v == id)
-                        };
-                        let (chev_clicked, resp) =
-                            sb_folder_item(ui, pal, "hig-sb-folder", r, row, active, 0);
-                        folder_row_actions(row, active, chev_clicked, &resp, r.center(), &mut acts);
-                    }
-
-                    // ---------- 导入的索引 ----------
-                    if !app.sidebar_import_groups.is_empty() {
-                        ui.add_space(12.0);
-                        let (hr, _) = ui.allocate_exact_size(vec2(w, 24.0), Sense::hover());
-                        if sb_group_header_collapsible(
-                            ui,
-                            pal,
-                            hr,
-                            "导入的索引",
-                            app.imported_collapsed,
-                        ) {
-                            acts.push(SidebarAction::ToggleSectionM4("导入的索引".to_string()));
-                        }
-                        if !app.imported_collapsed {
-                            for grp in &app.sidebar_import_groups {
-                                let (r, _) =
-                                    ui.allocate_exact_size(vec2(w, SB_ITEM_H), Sense::hover());
-                                let color = if grp.offline {
-                                    pal.orange()
-                                } else {
-                                    pal.label_secondary()
-                                };
-                                let resp = sb_item(
-                                    ui,
-                                    pal,
-                                    egui::Id::new(("hig-sb-import", grp.source_id)),
-                                    r,
-                                    SbIcon::Glyph(Icon::Import, color),
-                                    &grp.name,
-                                    Some(thousands(grp.photos)),
-                                    false,
-                                    0.0,
-                                );
-                                if resp.clicked()
-                                    && let Some(first_path) = grp.abs_paths.first()
-                                {
-                                    acts.push(SidebarAction::ToggleFolder(first_path.clone()));
-                                }
-                                if resp.secondary_clicked() {
-                                    let pos = resp.interact_pointer_pos().unwrap_or(r.center());
-                                    acts.push(SidebarAction::ImportSourceContext(
-                                        grp.source_id,
-                                        pos,
-                                    ));
-                                }
-                                let imp_rows = app
-                                    .lib
-                                    .imported_visible_folders
-                                    .get(&grp.source_id)
-                                    .cloned()
-                                    .unwrap_or_default();
-                                for row in &imp_rows {
-                                    let (ir, _) =
-                                        ui.allocate_exact_size(vec2(w, SB_ITEM_H), Sense::hover());
-                                    let active = matches!((view, row.folder_id), (View::Folder(v), Some(id)) if v == id);
-                                    let (chev_clicked, iresp) = sb_folder_item(
-                                        ui,
-                                        pal,
-                                        "hig-sb-imp-folder",
-                                        ir,
-                                        row,
-                                        active,
-                                        1,
+                                let lx = rect.left() + 11.0;
+                                let rx = rect.right() - 11.0;
+                                let top_cy = rect.top() + 10.0 + 6.5;
+                                if is_indexing {
+                                    paint_dot(&p, pos2(lx + 3.0, top_cy), pal.p_progress(), 3.0);
+                                    p.text(
+                                        pos2(lx + 11.0, top_cy),
+                                        Align2::LEFT_CENTER,
+                                        "索引中",
+                                        hig::semibold(10.5),
+                                        pal.p_progress(),
                                     );
-                                    folder_row_actions(row, active, chev_clicked, &iresp, ir.center(), &mut acts);
+                                    let n_tasks = snap.tasks.iter().filter(|t| t.state.is_running()).count().max(1);
+                                    p.text(
+                                        pos2(rx, top_cy),
+                                        Align2::RIGHT_CENTER,
+                                        &format!("{} 项任务", n_tasks),
+                                        hig::semibold(9.8),
+                                        pal.p_text3(),
+                                    );
+                                } else {
+                                    paint_dot(&p, pos2(lx + 3.0, top_cy), pal.p_ok(), 3.0);
+                                    p.text(
+                                        pos2(lx + 11.0, top_cy),
+                                        Align2::LEFT_CENTER,
+                                        "已同步",
+                                        hig::semibold(10.5),
+                                        pal.p_ok(),
+                                    );
+                                    let years: Vec<i32> = app.sidebar_timeline_years.iter().map(|(y, _)| *y).collect();
+                                    let range = if let (Some(mi), Some(ma)) = (years.iter().min(), years.iter().max()) {
+                                        format!("{mi}–{ma}")
+                                    } else {
+                                        "—".to_string()
+                                    };
+                                    p.text(
+                                        pos2(rx, top_cy),
+                                        Align2::RIGHT_CENTER,
+                                        &range,
+                                        hig::semibold(9.8),
+                                        pal.p_text3(),
+                                    );
+                                }
+                                let metric_cy = rect.top() + 10.0 + 13.0 + 7.0 + 11.5;
+                                if is_indexing {
+                                    let big = thousands(processed);
+                                    let bw = hig::text_width(&p, &big, hig::semibold(19.0));
+                                    p.text(pos2(lx, metric_cy), Align2::LEFT_CENTER, &big, hig::semibold(19.0), pal.p_text());
+                                    p.text(
+                                        pos2(lx + bw + 3.0, metric_cy + 2.0),
+                                        Align2::LEFT_CENTER,
+                                        &format!("/ {}", thousands(total_in_db)),
+                                        hig::regular(11.0),
+                                        pal.p_text2(),
+                                    );
+                                    p.text(
+                                        pos2(rx, metric_cy),
+                                        Align2::RIGHT_CENTER,
+                                        &format!("{pct:.1}%"),
+                                        hig::semibold(11.5),
+                                        pal.p_text(),
+                                    );
+                                    let bar_y = metric_cy + 15.0;
+                                    let n_ticks = 28usize;
+                                    let tw = ((inner_w - (n_ticks as f32 - 1.0) * 2.0) / n_ticks as f32).max(2.0);
+                                    let on = (n_ticks as f32 * pct / 100.0).round() as usize;
+                                    for i in 0..n_ticks {
+                                        let h = if i % 4 == 0 { 18.0 } else { 13.0 };
+                                        let tr = Rect::from_min_size(
+                                            pos2(lx + i as f32 * (tw + 2.0), bar_y + (20.0 - h) * 0.5),
+                                            vec2(tw, h),
+                                        );
+                                        p.rect_filled(tr, 1.5, if i < on { pal.p_tick_prog() } else { pal.p_tick_off() });
+                                    }
+                                    let active = snap.tasks.iter().find(|t| t.state.is_running());
+                                    let tname = active.map(|t| t.name.clone()).unwrap_or_else(|| "正在准备".to_string());
+                                    let counts = active
+                                        .map(|t| format!("{} / {}", thousands(t.completed), thousands(t.discovered)))
+                                        .unwrap_or_else(|| format!("{:.1}%", pct));
+                                    let foot_cy = bar_y + 20.0 + 8.0;
+                                    let ff = hig::regular(10.0);
+                                    let cw = hig::text_width(&p, &counts, ff.clone());
+                                    let clip = Rect::from_min_max(pos2(lx, rect.top()), pos2(rx - cw - 6.0, rect.bottom()));
+                                    hig::text_clipped(&p, clip, pos2(lx, foot_cy), Align2::LEFT_CENTER, &tname, ff.clone(), pal.p_text3());
+                                    p.text(pos2(rx, foot_cy), Align2::RIGHT_CENTER, &counts, ff, pal.p_text3());
+                                } else {
+                                    let big = thousands(app.lib.total_in_db.max(app.lib.photos_total as u64));
+                                    let bw = hig::text_width(&p, &big, hig::semibold(19.0));
+                                    p.text(pos2(lx, metric_cy), Align2::LEFT_CENTER, &big, hig::semibold(19.0), pal.p_text());
+                                    p.text(
+                                        pos2(lx + bw + 3.0, metric_cy + 2.0),
+                                        Align2::LEFT_CENTER,
+                                        "张照片",
+                                        hig::regular(11.0),
+                                        pal.p_text2(),
+                                    );
+                                    p.text(
+                                        pos2(rx, metric_cy),
+                                        Align2::RIGHT_CENTER,
+                                        "近 14 周",
+                                        hig::semibold(9.8),
+                                        pal.p_text3(),
+                                    );
+                                    // 真实数据热力图：最近 14 周（98 天），每格一天；点格子按该日筛选。
+                                    use chrono::{Duration, NaiveDate, TimeZone};
+                                    let hy = metric_cy + 11.5 + 7.0;
+                                    heat_zone = Some(Rect::from_min_size(pos2(lx, hy), vec2(inner_w, heat_h)));
+                                    let today = chrono::Local::now().date_naive();
+                                    let day_counts: std::collections::HashMap<NaiveDate, u64> = app
+                                        .sidebar_heatmap_days
+                                        .iter()
+                                        .filter_map(|&(ts, n)| {
+                                            chrono::Local
+                                                .timestamp_opt(ts, 0)
+                                                .single()
+                                                .map(|dt| (dt.date_naive(), n))
+                                        })
+                                        .collect();
+                                    let local_midnight = |d: NaiveDate| -> Option<i64> {
+                                        d.and_hms_opt(0, 0, 0)
+                                            .and_then(|dt| chrono::Local.from_local_datetime(&dt).single())
+                                            .map(|dt| dt.timestamp())
+                                    };
+                                    let selected_range = app
+                                        .lib
+                                        .filter
+                                        .as_ref()
+                                        .and_then(|flt| flt.taken_range);
+                                    let start_date = today - Duration::days(97);
+                                    for idx in 0..heat_cols * heat_rows {
+                                        let Some(date) = start_date.checked_add_signed(Duration::days(idx as i64)) else {
+                                            continue;
+                                        };
+                                        let Some(next_date) = date.succ_opt() else {
+                                            continue;
+                                        };
+                                        let (Some(day_start), Some(next_start)) =
+                                            (local_midnight(date), local_midnight(next_date))
+                                        else {
+                                            continue;
+                                        };
+                                        let count = day_counts.get(&date).copied().unwrap_or(0);
+                                        let level = match count {
+                                            0 => 0,
+                                            1..=2 => 1,
+                                            3..=5 => 2,
+                                            6..=9 => 3,
+                                            _ => 4,
+                                        };
+                                        let col = idx % heat_cols;
+                                        let row = idx / heat_cols;
+                                        let hr = Rect::from_min_size(
+                                            pos2(
+                                                lx + col as f32 * (cell + 2.5),
+                                                hy + row as f32 * (cell + 2.5),
+                                            ),
+                                            vec2(cell, cell),
+                                        );
+                                        p.rect_filled(hr, 2.0, pal.p_heat(level));
+                                        let cr = ui.interact(
+                                            hr,
+                                            egui::Id::new(("p8-heat-cell", idx)),
+                                            Sense::click(),
+                                        );
+                                        let is_sel = selected_range == Some((day_start, next_start));
+                                        if is_sel {
+                                            p.rect_stroke(
+                                                hr,
+                                                2.0,
+                                                Stroke::new(1.8, pal.p_text()),
+                                                StrokeKind::Inside,
+                                            );
+                                        } else if cr.hovered() {
+                                            p.rect_stroke(
+                                                hr,
+                                                2.0,
+                                                Stroke::new(1.0, pal.p_text2()),
+                                                StrokeKind::Inside,
+                                            );
+                                            ctx.set_cursor_icon(CursorIcon::PointingHand);
+                                        }
+                                        let cell_clicked = cr.clicked();
+                                        if cr.hovered() {
+                                            let label = format!(
+                                                "{} · {count} 张（点击按此日筛选）",
+                                                date.format("%Y-%m-%d")
+                                            );
+                                            let _ = cr.on_hover_text(label);
+                                        }
+                                        if cell_clicked {
+                                            clicked_cell = Some((day_start, next_start));
+                                        }
+                                    }
+                                }
+                                if let Some((day_start, next_start)) = clicked_cell {
+                                    let mut flt = app.lib.filter.clone().unwrap_or_default();
+                                    flt.taken_range = if flt.taken_range == Some((day_start, next_start)) {
+                                        None
+                                    } else {
+                                        Some((day_start, next_start))
+                                    };
+                                    let f = flt.is_active().then_some(flt);
+                                    if let Err(e) = app.lib.set_filter(f) {
+                                        tracing::warn!(error = %e, "按热力图日期筛选失败");
+                                    }
+                                    app.restore_scroll = Some(0.0);
+                                } else if resp.clicked() {
+                                    let pointer = ctx.input(|i| i.pointer.interact_pos());
+                                    let on_heat = pointer.is_some_and(|pt| heat_zone.is_some_and(|z| z.contains(pt)));
+                                    if !on_heat {
+                                        app.refresh_mgmt();
+                                        app.index_mgr.open_at(&app.mgmt);
+                                    }
                                 }
                             }
-                        }
-                    }
-                    ui.add_space(10.0);
+
+                            let tab = app.ui_sidebar_tab;
+                            let show_lib = tab == 0 || tab == 2;
+                            let show_folders = tab == 0 || tab == 1;
+                            let show_imp = tab == 0 || tab == 1;
+                            let show_tags = tab == 0 || tab == 2;
+                            let show_albums = tab == 0 || tab == 2;
+
+                            let view = app.lib.view;
+                            let starred_only = app.lib.filter.as_ref().is_some_and(|f| f.starred_only);
+                            let active_tag = app.lib.filter.as_ref().and_then(|f| f.tag.clone());
+                            let active_album = app.lib.filter.as_ref().and_then(|f| f.album.clone());
+                            let active_year: Option<i32> = app.lib.filter.as_ref().and_then(|f| {
+                                f.taken_range.and_then(|(a, _)| {
+                                    use chrono::{Datelike, TimeZone};
+                                    chrono::Local.timestamp_opt(a, 0).single().map(|d| d.year())
+                                })
+                            });
+
+                            // ---------- 图库 ----------
+                            if show_lib {
+                                ui.add_space(10.0);
+                                let (toggled, _) = sb_section_head(ui, pal, w, "library", "图库", app.favorites_collapsed, &[]);
+                                if toggled {
+                                    sacts.push(SidebarAction::ToggleSection("图库".to_string()));
+                                }
+                                if !app.favorites_collapsed {
+                                    let r = sb_nav_row(
+                                        ui, pal, w, egui::Id::new("p8-sb-all"),
+                                        NavSpec {
+                                            glyph: Some(SbGlyph::Icon(Icon::Image)),
+                                            label: "所有照片".to_string(),
+                                            count: Some(thousands(app.lib.total_in_db)),
+                                            active: matches!(view, View::All) && !starred_only,
+                                            ..Default::default()
+                                        },
+                                    );
+                                    if r.clicked() {
+                                        if starred_only {
+                                            sacts.push(SidebarAction::ToggleStarredFilter);
+                                        }
+                                        sacts.push(SidebarAction::ShowView(View::All));
+                                    }
+                                    let r = sb_nav_row(
+                                        ui, pal, w, egui::Id::new("p8-sb-recent"),
+                                        NavSpec {
+                                            glyph: Some(SbGlyph::Icon(Icon::Index)),
+                                            label: "最近更改".to_string(),
+                                            badge: Some(compact_count(app.sidebar_recent_count)),
+                                            active: matches!(view, View::Recent) && !starred_only,
+                                            ..Default::default()
+                                        },
+                                    );
+                                    if r.clicked() {
+                                        if starred_only {
+                                            sacts.push(SidebarAction::ToggleStarredFilter);
+                                        }
+                                        sacts.push(SidebarAction::ShowView(View::Recent));
+                                    }
+                                    let r = sb_nav_row(
+                                        ui, pal, w, egui::Id::new("p8-sb-starred"),
+                                        NavSpec {
+                                            glyph: Some(SbGlyph::Icon(Icon::Star)),
+                                            label: "星标".to_string(),
+                                            count: Some(thousands(app.sidebar_fav_count)),
+                                            active: starred_only,
+                                            ..Default::default()
+                                        },
+                                    );
+                                    if r.clicked() {
+                                        sacts.push(SidebarAction::ToggleStarredFilter);
+                                    }
+
+                                    let years = app.sidebar_timeline_years.clone();
+                                    if !years.is_empty() {
+                                        let (_, _) = ui.allocate_exact_size(vec2(w, 3.0), Sense::hover());
+                                        let (t_rect, _) = ui.allocate_exact_size(vec2(w, 23.0), Sense::hover());
+                                        let tl_rect = Rect::from_min_max(
+                                            pos2(t_rect.left() + 4.0, t_rect.top()),
+                                            pos2(t_rect.right() - 4.0, t_rect.bottom()),
+                                        );
+                                        let resp = ui.interact(tl_rect, egui::Id::new("p8-sb-timeline-head"), Sense::click());
+                                        if resp.hovered() {
+                                            ctx.set_cursor_icon(CursorIcon::PointingHand);
+                                        }
+                                        let p = ui.painter().clone();
+                                        let cy = tl_rect.center().y;
+                                        icons::draw(
+                                            &p, Icon::Calendar,
+                                            Rect::from_center_size(pos2(tl_rect.left() + 6.0, cy), vec2(12.0, 12.0)),
+                                            pal.p_text3(), 1.5,
+                                        );
+                                        p.text(pos2(tl_rect.left() + 16.0, cy), Align2::LEFT_CENTER, "时间轴", hig::medium(10.8), pal.p_text3());
+                                        icons::draw(
+                                            &p,
+                                            if app.timeline_collapsed { Icon::ChevronRight } else { Icon::ChevronDown },
+                                            Rect::from_center_size(pos2(tl_rect.right() - 6.0, cy), vec2(9.0, 9.0)),
+                                            pal.p_text3(), 1.6,
+                                        );
+                                        if resp.clicked() {
+                                            sacts.push(SidebarAction::ToggleSection("时间".to_string()));
+                                        }
+                                        if !app.timeline_collapsed {
+                                            let avail = w - 10.0;
+                                            let f_year = hig::medium(10.5);
+                                            let f_cnt = hig::regular(9.0);
+                                            let mut placed: Vec<(i32, i64, f32, f32, f32)> = Vec::new();
+                                            let mut px = 10.0_f32;
+                                            let mut py = 0.0_f32;
+                                            for (year, n) in years.iter().take(12) {
+                                                let ys = year.to_string();
+                                                let cs = compact_count(*n as u64);
+                                                let mut pw = 13.0
+                                                    + hig::text_width(&painter, &ys, f_year.clone())
+                                                    + 3.0
+                                                    + hig::text_width(&painter, &cs, f_cnt.clone());
+                                                if pw < 32.0 { pw = 32.0; }
+                                                if px + pw > avail && px > 10.0 {
+                                                    px = 10.0;
+                                                    py += 25.0;
+                                                }
+                                                placed.push((*year, *n, px, py, pw));
+                                                px += pw + 4.0;
+                                            }
+                                            let total_h = py + 21.0 + 3.0;
+                                            let (area, _) = ui.allocate_exact_size(vec2(w, total_h), Sense::hover());
+                                            let p = ui.painter().clone();
+                                            for (year, n, ox, oy, pw) in placed {
+                                                let active = active_year == Some(year);
+                                                let ys = year.to_string();
+                                                let cs = compact_count(n as u64);
+                                                let pr = Rect::from_min_size(pos2(area.left() + ox, area.top() + oy), vec2(pw, 21.0));
+                                                let resp = ui.interact(pr, egui::Id::new(("p8-sb-year", year)), Sense::click());
+                                                if resp.hovered() && !active {
+                                                    ctx.set_cursor_icon(CursorIcon::PointingHand);
+                                                }
+                                                p.rect_filled(pr, 6.0, if active { pal.solid_bg() } else { pal.sb_card() });
+                                                if !active {
+                                                    p.rect_stroke(pr, 6.0, Stroke::new(1.0, pal.sb_card_border()), StrokeKind::Inside);
+                                                }
+                                                let fg = if active { pal.solid_text() } else { pal.p_text2() };
+                                                p.text(pos2(pr.left() + 6.5, pr.center().y), Align2::LEFT_CENTER, &ys, f_year.clone(), fg);
+                                                let yw = hig::text_width(&p, &ys, f_year.clone());
+                                                p.text(
+                                                    pos2(pr.left() + 6.5 + yw + 3.0, pr.center().y),
+                                                    Align2::LEFT_CENTER,
+                                                    &cs,
+                                                    f_cnt.clone(),
+                                                    fg.gamma_multiply(0.65),
+                                                );
+                                                if resp.clicked() {
+                                                    sacts.push(SidebarAction::TimelineYear(year));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // ---------- 文件夹 ----------
+                            if show_folders {
+                                ui.add_space(10.0);
+                                if show_lib {
+                                    paint_sb_divider(ui, pal, w);
+                                    ui.add_space(10.0);
+                                }
+                                let (toggled, tools) = sb_section_head(ui, pal, w, "folders", "文件夹", app.folders_collapsed, &[Icon::Plus]);
+                                if toggled {
+                                    sacts.push(SidebarAction::ToggleSection("文件夹".to_string()));
+                                }
+                                if tools.contains(&0) {
+                                    sacts.push(SidebarAction::NewFolder);
+                                }
+                                if !app.folders_collapsed {
+                                    let folder_rows: Vec<picasa_core::FolderRowView> = match app.direct_tree.as_ref() {
+                                        Some(tree) => crate::sidebar::merge_direct_tree(&app.lib.local_visible_folders, tree),
+                                        None => app.lib.local_visible_folders.clone(),
+                                    };
+                                    for row in &folder_rows {
+                                        let active = if row.direct {
+                                            app.lib.direct_root_matches(&row.path)
+                                        } else {
+                                            matches!((view, row.folder_id), (View::Folder(v), Some(id)) if v == id)
+                                        };
+                                        let status = Some(folder_status_for(app, row));
+                                        let depth = row.depth as usize;
+                                        let (chev_clicked, resp) = sb_tree_row(
+                                            ui, pal, w, "p8-sb-folder", row, active,
+                                            depth as f32 * 24.0, depth, status,
+                                        );
+                                        folder_row_actions(row, active, chev_clicked, &resp, resp.rect.center(), &mut sacts);
+                                    }
+                                }
+                            }
+
+                            // ---------- 导入的索引 ----------
+                            if show_imp && !app.sidebar_import_groups.is_empty() {
+                                ui.add_space(10.0);
+                                if show_lib || show_folders {
+                                    paint_sb_divider(ui, pal, w);
+                                    ui.add_space(10.0);
+                                }
+                                let (toggled, _) = sb_section_head(ui, pal, w, "imported", "导入的索引", app.imported_collapsed, &[]);
+                                if toggled {
+                                    sacts.push(SidebarAction::ToggleSectionM4("导入的索引".to_string()));
+                                }
+                                if !app.imported_collapsed {
+                                    let groups = app.sidebar_import_groups.clone();
+                                    for grp in &groups {
+                                        let (r, _) = ui.allocate_exact_size(vec2(w, 34.0), Sense::hover());
+                                        let resp = ui.interact(r, egui::Id::new(("p8-sb-source", grp.source_id)), Sense::click());
+                                        if resp.hovered() {
+                                            ctx.set_cursor_icon(CursorIcon::PointingHand);
+                                        }
+                                        let p = ui.painter().clone();
+                                        sb_hover_bg(&p, pal, r, 8.0, resp.hovered(), false);
+                                        let icon_rect = Rect::from_min_size(pos2(r.left() + 7.0, r.center().y - 11.5), vec2(23.0, 23.0));
+                                        let alpha = if grp.offline { 0.5 } else { 1.0 };
+                                        p.rect_filled(icon_rect, 6.5, pal.sb_card().gamma_multiply(alpha));
+                                        p.rect_stroke(icon_rect, 6.5, Stroke::new(1.0, pal.sb_card_border()), StrokeKind::Inside);
+                                        icons::draw(
+                                            &p, Icon::Import,
+                                            Rect::from_center_size(icon_rect.center(), vec2(14.0, 14.0)),
+                                            pal.p_icon().gamma_multiply(alpha), 1.55,
+                                        );
+                                        let mini_c = pos2(icon_rect.right() - 1.0, icon_rect.bottom() - 1.0);
+                                        p.circle_filled(mini_c, 5.25, pal.sb_bg());
+                                        icons::draw(
+                                            &p,
+                                            if grp.offline { Icon::Close } else { Icon::Import },
+                                            Rect::from_center_size(mini_c, vec2(6.5, 6.5)),
+                                            pal.p_text2(), 1.4,
+                                        );
+                                        let text_x = icon_rect.right() + 8.0;
+                                        let mut right = r.right() - 7.0;
+                                        if grp.offline {
+                                            let f_badge = hig::semibold(9.5);
+                                            let bw = hig::text_width(&p, "离线", f_badge.clone()) + 10.0;
+                                            let br = Rect::from_center_size(pos2(right - bw / 2.0, r.center().y), vec2(bw, 16.0));
+                                            p.rect_filled(br, 4.5, pal.p_offline_bg());
+                                            p.text(br.center(), Align2::CENTER_CENTER, "离线", f_badge, pal.p_text2());
+                                            right -= bw + 5.0;
+                                        } else {
+                                            paint_dot(&p, pos2(right - 3.0, r.center().y), pal.p_ok(), 3.0);
+                                            right -= 10.5;
+                                            let cnt = thousands(grp.photos);
+                                            let f = hig::medium(10.8);
+                                            let tw = hig::text_width(&p, &cnt, f.clone());
+                                            p.text(pos2(right, r.center().y), Align2::RIGHT_CENTER, &cnt, f, pal.p_text3());
+                                            right -= tw + 5.0;
+                                        }
+                                        let name_color = if grp.offline { pal.p_text2() } else { pal.p_text() };
+                                        hig::text_clipped(
+                                            &p,
+                                            Rect::from_min_max(pos2(text_x, r.top() + 4.0), pos2((right - 4.0).max(text_x + 10.0), r.top() + 19.0)),
+                                            pos2(text_x, r.top() + 12.5),
+                                            Align2::LEFT_CENTER,
+                                            &grp.name,
+                                            hig::semibold(11.8),
+                                            name_color,
+                                        );
+                                        let sub = if grp.offline {
+                                            "原路径当前不可读".to_string()
+                                        } else if grp.when.is_empty() {
+                                            "导入来源".to_string()
+                                        } else {
+                                            grp.when.clone()
+                                        };
+                                        hig::text_clipped(
+                                            &p,
+                                            Rect::from_min_max(pos2(text_x, r.bottom() - 17.0), pos2((right - 4.0).max(text_x + 10.0), r.bottom() - 3.0)),
+                                            pos2(text_x, r.bottom() - 9.5),
+                                            Align2::LEFT_CENTER,
+                                            &sub,
+                                            hig::regular(9.8),
+                                            pal.p_text3(),
+                                        );
+
+                                        let imp_rows = app
+                                            .lib
+                                            .imported_visible_folders
+                                            .get(&grp.source_id)
+                                            .cloned()
+                                            .unwrap_or_default();
+                                        let was_expanded = source_expanded(ctx, grp.source_id);
+                                        if resp.clicked() {
+                                            if !imp_rows.is_empty() {
+                                                source_toggle_expanded(ctx, grp.source_id);
+                                            }
+                                            if let Some(first_path) = grp.abs_paths.first() {
+                                                sacts.push(SidebarAction::ToggleFolder(first_path.clone()));
+                                            }
+                                        }
+                                        if resp.secondary_clicked() {
+                                            let pos = resp.interact_pointer_pos().unwrap_or(r.center());
+                                            sacts.push(SidebarAction::ImportSourceContext(grp.source_id, pos));
+                                        }
+                                        if was_expanded && !imp_rows.is_empty() {
+                                            for crow in &imp_rows {
+                                                let cactive = matches!((view, crow.folder_id), (View::Folder(v), Some(id)) if v == id);
+                                                let cstatus = Some(folder_status_for(app, crow));
+                                                let (chev_clicked, cresp) = sb_tree_row(
+                                                    ui, pal, w, "p8-sb-imp-folder", crow, cactive,
+                                                    24.0, 1, cstatus,
+                                                );
+                                                folder_row_actions(crow, cactive, chev_clicked, &cresp, cresp.rect.center(), &mut sacts);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // ---------- 标签 ----------
+                            if show_tags {
+                                ui.add_space(10.0);
+                                if show_lib || show_folders || show_imp {
+                                    paint_sb_divider(ui, pal, w);
+                                    ui.add_space(10.0);
+                                }
+                                let (toggled, tools) = sb_section_head(ui, pal, w, "tags", "标签", app.tags_collapsed, &[Icon::Ellipsis, Icon::Plus]);
+                                if toggled {
+                                    sacts.push(SidebarAction::ToggleSectionM4("标签".to_string()));
+                                }
+                                if tools.contains(&0) {
+                                    let at = ctx
+                                        .input(|i| i.pointer.interact_pos())
+                                        .unwrap_or(pos2(full.left() + 150.0, 420.0));
+                                    tag_menu_open(ctx, at + vec2(-150.0, 16.0));
+                                }
+                                if tools.contains(&1) {
+                                    sacts.push(SidebarAction::NewTag);
+                                }
+                                if !app.tags_collapsed {
+                                    let tags = app.sidebar_tags.clone();
+                                    let inview = app.sidebar_tags_in_view.clone();
+                                    let view_all = matches!(view, View::All);
+                                    for (name, n) in &tags {
+                                        let iv = inview.iter().find(|(n2, _)| n2 == name).map(|(_, c)| *c);
+                                        let r = sb_nav_row(
+                                            ui, pal, w, egui::Id::new(("p8-sb-tag", name.as_str())),
+                                            NavSpec {
+                                                glyph: Some(SbGlyph::Hash),
+                                                label: name.clone(),
+                                                count: Some(thousands(*n as u64)),
+                                                inview: if view_all { None } else { iv.map(|v| format!("·{}", v)) },
+                                                active: active_tag.as_deref() == Some(name.as_str()),
+                                                ..Default::default()
+                                            },
+                                        );
+                                        if r.clicked() {
+                                            sacts.push(SidebarAction::FilterByTag(name.clone()));
+                                        }
+                                    }
+                                }
+                            }
+
+                            // ---------- 相册 ----------
+                            if show_albums {
+                                ui.add_space(10.0);
+                                if show_lib || show_folders || show_imp || show_tags {
+                                    paint_sb_divider(ui, pal, w);
+                                    ui.add_space(10.0);
+                                }
+                                let (toggled, tools) = sb_section_head(ui, pal, w, "albums", "相册", app.albums_collapsed, &[Icon::Plus]);
+                                if toggled {
+                                    sacts.push(SidebarAction::ToggleSectionM4("相册".to_string()));
+                                }
+                                if tools.contains(&0) {
+                                    sacts.push(SidebarAction::NewAlbum);
+                                }
+                                if !app.albums_collapsed {
+                                    let albums = app.sidebar_albums.clone();
+                                    let palette = [
+                                        rgb_color(0xe0, 0x7a, 0x5f),
+                                        rgb_color(0x4d, 0x8b, 0x6f),
+                                        rgb_color(0x55, 0x7f, 0xc6),
+                                        rgb_color(0xc8, 0x86, 0x1e),
+                                        rgb_color(0x9b, 0x6c, 0xb0),
+                                        rgb_color(0xc0, 0x39, 0x2b),
+                                    ];
+                                    for (i, (name, n)) in albums.iter().enumerate() {
+                                        let r = sb_nav_row(
+                                            ui, pal, w, egui::Id::new(("p8-sb-album", name.as_str())),
+                                            NavSpec {
+                                                glyph: Some(SbGlyph::Dot(palette[i % palette.len()])),
+                                                label: name.clone(),
+                                                count: Some(thousands(*n as u64)),
+                                                active: active_album.as_deref() == Some(name.as_str()),
+                                                ..Default::default()
+                                            },
+                                        );
+                                        if r.clicked() {
+                                            sacts.push(SidebarAction::FilterByAlbum(name.clone()));
+                                        }
+                                        if r.secondary_clicked() {
+                                            let pos = r.interact_pointer_pos().unwrap_or(r.rect.center());
+                                            sacts.push(SidebarAction::AlbumContext(name.clone(), pos));
+                                        }
+                                    }
+                                }
+                            }
+                            ui.add_space(10.0);
+                        },
+                    );
                 });
         });
-    }
+        sacts
+    };
+    acts.extend(scroll_actions);
 
-    // ---- footer：照片托盘 + 索引 pill ----
-    let foot_top = full.bottom() - footer_h;
-    hline(&painter, full.left(), full.right(), foot_top, pal);
-    let tray_rect = Rect::from_min_max(
-        pos2(full.left() + 6.0, foot_top + 8.0),
-        pos2(full.right() - 6.0, foot_top + 8.0 + 28.0),
-    );
-    let tray_resp = sb_item(
-        ui,
-        pal,
-        egui::Id::new("hig-sb-tray"),
-        tray_rect,
-        SbIcon::Glyph(Icon::Tray, pal.label_secondary()),
-        "照片托盘",
-        Some(thousands(app.tray_rows.len() as u64)),
-        false,
-        0.0,
-    );
-    if tray_resp.clicked() {
-        acts.push(SidebarAction::TrayToggle);
-    }
-
-    // 进度 pill（44 高）：严格区分 需处理 > 已暂停 > 进行中（无假 0%）> 正常空闲。
-    // 用户可点右上 × 关闭（`app.progress.sidebar_pill_visible`）；关闭后不占 footer 高度，
-    // 下一次开始 / 继续索引时会自动重新弹出。
-    if show_progress {
-        let pill = Rect::from_min_max(
-            pos2(full.left() + 10.0, foot_top + 44.0),
-            pos2(full.right() - 10.0, foot_top + 44.0 + 44.0),
-        );
-        let line_y = pill.top() + 7.0 + 6.0;
-        // 关闭钮：靠右 22×22 命中区（对齐标题行）；胶囊主体可点区排除它，互不抢点击。
-        let close_rect = Rect::from_center_size(
-            pos2(pill.right() - 6.0 - 11.0, line_y),
-            vec2(22.0, 22.0),
-        );
-        let pill_main = Rect::from_min_max(pill.min, pos2(close_rect.left() - 2.0, pill.max.y));
-        let pill_resp = ui.interact(pill_main, egui::Id::new("hig-sb-progress"), Sense::click());
-        let close_resp = ui.interact(close_rect, egui::Id::new("hig-sb-progress-close"), Sense::click());
-        let close_resp = hig::hover_tip(&close_resp, "关闭索引进度（开始索引时会再次出现）");
-
-        let snap_arc = app.board.clone();
-        let snap = snap_arc.snapshot();
-        let running = snap.running();
-        let paused = snap.paused() || snap.user_paused();
-        let badge = app.mgmt.badge;
+    // ================= 底部 dock：托盘卡 + footer =================
+    let dock_top = full.bottom() - dock_h;
+    {
         let painter = ui.painter().clone();
-        let hovered = pill_resp.hovered() || close_resp.hovered();
-        painter.rect_filled(
-            pill,
-            9.0,
-            if hovered { pal.fill_tertiary() } else { pal.fill_quaternary() },
+        painter.line_segment(
+            [pos2(full.left(), dock_top), pos2(full.right(), dock_top)],
+            Stroke::new(1.0, pal.p_line()),
         );
-        if pill_resp.hovered() || close_resp.hovered() {
-            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-        }
-        let (title_txt, right_txt, accent) = if running {
-            if paused {
-                (
-                    "索引已暂停".to_string(),
-                    match snap.percent {
-                        Some(pct) => format!("{pct}%"),
-                        None => format!("{} 张", thousands(snap.processed_running())),
-                    },
-                    pal.orange(),
-                )
-            } else {
-                (
-                    "正在索引".to_string(),
-                    match snap.percent {
-                        Some(pct) => format!("{pct}%"),
-                        None => format!("已发现 {} 张", thousands(snap.processed_running())),
-                    },
-                    pal.blue(),
-                )
-            }
-        } else if badge > 0 {
-            (
-                format!("{} 项需处理", app.mgmt.badge_text()),
-                thousands(app.lib.total_in_db),
-                pal.orange(),
+        let card_left = full.left() + 11.0;
+        let card_w = (full.width() - 22.0).max(40.0);
+        let card_top = dock_top + 6.0;
+        let card_rect = Rect::from_min_size(pos2(card_left, card_top), vec2(card_w, tray_card_h));
+        painter.rect_filled(card_rect, 12.0, pal.sb_card());
+        painter.rect_stroke(card_rect, 12.0, Stroke::new(1.0, pal.sb_card_border()), StrokeKind::Inside);
+        let head = Rect::from_min_size(card_rect.min, vec2(card_w, 33.0));
+        let head_cy = head.center().y;
+        let chev_c = pos2(head.right() - 9.0 - 7.0, head_cy);
+        let title = if tray_n == 0 {
+            "照片托盘（空）".to_string()
+        } else {
+            format!("照片托盘 · {} 张", tray_n)
+        };
+        let clear_text = "清空";
+        let clear_f = hig::regular(10.0);
+        let clear_tw = hig::text_width(&painter, clear_text, clear_f.clone());
+        let clear_rect = if tray_n > 0 && app.tray_expanded {
+            Rect::from_center_size(
+                pos2(chev_c.x - 9.0 - clear_tw / 2.0 - 5.0, head_cy),
+                vec2(clear_tw + 12.0, 20.0),
             )
         } else {
-            ("索引已完成".to_string(), thousands(app.lib.total_in_db), pal.green())
+            Rect::ZERO
         };
-        painter.text(
-            pos2(pill.left() + 10.0, line_y),
+        let head_hit = if clear_rect.width() > 0.0 {
+            Rect::from_min_max(head.min, pos2(clear_rect.left() - 4.0, head.max.y))
+        } else {
+            head
+        };
+        let head_resp = ui.interact(head_hit, egui::Id::new("p8-sb-tray-head"), Sense::click());
+        let clear_resp = if clear_rect.width() > 0.0 {
+            ui.interact(clear_rect, egui::Id::new("p8-sb-tray-clear"), Sense::click())
+        } else {
+            ui.interact(Rect::ZERO, egui::Id::new("p8-sb-tray-clear-none"), Sense::hover())
+        };
+        if head_resp.hovered() {
+            ctx.set_cursor_icon(CursorIcon::PointingHand);
+        }
+        let p = ui.painter().clone();
+        icons::draw(
+            &p, Icon::Tray,
+            Rect::from_center_size(pos2(head.left() + 9.0 + 7.5, head_cy), vec2(15.0, 15.0)),
+            pal.p_icon(), 1.6,
+        );
+        let title_right = if clear_rect.width() > 0.0 { clear_rect.left() - 4.0 } else { chev_c.x - 10.0 };
+        hig::text_clipped(
+            &p,
+            Rect::from_min_max(pos2(head.left() + 30.0, head.top()), pos2(title_right.max(head.left() + 34.0), head.bottom())),
+            pos2(head.left() + 30.0, head_cy),
             Align2::LEFT_CENTER,
-            &title_txt,
-            hig::medium(11.0),
-            pal.label(),
+            &title,
+            hig::semibold(11.2),
+            pal.p_text(),
         );
-        // 右侧数字/百分比给关闭钮让出位置。
-        painter.text(
-            pos2(close_rect.left() - 2.0, line_y),
-            Align2::RIGHT_CENTER,
-            &right_txt,
-            hig::regular(11.0),
-            pal.text3(),
-        );
-        // 关闭钮：悬停时浅灰小圆角底 + 加深图标。
-        if close_resp.hovered() {
-            painter.rect_filled(close_rect, 6.0, pal.fill_secondary());
+        if clear_rect.width() > 0.0 {
+            if clear_resp.hovered() {
+                p.rect_filled(clear_rect, 5.0, pal.p_hover());
+                ctx.set_cursor_icon(CursorIcon::PointingHand);
+            }
+            p.text(
+                clear_rect.center(),
+                Align2::CENTER_CENTER,
+                clear_text,
+                clear_f,
+                if clear_resp.hovered() { pal.p_danger() } else { pal.p_text3() },
+            );
         }
         icons::draw(
-            &painter,
-            Icon::Close,
-            Rect::from_center_size(close_rect.center(), vec2(9.0, 9.0)),
-            if close_resp.hovered() { pal.label() } else { pal.text3() },
-            1.6,
+            &p,
+            if app.tray_expanded { Icon::ChevronDown } else { Icon::ChevronRight },
+            Rect::from_center_size(chev_c, vec2(10.0, 10.0)),
+            pal.p_text3(), 1.6,
         );
-        let bar = Rect::from_min_size(pos2(pill.left() + 10.0, line_y + 14.0), vec2(pill.width() - 20.0, 3.0));
-        painter.rect_filled(bar, 1.5, pal.fill_secondary());
-        if running && snap.percent.is_none() && !paused {
-            // 扫描期分母未冻结：画流动的不定长条，绝不显示假 0%
-            let t = ctx.input(|i| i.time) as f32;
-            let seg_w = (bar.width() * 0.32).max(16.0);
-            let phase = (t * 0.8).fract();
-            let x0 = bar.left() + phase * (bar.width() - seg_w);
-            painter.rect_filled(Rect::from_min_size(pos2(x0, bar.top()), vec2(seg_w, 3.0)), 1.5, accent);
-            ctx.request_repaint_after(std::time::Duration::from_millis(80));
-        } else {
-            let frac = if running {
-                snap.percent.unwrap_or(0) as f32 / 100.0
+        if clear_resp.clicked() {
+            acts.push(SidebarAction::TrayClear);
+        } else if head_resp.clicked() {
+            acts.push(SidebarAction::TrayToggle);
+        }
+
+        if app.tray_expanded {
+            let inner_left = card_rect.left() + 9.0;
+            let body_top = card_rect.top() + 33.0;
+            if tray_rows.is_empty() {
+                let er = Rect::from_min_size(pos2(inner_left, body_top), vec2(card_w - 18.0, 38.0));
+                p.rect_stroke(er, 7.0, Stroke::new(1.0, pal.p_line()), StrokeKind::Inside);
+                p.text(
+                    er.center(),
+                    Align2::CENTER_CENTER,
+                    "选中照片后点击顶栏「托盘」或按 ⌘H",
+                    hig::regular(10.0),
+                    pal.p_text3(),
+                );
             } else {
-                1.0
-            };
-            let fill_w = (bar.width() * frac.clamp(0.0, 1.0)).max(0.0);
-            if fill_w > 0.0 {
-                painter.rect_filled(Rect::from_min_size(bar.min, vec2(fill_w, 3.0)), 1.5, accent);
+                let db_arc = app.lib.db.clone();
+                let db_guard = if app.cache.has_loader() {
+                    None
+                } else {
+                    Some(db_arc.lock().expect("db 锁"))
+                };
+                let rows = tray_rows.clone();
+                for (i, row) in rows.iter().take(4).enumerate() {
+                    let tr = Rect::from_min_size(
+                        pos2(inner_left + i as f32 * (tray_cell_w + 5.0), body_top),
+                        vec2(tray_cell_w, tray_cell_w),
+                    );
+                    let resp = ui.interact(tr, egui::Id::new(("p8-sb-tray-thumb", row.id)), Sense::click());
+                    paint_thumb(
+                        ui.painter(),
+                        pal,
+                        ctx,
+                        &mut app.cache,
+                        &app.service,
+                        db_guard.as_deref(),
+                        tr,
+                        7.0,
+                        row,
+                        true,
+                    );
+                    ui.painter().rect_stroke(tr, 7.0, Stroke::new(1.0, pal.card_border()), StrokeKind::Inside);
+                    if resp.hovered() {
+                        ctx.set_cursor_icon(CursorIcon::PointingHand);
+                        ui.painter().rect_stroke(tr, 7.0, Stroke::new(1.0, pal.p_progress()), StrokeKind::Inside);
+                    }
+                    if resp.clicked() {
+                        acts.push(SidebarAction::TrayOpen(row.id));
+                    }
+                }
             }
         }
-        if close_resp.clicked() {
-            // 关闭胶囊：只是界面隐藏（内存状态），索引照常继续；下次开始/继续索引再弹出。
-            app.progress.dismiss_sidebar_pill();
-            ui.ctx().request_repaint();
-        } else if pill_resp.clicked() {
-            // 打开前先同步刷新快照，确保 attention / focus 落到最新问题页与问题行。
+
+        let foot_cy = card_rect.bottom() + 7.0 + 10.0;
+        let ring_left = full.left() + 14.0;
+        let ring_center = pos2(ring_left + 8.5, foot_cy);
+        let p = ui.painter().clone();
+        p.circle_stroke(ring_center, 6.5, Stroke::new(2.3, pal.p_line()));
+        let fg = if is_indexing { pal.p_progress() } else { pal.p_ok() };
+        if is_indexing {
+            let frac = (pct / 100.0).clamp(0.0, 1.0);
+            if frac >= 0.999 {
+                p.circle_stroke(ring_center, 6.5, Stroke::new(2.3, fg));
+            } else if frac > 0.0 {
+                let n = ((32.0 * frac).ceil() as usize).max(1);
+                let mut pts = Vec::with_capacity(n + 1);
+                for k in 0..=n {
+                    let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * frac * (k as f32 / n as f32);
+                    pts.push(pos2(ring_center.x + a.cos() * 6.5, ring_center.y + a.sin() * 6.5));
+                }
+                p.add(egui::Shape::line(pts, Stroke::new(2.3, fg)));
+            }
+        } else {
+            p.circle_stroke(ring_center, 6.5, Stroke::new(2.3, fg));
+        }
+        let foot_text = if is_indexing {
+            format!("索引中 {:.1}%", pct)
+        } else {
+            format!("索引库 · {} 张", thousands(app.lib.total_in_db.max(app.lib.photos_total as u64)))
+        };
+        let foot_f = hig::regular(10.8);
+        let foot_tw = hig::text_width(&p, &foot_text, foot_f.clone());
+        let foot_left_rect = Rect::from_min_size(pos2(ring_left, foot_cy - 10.0), vec2(17.0 + 6.0 + foot_tw, 20.0));
+        let foot_resp = ui.interact(foot_left_rect, egui::Id::new("p8-sb-footer-open"), Sense::click());
+        if foot_resp.hovered() {
+            ctx.set_cursor_icon(CursorIcon::PointingHand);
+        }
+        p.text(
+            pos2(ring_left + 23.0, foot_cy),
+            Align2::LEFT_CENTER,
+            &foot_text,
+            foot_f,
+            if foot_resp.hovered() { pal.p_text() } else { pal.p_text2() },
+        );
+        if foot_resp.clicked() {
             app.refresh_mgmt();
             app.index_mgr.open_at(&app.mgmt);
+        }
+        let set_rect = Rect::from_min_size(pos2(full.right() - 14.0 - 20.0, foot_cy - 10.0), vec2(20.0, 20.0));
+        let set_resp = ui.interact(set_rect, egui::Id::new("p8-sb-footer-settings"), Sense::click());
+        let set_hover = set_resp.hovered();
+        if set_hover {
+            ctx.set_cursor_icon(CursorIcon::PointingHand);
+            p.rect_filled(set_rect, 5.0, pal.p_hover());
+        }
+        paint_sliders(&p, set_rect.center(), 14.0, if set_hover { pal.p_text() } else { pal.p_text3() });
+        if set_resp.clicked() {
+            app.settings_open = true;
         }
     }
 
     acts
 }
 
-// =====================================================================
-// 顶栏（52px，m9）：面包屑+计数 ｜ 分段视图（方格/瀑布/列表） ｜ 收藏 · 编辑 ｜ 搜索 · 排序 · 筛选 · 检查器 · 更多
-// 侧栏开关在侧栏顶部（见 `sidebar_toggle_rect`）；侧栏折叠后，顶栏左侧面包屑
-// 「图库」左边显示展开按钮（`topbar_sidebar_expand_rect`），「⋯」菜单仍可恢复。
-// =====================================================================
+fn rgb_color(r: u8, g: u8, b: u8) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
+
+#[derive(Clone, Copy)]
+struct TagMenuState {
+    pos: Pos2,
+    frame: u64,
+}
+fn tag_menu_id() -> egui::Id {
+    egui::Id::new("p8-tag-menu")
+}
+fn tag_menu_open(ctx: &egui::Context, pos: Pos2) {
+    ctx.memory_mut(|m| {
+        m.data.insert_temp(tag_menu_id(), TagMenuState { pos, frame: ctx.cumulative_frame_nr() });
+    });
+}
 
 fn filter_is_active(app: &OpenPicasaApp) -> bool {
     app.lib.filter.as_ref().is_some_and(|f| f.is_active())
@@ -1076,6 +1824,67 @@ fn open_filter_panel(app: &mut OpenPicasaApp, ctx: &egui::Context, at: Pos2) {
     app.filter_draft_size_hi = hi;
 }
 
+/// 0.8 视图切换分段（与原型 .tb-pill-seg 一致；看板里仍是中性白底选中）。
+fn p8_view_seg_width(painter: &Painter, items: &[(Icon, &str)]) -> f32 {
+    let f = hig::medium(11.2);
+    let mut w = 5.0_f32;
+    for (i, (_, label)) in items.iter().enumerate() {
+        let tw = hig::text_width(painter, label, f.clone());
+        w += 18.0 + 12.0 + 4.0 + tw;
+        if i > 0 { w += 2.0; }
+    }
+    w
+}
+
+fn p8_view_seg(
+    ui: &mut Ui,
+    pal: &Pal,
+    rect: Rect,
+    items: &[(Icon, &str)],
+    selected: Option<usize>,
+) -> Option<usize> {
+    let painter = ui.painter().clone();
+    painter.rect_filled(rect, 9.0, pal.p_track());
+    let cy = rect.center().y;
+    let f = hig::medium(11.2);
+    let mut x = rect.left() + 2.5;
+    let mut clicked = None;
+    for (i, (ic, label)) in items.iter().enumerate() {
+        let tw = hig::text_width(&painter, label, f.clone());
+        let bw = 18.0 + 12.0 + 4.0 + tw;
+        let br = Rect::from_min_size(pos2(x, cy - 12.0), vec2(bw, 24.0));
+        let resp = ui.interact(br, egui::Id::new(("p8-view-seg", i)), Sense::click());
+        if resp.hovered() && selected != Some(i) {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        let active = selected == Some(i);
+        if active {
+            painter.rect_filled(br.translate(vec2(0.0, 1.0)), 7.0, Color32::from_black_alpha(if pal.dark { 28 } else { 14 }));
+            painter.rect_filled(br, 6.5, pal.p_seg_active());
+        }
+        let fg = if active { pal.p_text() } else { pal.p_text2() };
+        icons::draw(
+            &painter,
+            *ic,
+            Rect::from_center_size(pos2(br.left() + 9.0 + 6.0, cy), vec2(12.0, 12.0)),
+            fg,
+            1.6,
+        );
+        painter.text(
+            pos2(br.left() + 9.0 + 12.0 + 4.0, cy),
+            Align2::LEFT_CENTER,
+            *label,
+            if active { hig::semibold(11.2) } else { f.clone() },
+            fg,
+        );
+        if resp.clicked() {
+            clicked = Some(i);
+        }
+        x += bw + 2.0;
+    }
+    clicked
+}
+
 fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, ctx: &egui::Context) {
     let mut sort_anchor: Option<Pos2> = None;
     let mut open_popup: Option<PopupState> = None;
@@ -1085,241 +1894,126 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
         .show_separator_line(false)
         .frame(
             egui::Frame::new()
-                // 与侧栏底色对调（用户要求）：顶栏改用原侧栏的 glass_sidebar
-                .fill(pal.glass_sidebar())
+                .fill(pal.topbar_bg())
                 .inner_margin(egui::Margin::ZERO),
         )
         .show(ui, |ui| {
             let rect = ui.max_rect();
             let painter = ui.painter().clone();
             hline(&painter, rect.left(), rect.right(), rect.bottom() - 0.5, pal);
-            let cy = rect.center().y;
+            let left = rect.left() + toolbar_left_pad(app.sidebar_visible);
+            let right = rect.right() - 16.0;
 
-            // ---------- 右侧按钮组：先算总宽 ----------
-            // m9：高频动作是「图标 + 文字」按钮（收藏 / 编辑 / 排序 / 筛选 / 检查器 / 更多），
-            // 窄窗口只保留图标（「更多」除外，原型同样保留文字）。
-            let btn_h = 28.0_f32;
-            let gap = 4.0_f32;
-            let show_label = !narrow;
-            let search_w = if narrow { 108.0_f32 } else { 156.0_f32 };
-            let sep_w = 7.0_f32;
-            let w_fav = hig::toolbar_button_width(&painter, "收藏", show_label);
-            let w_edit = hig::toolbar_button_width(&painter, "编辑", show_label);
-            let w_sort = hig::toolbar_button_width(&painter, "排序", show_label);
-            let w_filter = hig::toolbar_button_width(&painter, "筛选", show_label);
-            let w_insp = hig::toolbar_button_width(&painter, "检查器", show_label);
-            let w_more = hig::toolbar_button_width(&painter, "更多", true);
-            let widths = [w_fav, w_edit, sep_w, search_w, w_sort, w_filter, w_insp, w_more];
-            let total: f32 = widths.iter().sum::<f32>() + gap * (widths.len() - 1) as f32;
-            let right_left = rect.right() - 14.0 - total;
-
-            // 视图切换按钮的尺寸要先算出来：左边的面包屑只能使用
-            // 「右侧按钮组之前、减去视图切换按钮」的剩余空间，长目录才不会盖住
-            // 方格 / 瀑布 / 列表按钮。
-            let seg_items: Vec<(Option<Icon>, &str)> = if narrow {
-                vec![
-                    (Some(Icon::LayoutGrid), ""),
-                    (Some(Icon::LayoutMasonryV), ""),
-                    (Some(Icon::ListLines), ""),
-                ]
-            } else {
-                vec![
-                    (Some(Icon::LayoutGrid), "方格"),
-                    (Some(Icon::LayoutMasonryV), "瀑布"),
-                    (Some(Icon::ListLines), "列表"),
-                ]
-            };
-            let seg_w = hig::segmented_width(&painter, &seg_items, 12.0);
-            let crumb_right = (right_left - 10.0 - seg_w - 8.0).max(rect.left() + 140.0);
-
-            // ---------- 左侧：面包屑 ----------
-            // 侧栏展开时开关在侧栏顶部；折叠后它在「图库」左侧重新出现，用来展开侧栏。
-            let crumb_left = rect.left() + toolbar_left_pad(app.sidebar_visible);
-            let mut content_left = crumb_left;
-            if !app.sidebar_visible {
-                let expand_rect = topbar_sidebar_expand_rect(rect);
-                let resp = hig::icon_button(ui, pal, expand_rect, Icon::SidebarToggle, false, true);
-                let resp = hig::hover_tip(&resp, "显示侧边栏");
-                if resp.clicked() {
-                    app.sidebar_visible = true;
-                }
-                content_left = expand_rect.right() + 6.0;
-            }
-
-            let f_link = hig::medium(13.0);
-            let f_current = hig::semibold(14.0);
-            let f_count = hig::regular(12.0);
-            let count_txt = format!(
-                "{} 张",
-                thousands(app.lib.photos_total.max(app.lib.photos.len()) as u64)
+            // ================= 第一行：面包屑 + 搜索 =================
+            let row1_top = rect.top() + 8.0;
+            let row1_cy = row1_top + 13.0;
+            let search_id = egui::Id::new("hig-search-input");
+            let search_focused = ctx.memory(|m| m.has_focus(search_id));
+            let mut search_w = if search_focused { 280.0_f32 } else { 240.0_f32 };
+            let max_search = (right - left) * 0.48;
+            if search_w > max_search { search_w = max_search.max(150.0); }
+            let search_rect = Rect::from_min_size(
+                pos2(right - search_w, row1_top),
+                vec2(search_w, 26.0),
             );
-            let count_w = hig::text_width(&painter, &count_txt, f_count.clone());
-            let crumbs = app.view_breadcrumb.clone();
-            let n = crumbs.len();
-            let is_folder_view = matches!(app.lib.view, View::Folder(_)) && n > 1;
-            let title = app.view_header_title.clone();
 
-            let mut x = content_left;
-            let mut crumb_click: Option<Option<i64>> = None;
-            let link_w = |name: &str| hig::text_width(&painter, name, f_link.clone()) + 12.0;
-            let mut draw_link = |painter: &Painter,
-                                 ui: &mut Ui,
-                                 x: &mut f32,
-                                 name: &str,
-                                 id: Option<i64>,
-                                 key: egui::Id,
-                                 click: &mut Option<Option<i64>>| {
-                let w = link_w(name);
-                let r = Rect::from_min_size(pos2(*x, cy - 11.0), vec2(w, 22.0));
-                let resp = ui.interact(r, key, Sense::click());
-                let hovered = resp.hovered();
-                if hovered {
-                    painter.rect_filled(r, 6.0, pal.fill_tertiary());
+            // 面包屑
+            let f_crumb = hig::regular(12.0);
+            let f_crumb_cur = hig::semibold(12.0);
+            let crumb_id = |i: usize| egui::Id::new(("p8-crumb", i));
+            let mut crumbs: Vec<(String, Option<i64>, bool)> = Vec::new();
+            let view = app.lib.view;
+            match view {
+                View::All => {
+                    crumbs.push(("图库".to_string(), None, true));
                 }
-                painter.text(
-                    r.center(),
-                    Align2::CENTER_CENTER,
-                    name,
-                    f_link.clone(),
-                    if hovered { pal.label() } else { pal.label_secondary() },
-                );
-                if resp.clicked() {
-                    *click = Some(id);
-                }
-                *x = r.right() + 2.0;
-                painter.text(
-                    pos2(*x, cy),
-                    Align2::LEFT_CENTER,
-                    "›",
-                    hig::regular(12.0),
-                    pal.label_tertiary(),
-                );
-                *x += 12.0;
-            };
-
-            if is_folder_view {
-                draw_link(
-                    &painter,
-                    ui,
-                    &mut x,
-                    "图库",
-                    None,
-                    egui::Id::new("hig-crumb-root"),
-                    &mut crumb_click,
-                );
-                // `view_breadcrumb()` 的第一项就是根「图库」——这里跳过它，
-                // 只把中间目录当可点的父级（修复 F3：不再出现「图库 › 图库」）。
-                let parents: Vec<(String, Option<i64>)> = crumbs[1..n - 1].to_vec();
-                let current = &crumbs[n - 1];
-                let cur_min = 56.0_f32;
-                let path_limit = crumb_right - count_w - 8.0 - cur_min;
-                let parents_w: f32 = parents.iter().map(|(name, _)| link_w(name) + 12.0).sum();
-                let mut show_parents: Vec<(usize, (String, Option<i64>))> = Vec::new();
-                let mut ellipsis = false;
-                if x + parents_w <= path_limit {
-                    show_parents = parents.iter().cloned().enumerate().collect();
-                } else if let Some((i, last)) = parents.iter().enumerate().last() {
-                    ellipsis = true;
-                    let w = link_w(&last.0) + 12.0;
-                    if x + 22.0 + w <= path_limit {
-                        show_parents.push((i, last.clone()));
+                View::Folder(_) => {
+                    crumbs.push(("图库".to_string(), Some(-1), false));
+                    let all = app.view_breadcrumb.clone();
+                    let n = all.len();
+                    if n > 1 {
+                        for (name, id) in all[1..n - 1].iter() {
+                            crumbs.push((name.clone(), *id, false));
+                        }
+                        let cur = &all[n - 1];
+                        crumbs.push((cur.0.clone(), None, true));
+                    } else {
+                        crumbs.push((app.view_header_title.clone(), None, true));
                     }
                 }
-                if ellipsis {
-                    painter.text(
-                        pos2(x, cy),
-                        Align2::LEFT_CENTER,
-                        "…",
-                        f_link.clone(),
-                        pal.label_tertiary(),
-                    );
-                    x += 10.0;
-                    painter.text(
-                        pos2(x, cy),
-                        Align2::LEFT_CENTER,
-                        "›",
-                        hig::regular(12.0),
-                        pal.label_tertiary(),
-                    );
-                    x += 12.0;
+                _ => {
+                    crumbs.push(("图库".to_string(), Some(-1), false));
+                    let cur = if app.view_header_title.is_empty() { "所有照片".to_string() } else { app.view_header_title.clone() };
+                    crumbs.push((cur, None, true));
                 }
-                for (i, (name, id)) in show_parents {
-                    draw_link(
-                        &painter,
-                        ui,
-                        &mut x,
-                        &name,
-                        id,
-                        egui::Id::new(("hig-crumb", i)),
-                        &mut crumb_click,
-                    );
-                }
-                // 当前目录（不可点）+ 计数
-                let name_w = hig::text_width(&painter, &current.0, f_current.clone());
-                let avail = (crumb_right - x - count_w - 8.0).max(24.0);
-                draw_ellipsized(
-                    &painter,
-                    pos2(x, cy),
-                    Align2::LEFT_CENTER,
-                    &current.0,
-                    f_current.clone(),
-                    pal.label(),
-                    avail,
-                );
-                let shown_w = name_w.min(avail);
-                painter.text(
-                    pos2(x + shown_w + 8.0, cy),
-                    Align2::LEFT_CENTER,
-                    &count_txt,
-                    f_count.clone(),
-                    pal.text3(),
-                );
-            } else if n == 1 && matches!(app.lib.view, View::All) {
-                // 根视图：单段「图库」+ 计数（修复 F3：不再重复「图库 › 图库」）
-                let w = hig::text_width(&painter, "图库", f_current.clone());
-                painter.text(pos2(x, cy), Align2::LEFT_CENTER, "图库", f_current.clone(), pal.label());
-                painter.text(
-                    pos2(x + w + 8.0, cy),
-                    Align2::LEFT_CENTER,
-                    &count_txt,
-                    f_count.clone(),
-                    pal.text3(),
-                );
-            } else {
-                // 最近更改 / 星标 / 标签 / 本次导入：图库 › 当前视图
-                draw_link(
-                    &painter,
-                    ui,
-                    &mut x,
-                    "图库",
-                    None,
-                    egui::Id::new("hig-crumb-root"),
-                    &mut crumb_click,
-                );
-                let avail = (crumb_right - x - count_w - 8.0).max(24.0);
-                let w = hig::text_width(&painter, &title, f_current.clone());
-                draw_ellipsized(
-                    &painter,
-                    pos2(x, cy),
-                    Align2::LEFT_CENTER,
-                    &title,
-                    f_current.clone(),
-                    pal.label(),
-                    avail,
-                );
-                let shown_w = w.min(avail);
-                painter.text(
-                    pos2(x + shown_w + 8.0, cy),
-                    Align2::LEFT_CENTER,
-                    &count_txt,
-                    f_count.clone(),
-                    pal.text3(),
-                );
             }
-            if let Some(target) = crumb_click {
-                let v = match target {
-                    Some(id) => View::Folder(id),
-                    None => View::All,
+            let avail_crumb = (search_rect.left() - 12.0 - left).max(40.0);
+            // 先量总宽，放不下就把中间父级折叠成 …
+            let sep_w = 11.0_f32;
+            let item_w = |label: &str, cur: bool, p: &Painter| -> f32 {
+                let f = if cur { f_crumb_cur.clone() } else { f_crumb.clone() };
+                hig::text_width(p, label, f) + if cur { 10.0 } else { 10.0 }
+            };
+            let total_crumb: f32 = crumbs.iter().map(|(l, _, cur)| item_w(l, *cur, &painter)).sum::<f32>()
+                + sep_w * crumbs.len().saturating_sub(1) as f32;
+            let mut draw_crumbs: Vec<(String, Option<i64>, bool)> = crumbs.clone();
+            let mut ellipsis_between = false;
+            if total_crumb > avail_crumb && crumbs.len() > 2 {
+                ellipsis_between = true;
+                // 保留第一项和最后一项
+                draw_crumbs = vec![crumbs[0].clone(), crumbs[crumbs.len() - 1].clone()];
+            }
+            let mut cx = left;
+            let mut clicked_target: Option<Option<i64>> = None;
+            for (i, (label, target, cur)) in draw_crumbs.iter().enumerate() {
+                if i > 0 {
+                    if ellipsis_between && i == 1 {
+                        let ell_f = hig::regular(12.0);
+                        let ew = hig::text_width(&painter, "…", ell_f.clone()) + 8.0;
+                        painter.text(pos2(cx + ew / 2.0, row1_cy), Align2::CENTER_CENTER, "…", ell_f, pal.p_text3());
+                        cx += ew;
+                        painter.text(pos2(cx + sep_w / 2.0, row1_cy), Align2::CENTER_CENTER, "/", hig::regular(11.0), pal.p_text3());
+                        cx += sep_w;
+                    } else {
+                        painter.text(pos2(cx + sep_w / 2.0, row1_cy), Align2::CENTER_CENTER, "/", hig::regular(11.0), pal.p_text3());
+                        cx += sep_w;
+                    }
+                }
+                let w = item_w(label, *cur, &painter);
+                let br = Rect::from_min_size(pos2(cx, row1_top), vec2(w, 26.0));
+                let resp = ui.interact(br, crumb_id(i), if *cur { Sense::hover() } else { Sense::click() });
+                let hovered = resp.hovered() && !*cur;
+                if hovered {
+                    ctx.set_cursor_icon(CursorIcon::PointingHand);
+                }
+                if hovered {
+                    painter.rect_filled(br, 5.0, pal.p_hover());
+                }
+                if *cur {
+                    hig::text_clipped(
+                        &painter,
+                        Rect::from_min_size(pos2(cx + 5.0, row1_top), vec2((avail_crumb - (cx - left) - 5.0).max(12.0), 26.0)),
+                        pos2(cx + 5.0, row1_cy),
+                        Align2::LEFT_CENTER,
+                        label,
+                        f_crumb_cur.clone(),
+                        pal.p_text(),
+                    );
+                } else {
+                    painter.text(pos2(cx + 5.0, row1_cy), Align2::LEFT_CENTER, label, f_crumb.clone(), if hovered { pal.p_text() } else { pal.p_text2() });
+                }
+                if resp.clicked() && !*cur {
+                    clicked_target = Some(*target);
+                }
+                cx += w;
+                if cx > left + avail_crumb && !*cur {
+                    // 超出就停（当前项仍尽量显示）
+                }
+            }
+            if let Some(t) = clicked_target {
+                let v = match t {
+                    Some(id) if id >= 0 => View::Folder(id),
+                    _ => View::All,
                 };
                 if let Err(e) = app.lib.set_view(v) {
                     tracing::warn!(error = %e, "切换图库视图失败");
@@ -1327,161 +2021,58 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
                 app.restore_scroll = Some(0.0);
             }
 
-            // ---------- 中部：分段视图切换 ----------
-            let crumbs_end = crumb_right.min(right_left);
-            let seg_h = 28.0_f32;
-            let mut seg_cx = (crumbs_end + right_left) * 0.5;
-            let min_cx = crumbs_end + 8.0 + seg_w * 0.5;
-            let max_cx = right_left - 8.0 - seg_w * 0.5;
-            if min_cx <= max_cx {
-                seg_cx = seg_cx.clamp(min_cx, max_cx);
-                let seg_rect = Rect::from_center_size(pos2(seg_cx, cy), vec2(seg_w, seg_h));
-                let sel = Some(match app.lib.view_mode {
-                    ViewMode::Grid => 0,
-                    ViewMode::MasonryV => 1,
-                    ViewMode::List => 2,
-                });
-                if let Some(i) = hig::segmented(ui, pal, seg_rect, &seg_items, sel, 12.0) {
-                    let mode = match i {
-                        0 => ViewMode::Grid,
-                        1 => ViewMode::MasonryV,
-                        _ => ViewMode::List,
-                    };
-                    if mode != app.lib.view_mode {
-                        app.lib.set_view_mode(mode);
-                        app.restore_scroll = Some(0.0);
-                        if mode == ViewMode::List {
-                            let cur = app
-                                .lib
-                                .selection
-                                .iter()
-                                .next()
-                                .copied()
-                                .or_else(|| {
-                                    app.lib
-                                        .current
-                                        .and_then(|i| app.lib.photos.get(i).map(|p| p.id))
-                                });
-                            app.list_state.cursor = cur;
-                            app.list_state.anchor = cur;
-                        }
-                    }
-                }
-            }
-
-            // ---------- 右侧逐个画 ----------
-            let mut rx = right_left;
-            let mut slot_rect = |w: f32| -> Rect {
-                let r = Rect::from_min_size(pos2(rx, cy - btn_h * 0.5), vec2(w, btn_h));
-                rx += w + gap;
-                r
-            };
-            let has_sel = !app.lib.selection.is_empty();
-            // 选中集里至少有一张且全部已收藏 → 心形实心 + 开启态
-            let mut any_sel = false;
-            let mut all_star = true;
-            for p in &app.lib.photos {
-                if app.lib.selection.contains(&p.id) {
-                    any_sel = true;
-                    if !p.starred {
-                        all_star = false;
-                    }
-                }
-            }
-            let starred = any_sel && all_star;
-
-            // 收藏
-            let r = slot_rect(w_fav);
-            let resp = hig::toolbar_button(ui, pal, r, "收藏", Icon::Heart, starred, has_sel, show_label);
-            let resp = hig::hover_tip(
-                &resp,
-                if has_sel { "收藏 / 取消收藏 (P)" } else { "请先选择一张照片" },
-            );
-            if resp.clicked() {
-                app.object_favorite();
-            }
-
-            // 编辑
-            let r = slot_rect(w_edit);
-            let resp = hig::toolbar_button(ui, pal, r, "编辑", Icon::Edit, false, has_sel, show_label);
-            let resp = hig::hover_tip(
-                &resp,
-                if has_sel { "编辑所选照片" } else { "请先选择一张照片" },
-            );
-            if resp.clicked() {
-                app.open_editor();
-            }
-
-            // 分隔线
-            let r = slot_rect(sep_w);
-            if !narrow {
-                let sx = r.center().x;
-                painter.line_segment(
-                    [pos2(sx, cy - 8.0), pos2(sx, cy + 8.0)],
-                    Stroke::new(1.0, pal.separator()),
-                );
-            }
-
             // 搜索框
-            let sr = slot_rect(search_w);
-            let search_id = egui::Id::new("hig-search-input");
-            let focused = ctx.memory(|m| m.has_focus(search_id));
-            let chip_r = 8.0_f32;
-            let bg = if focused { pal.bg_elevated() } else { pal.fill_tertiary() };
-            painter.rect_filled(sr, chip_r, bg);
-            if focused {
-                painter.rect_stroke(
-                    sr.expand(3.0),
-                    11.0,
-                    Stroke::new(3.0, pal.blue_tint()),
-                    StrokeKind::Outside,
-                );
-                painter.rect_stroke(sr, chip_r, Stroke::new(1.0, pal.blue()), StrokeKind::Inside);
+            let sr = search_rect;
+            let bg = if search_focused { pal.p_btn_bg() } else { pal.p_track() };
+            painter.rect_filled(sr, 8.0, bg);
+            painter.rect_stroke(
+                sr,
+                8.0,
+                Stroke::new(
+                    1.0,
+                    if search_focused { pal.cta_border_hover() } else { pal.cta_border().gamma_multiply(0.0) },
+                ),
+                StrokeKind::Inside,
+            );
+            icons::draw(
+                &painter,
+                Icon::Search,
+                Rect::from_center_size(pos2(sr.left() + 8.0 + 6.5, row1_cy), vec2(13.0, 13.0)),
+                pal.p_text3(),
+                1.7,
+            );
+            let scope_label = if app.ui_search_scope_current { "当前" } else { "全库" };
+            let scope_f = hig::semibold(9.8);
+            let scope_tw = hig::text_width(&painter, scope_label, scope_f.clone());
+            let scope_w = scope_tw + 11.0;
+            let scope_rect = Rect::from_center_size(
+                pos2(sr.right() - 7.0 - scope_w / 2.0, row1_cy),
+                vec2(scope_w, 19.0),
+            );
+            let scope_resp = ui.interact(scope_rect, egui::Id::new("p8-search-scope"), Sense::click());
+            if scope_resp.hovered() {
+                ctx.set_cursor_icon(CursorIcon::PointingHand);
+                painter.rect_filled(scope_rect.translate(vec2(0.0, 1.0)), 5.0, Color32::from_black_alpha(if pal.dark { 30 } else { 14 }));
             }
-            let ir = Rect::from_min_size(pos2(sr.left() + 9.0, cy - 7.0), vec2(14.0, 14.0));
-            icons::draw(&painter, Icon::Search, ir, pal.label_tertiary(), 1.7);
-            let clear_clicked = {
-                let pad_r = if app.search_buf.is_empty() { 8.0 } else { 26.0 };
-                let inner = Rect::from_min_max(
-                    pos2(sr.left() + 28.0, cy - 11.0),
-                    pos2(sr.right() - pad_r, cy + 11.0),
-                );
-                let te = egui::TextEdit::singleline(&mut app.search_buf)
-                    .id(search_id)
-                    .frame(egui::Frame::NONE)
-                    .hint_text(RichText::new("搜索照片…").color(pal.label_tertiary()))
-                    .font(hig::regular(12.5))
-                    .text_color(pal.label())
-                    .margin(egui::Margin::ZERO)
-                    .desired_width(f32::INFINITY);
-                ui.put(inner, te);
-                // 清除按钮（有文字时）
-                if !app.search_buf.is_empty() {
-                    let cr = Rect::from_min_size(pos2(sr.right() - 24.0, cy - 9.0), vec2(18.0, 18.0));
-                    let cid = egui::Id::new("hig-search-clear");
-                    let r = ui.interact(cr, cid, Sense::click());
-                    if r.hovered() {
-                        painter.circle_filled(cr.center(), 9.0, pal.fill_secondary());
-                    }
-                    icons::draw(
-                        &painter,
-                        Icon::Close,
-                        Rect::from_center_size(cr.center(), vec2(10.0, 10.0)),
-                        pal.label_secondary(),
-                        1.7,
-                    );
-                    r.clicked()
-                } else {
-                    false
-                }
-            };
-            if clear_clicked {
-                app.search_buf.clear();
-                let _ = app.lib.set_search(String::new());
-                app.restore_scroll = Some(0.0);
-                ctx.memory_mut(|m| m.request_focus(search_id));
+            painter.rect_filled(scope_rect, 5.0, pal.p_seg_active());
+            painter.rect_stroke(scope_rect, 5.0, Stroke::new(1.0, pal.p_line().gamma_multiply(0.6)), StrokeKind::Inside);
+            painter.text(scope_rect.center(), Align2::CENTER_CENTER, scope_label, scope_f, pal.p_text2());
+            if scope_resp.clicked() {
+                app.ui_search_scope_current = !app.ui_search_scope_current;
             }
-            // 搜索文本变化 → 过滤
+            let inner = Rect::from_min_max(
+                pos2(sr.left() + 8.0 + 13.0 + 5.0, row1_top + 2.0),
+                pos2(scope_rect.left() - 5.0, row1_top + 24.0),
+            );
+            let te = egui::TextEdit::singleline(&mut app.search_buf)
+                .id(search_id)
+                .frame(egui::Frame::NONE)
+                .hint_text(RichText::new("搜索文件名、说明、标签…").color(pal.p_text3()))
+                .font(hig::regular(11.8))
+                .text_color(pal.p_text())
+                .margin(egui::Margin::ZERO)
+                .desired_width(f32::INFINITY);
+            ui.put(inner, te);
             {
                 let current = app.lib.search.clone();
                 if app.search_buf != current && ctx.memory(|m| m.has_focus(search_id)) {
@@ -1490,71 +2081,234 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
                     }
                     app.restore_scroll = Some(0.0);
                 } else if app.search_buf.is_empty() && !current.is_empty() {
-                    // 外部清空了搜索词（如空态按钮），同步输入框
                     let _ = app.lib.set_search(String::new());
                     app.restore_scroll = Some(0.0);
                 }
             }
 
-            // 排序
+            // ================= 第二行：按钮组 =================
+            let row2_top = row1_top + 26.0 + 7.0;
+            let btn_h = 29.0_f32;
+            let btn_cy = row2_top + btn_h / 2.0;
+            let f_btn = hig::medium(12.5);
+            let w_slide = hig::text_width(&painter, "幻灯片", f_btn.clone()) + 16.0 + 15.0 + 5.0;
+            let w_edit = hig::text_width(&painter, "编辑", f_btn.clone()) + 16.0 + 15.0 + 5.0;
+            let w_sort = hig::text_width(&painter, "排序", f_btn.clone()) + 16.0 + 15.0 + 5.0;
+            let filter_active = filter_is_active(app);
+            let filter_label = if filter_active { "筛选 · 开" } else { "筛选" };
+            let w_filter = hig::text_width(&painter, filter_label, f_btn.clone()) + 16.0 + 15.0 + 5.0;
+            let g = 5.0_f32;
+            let sep_w = 7.0_f32;
+            let icon_btn_w = 29.0_f32;
+            let left_items_w = icon_btn_w + g + w_slide + g + w_edit + g + sep_w + g
+                + icon_btn_w * 4.0 + g * 3.0
+                + if !app.sidebar_visible { 0.0 } else { 0.0 };
+            let right_items_w = w_sort + g + w_filter + g + icon_btn_w;
+            let seg_items = [
+                (Icon::LayoutGrid, "方格"),
+                (Icon::LayoutMasonryV, "纵瀑"),
+                (Icon::ListLines, "列表"),
+            ];
+            let seg_w = p8_view_seg_width(&painter, &seg_items);
+            let cell_px = app.zoom.cell_px();
+            let val_text = format!("{cell_px:.0}");
+            let val_tw = hig::text_width(&painter, &val_text, hig::semibold(10.5));
+            let zoom_val_w = 12.0 + val_tw;
+            let zoom_w = 28.0 + zoom_val_w + 28.0;
+            let center_w = seg_w + g + zoom_w;
+
+            // 左侧：状态
+            let has_sel = !app.lib.selection.is_empty();
+            let mut all_star = has_sel;
+            let mut all_tray = has_sel;
+            for p in &app.lib.photos {
+                if app.lib.selection.contains(&p.id) {
+                    all_star &= p.starred;
+                    all_tray &= app.lib.tray.contains(&p.id);
+                }
+            }
+            if !has_sel {
+                all_star = false;
+                all_tray = false;
+            }
+            let mut lx = left;
+            let mut slot = |w: f32, lx: &mut f32| -> Rect {
+                let r = Rect::from_min_size(pos2(*lx, row2_top), vec2(w, btn_h));
+                *lx += w + g;
+                r
+            };
+            // 侧栏开关（始终存在，颜色沿用当前 toolbar_button 的中性样式）
+            let r = slot(icon_btn_w, &mut lx);
+            let resp = hig::toolbar_button(ui, pal, r, "", Icon::SidebarToggle, false, true, false);
+            let resp = hig::hover_tip(&resp, if app.sidebar_visible { "收起侧边栏" } else { "显示侧边栏" });
+            if resp.clicked() {
+                app.sidebar_visible = !app.sidebar_visible;
+            }
+            // 幻灯片
+            let r = slot(w_slide, &mut lx);
+            let resp = hig::toolbar_button(ui, pal, r, "幻灯片", Icon::Slideshow, false, true, true);
+            let resp = hig::hover_tip(&resp, "开始幻灯片");
+            if resp.clicked() {
+                app.start_slideshow();
+            }
+            // 编辑
+            let r = slot(w_edit, &mut lx);
+            let resp = hig::toolbar_button(ui, pal, r, "编辑", Icon::Edit, false, has_sel, true);
+            let resp = hig::hover_tip(&resp, if has_sel { "编辑所选照片" } else { "请先选择一张照片" });
+            if resp.clicked() {
+                app.open_editor();
+            }
+            // 分隔线
+            {
+                let sx = lx + sep_w / 2.0;
+                painter.line_segment([pos2(sx, btn_cy - 8.0), pos2(sx, btn_cy + 8.0)], Stroke::new(1.0, pal.p_line()));
+                lx += sep_w + g;
+            }
+            // 收藏
+            let r = Rect::from_min_size(pos2(lx, row2_top), vec2(icon_btn_w, btn_h));
+            lx += icon_btn_w + g;
+            let resp = hig::toolbar_button(ui, pal, r, "", Icon::Heart, all_star, has_sel, false);
+            let resp = hig::hover_tip(&resp, if has_sel { "收藏 / 取消收藏 (P)" } else { "请先选择一张照片" });
+            if resp.clicked() {
+                app.object_favorite();
+            }
+            // 说明
+            let r = Rect::from_min_size(pos2(lx, row2_top), vec2(icon_btn_w, btn_h));
+            lx += icon_btn_w + g;
+            let resp = hig::toolbar_button(ui, pal, r, "", Icon::Info, false, has_sel, false);
+            let resp = hig::hover_tip(&resp, if has_sel { "编辑照片说明" } else { "请先选择一张照片" });
+            if resp.clicked() {
+                app.object_caption();
+            }
+            // 标签
+            let r = Rect::from_min_size(pos2(lx, row2_top), vec2(icon_btn_w, btn_h));
+            lx += icon_btn_w + g;
+            let resp = hig::toolbar_button(ui, pal, r, "", Icon::Tag, false, has_sel, false);
+            let resp = hig::hover_tip(&resp, if has_sel { "批量设置标签" } else { "请先选择一张照片" });
+            if resp.clicked() {
+                app.object_tag();
+            }
+            // 托盘
+            let r = Rect::from_min_size(pos2(lx, row2_top), vec2(icon_btn_w, btn_h));
+            lx += icon_btn_w;
+            let resp = hig::toolbar_button(ui, pal, r, "", Icon::Tray, all_tray, has_sel, false);
+            let resp = hig::hover_tip(&resp, if has_sel { "加入 / 移出照片托盘" } else { "请先选择一张照片" });
+            if resp.clicked() {
+                app.object_tray();
+            }
+
+            // 右侧
+            let rx_left = right - right_items_w;
+            let mut rx = rx_left;
+            let mut rslot = |w: f32, rx: &mut f32| -> Rect {
+                let r = Rect::from_min_size(pos2(*rx, row2_top), vec2(w, btn_h));
+                *rx += w + g;
+                r
+            };
             let sort_open = popup_get(ctx).is_some_and(|p| p.which == Popup::Sort);
-            let sort_rect = slot_rect(w_sort);
-            let sort_resp = hig::toolbar_button(ui, pal, sort_rect, "排序", Icon::SortArrows, sort_open, true, show_label);
-            let sort_resp = hig::hover_tip(&sort_resp, "排序方式");
-            if sort_resp.clicked() {
+            let sr_sort = rslot(w_sort, &mut rx);
+            let resp = hig::toolbar_button(ui, pal, sr_sort, "排序", Icon::SortArrows, sort_open, true, true);
+            let resp = hig::hover_tip(&resp, "排序方式");
+            if resp.clicked() {
                 if sort_open {
                     popup_set(ctx, None);
                 } else {
-                    sort_anchor = Some(sort_rect.left_bottom() + vec2(0.0, 4.0));
+                    sort_anchor = Some(sr_sort.left_bottom() + vec2(0.0, 4.0));
                 }
             }
-
-            // 筛选
-            let fr = slot_rect(w_filter);
-            let filter_count = chip_count(app);
-            let f_active = filter_is_active(app) && app.filter_bar_open;
-            let resp = hig::toolbar_button(ui, pal, fr, "筛选", Icon::Filter, f_active, true, show_label);
-            let resp = hig::hover_tip(&resp, "筛选条件");
+            let sr_filter = rslot(w_filter, &mut rx);
+            let resp = hig::toolbar_button(ui, pal, sr_filter, filter_label, Icon::Filter, filter_active, true, true);
+            let resp = hig::hover_tip(&resp, "快速筛选");
             if resp.clicked() {
-                if filter_is_active(app) {
-                    app.filter_bar_open = !app.filter_bar_open;
+                if app.filter_menu_open {
+                    app.filter_menu_open = false;
                 } else {
-                    open_filter_panel(app, ctx, fr.left_bottom() + vec2(-180.0, 2.0));
+                    open_filter_panel(app, ctx, sr_filter.left_bottom() + vec2(-120.0, 4.0));
                 }
             }
-            if filter_count > 0 {
-                let bx = fr.right() - 6.0;
-                let by = fr.top() + 2.0;
-                let num = format!("{filter_count}");
-                let nw = hig::text_width(&painter, &num, hig::medium(9.0)).max(7.0) + 6.0;
-                let br = Rect::from_min_size(pos2(bx - nw, by), vec2(nw, 13.0));
-                painter.rect_filled(br, 6.5, pal.blue());
-                painter.text(br.center(), Align2::CENTER_CENTER, &num, hig::medium(9.0), pal.bg_primary());
-            }
-
-            // 检查器
-            let ir2 = slot_rect(w_insp);
-            let resp = hig::toolbar_button(ui, pal, ir2, "检查器", Icon::Info, app.inspector_open, true, show_label);
-            let resp = hig::hover_tip(&resp, "显示 / 隐藏检查器 (I)");
-            if resp.clicked() {
-                app.inspector_open = !app.inspector_open;
-            }
-
-            // 更多
-            let mr = slot_rect(w_more);
-            let open = popup_get(ctx).is_some_and(|p| p.which == Popup::More);
-            let resp = hig::toolbar_button(ui, pal, mr, "更多", Icon::Ellipsis, open, true, true);
+            let mr = rslot(icon_btn_w, &mut rx);
+            let more_open = popup_get(ctx).is_some_and(|p| p.which == Popup::More);
+            let resp = hig::toolbar_button(ui, pal, mr, "", Icon::Ellipsis, more_open, true, false);
             let resp = hig::hover_tip(&resp, "更多操作");
             if resp.clicked() {
-                if open {
+                if more_open {
                     popup_set(ctx, None);
                 } else {
                     open_popup = Some(PopupState {
                         which: Popup::More,
-                        pos: pos2(rect.right() - 12.0 - 210.0, rect.top() + TOOLBAR_H),
+                        pos: pos2(rect.right() - 12.0 - 214.0, rect.top() + TOOLBAR_H),
                         frame: ctx.cumulative_frame_nr(),
                     });
                 }
+            }
+
+            // 中部：视图分段 + 缩放
+            let center_left = left + left_items_w;
+            let center_right = rx_left - g;
+            let free = (center_right - center_left).max(0.0);
+            let max_center_x = center_left + (free - center_w).max(0.0);
+            let desired_x = (left + right) * 0.5 - center_w * 0.5;
+            let cx = if free >= center_w {
+                desired_x.clamp(center_left, max_center_x)
+            } else {
+                center_left
+            };
+            let seg_rect = Rect::from_min_size(pos2(cx, row2_top), vec2(seg_w, btn_h));
+            let selected = match app.lib.view_mode {
+                ViewMode::Grid => Some(0),
+                ViewMode::MasonryV => Some(1),
+                ViewMode::List => Some(2),
+            };
+            if let Some(i) = p8_view_seg(ui, pal, seg_rect, &seg_items, selected) {
+                let mode = match i {
+                    0 => ViewMode::Grid,
+                    1 => ViewMode::MasonryV,
+                    _ => ViewMode::List,
+                };
+                if mode != app.lib.view_mode {
+                    app.lib.set_view_mode(mode);
+                    app.restore_scroll = Some(0.0);
+                    app.lib.mark_prefs_dirty();
+                }
+            }
+            // 缩放药丸
+            let zr = Rect::from_min_size(pos2(seg_rect.right() + g, row2_top), vec2(zoom_w, btn_h));
+            painter.rect_filled(zr.translate(vec2(0.0, 1.0)), 9.0, Color32::from_black_alpha(if pal.dark { 26 } else { 10 }));
+            painter.rect_filled(zr, 9.0, pal.p_btn_bg());
+            painter.rect_stroke(zr, 9.0, Stroke::new(1.0, pal.p_btn_border()), StrokeKind::Inside);
+            let minus_rect = Rect::from_min_size(zr.min, vec2(28.0, btn_h));
+            let plus_rect = Rect::from_min_size(pos2(zr.right() - 28.0, zr.top()), vec2(28.0, btn_h));
+            let val_rect = Rect::from_min_max(pos2(minus_rect.right(), zr.top()), pos2(plus_rect.left(), zr.bottom()));
+            painter.line_segment([pos2(val_rect.left(), val_rect.top()), pos2(val_rect.left(), val_rect.bottom())], Stroke::new(1.0, pal.p_line()));
+            painter.line_segment([pos2(val_rect.right(), val_rect.top()), pos2(val_rect.right(), val_rect.bottom())], Stroke::new(1.0, pal.p_line()));
+            let at_min = cell_px <= 128.0;
+            let at_max = cell_px >= 256.0;
+            let minus_resp = ui.interact(minus_rect, egui::Id::new("p8-zoom-minus"), if at_min { Sense::hover() } else { Sense::click() });
+            let plus_resp = ui.interact(plus_rect, egui::Id::new("p8-zoom-plus"), if at_max { Sense::hover() } else { Sense::click() });
+            for (resp, at_bound, ic) in [(&minus_resp, at_min, Icon::Minus), (&plus_resp, at_max, Icon::Plus)] {
+                if !at_bound && resp.hovered() {
+                    ctx.set_cursor_icon(CursorIcon::PointingHand);
+                    ui.painter().rect_filled(resp.rect, 8.0, pal.p_hover());
+                }
+                icons::draw(
+                    ui.painter(),
+                    ic,
+                    Rect::from_center_size(resp.rect.center(), vec2(13.0, 13.0)),
+                    if at_bound { pal.p_icon().gamma_multiply(0.35) } else if resp.hovered() { pal.p_text() } else { pal.p_icon() },
+                    1.7,
+                );
+            }
+            painter.text(val_rect.center(), Align2::CENTER_CENTER, &val_text, hig::semibold(10.5), pal.p_text2());
+            let mut next_zoom: Option<f32> = None;
+            if minus_resp.clicked() && !at_min {
+                next_zoom = Some((cell_px - 24.0).max(128.0));
+            } else if plus_resp.clicked() && !at_max {
+                next_zoom = Some((cell_px + 24.0).min(256.0));
+            }
+            if let Some(px) = next_zoom {
+                app.zoom.set_cell_px(px, Instant::now());
+                app.persist_zoom();
+                ctx.request_repaint();
             }
         });
     if let Some(ps) = open_popup {
@@ -1780,7 +2534,7 @@ fn filter_bar(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Conte
 // 中央画布：空态 / 网格 / 瀑布 / 列表
 // =====================================================================
 
-const CANVAS_PAD: f32 = 24.0;
+const CANVAS_PAD: f32 = 20.0;
 
 #[derive(Clone, Debug)]
 enum CanvasAction {
@@ -1788,6 +2542,7 @@ enum CanvasAction {
     Open(usize),
     Context { index: usize, pos: Pos2 },
     ClearSelection,
+    HeaderChip(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -1812,7 +2567,8 @@ struct GroupLay {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct TileLayoutKey {
-    masonry: bool,
+    mode: u8,
+    frame_h_bits: u32,
     cols: usize,
     col_w_bits: u32,
     content_w_bits: u32,
@@ -1869,15 +2625,95 @@ impl HigTileLayoutCache {
             group.col_heights[c] += fh + TILE_META_H + MASONRY_GAP;
         }
         let maxh = group.col_heights.iter().copied().fold(0.0_f32, f32::max);
-        group.bottom_y = group.body_y + (maxh - MASONRY_GAP).max(0.0) + 18.0;
+        group.bottom_y = group.body_y + (maxh - MASONRY_GAP).max(0.0) + 22.0;
     }
 
     fn update_grid_bottom(group: &mut GroupLay, cols: usize, frame_h: f32) {
-        let rows = group.end.saturating_sub(group.start).div_ceil(cols);
+        let rows = group.end.saturating_sub(group.start).div_ceil(cols.max(1));
         group.bottom_y = group.body_y
             + rows as f32 * (frame_h + TILE_META_H)
             + rows.saturating_sub(1) as f32 * GRID_GAP
-            + 18.0;
+            + 22.0;
+    }
+
+    /// 横向瀑布：固定行高（方格基准 × 0.85），按真实宽高比铺宽、整行等比填满。
+    fn push_h_range(
+        group: &mut GroupLay,
+        photos: &[PhotoRow],
+        start: usize,
+        end: usize,
+        frame_h: f32,
+        content_w: f32,
+    ) {
+        group.masonry_cols.clear();
+        group.col_heights.clear();
+        let gap = GRID_GAP;
+        let mut rows: Vec<Vec<TileLay>> = Vec::new();
+        let mut row_y = group.body_y;
+        let mut cur: Vec<(usize, f32)> = Vec::new();
+        let mut cur_sum = 0.0_f32;
+        let mut flush = |cur: &mut Vec<(usize, f32)>,
+                         sum: &mut f32,
+                         row_y: &mut f32,
+                         out: &mut Vec<Vec<TileLay>>| {
+            if cur.is_empty() {
+                return;
+            }
+            let n = cur.len() as f32;
+            let gap_total = gap * (n - 1.0).max(0.0);
+            let avail = (content_w - gap_total).max(8.0);
+            let scale = if *sum > 0.0 { avail / *sum } else { 0.0 };
+            let mut x = CANVAS_PAD;
+            let mut row = Vec::with_capacity(cur.len());
+            for (idx, nat) in cur.iter() {
+                let w = (nat * scale).max(8.0);
+                row.push(TileLay {
+                    idx: *idx,
+                    frame: Rect::from_min_size(pos2(x, *row_y), vec2(w, frame_h)),
+                });
+                x += w + gap;
+            }
+            out.push(row);
+            *row_y += frame_h + TILE_META_H + gap;
+            cur.clear();
+            *sum = 0.0;
+        };
+        for i in start..end {
+            let p = &photos[i];
+            let ratio = match (p.width, p.height) {
+                (Some(w), Some(h)) if w > 0 && h > 0 => (w as f32 / h as f32).clamp(0.35, 3.0),
+                _ => 4.0 / 3.0,
+            };
+            let nat = (frame_h * ratio).min(content_w);
+            if !cur.is_empty() && cur_sum + gap + nat > content_w {
+                flush(&mut cur, &mut cur_sum, &mut row_y, &mut rows);
+            }
+            cur.push((i, nat));
+            cur_sum += nat + gap;
+        }
+        flush(&mut cur, &mut cur_sum, &mut row_y, &mut rows);
+        let count = rows.len() as f32;
+        group.masonry_cols = rows;
+        group.bottom_y = group.body_y
+            + count * (frame_h + TILE_META_H)
+            + (count - 1.0).max(0.0) * gap
+            + 22.0;
+    }
+
+    fn fill_group(
+        group: &mut GroupLay,
+        photos: &[PhotoRow],
+        mode: u8,
+        cols: usize,
+        col_w: f32,
+        content_w: f32,
+        frame_h: f32,
+    ) {
+        match mode {
+            2 => Self::push_h_range(group, photos, group.start, group.end, frame_h, content_w),
+            1 => Self::push_masonry_range(group, photos, group.start, group.end, cols, col_w),
+            _ => Self::update_grid_bottom(group, cols, frame_h),
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1885,6 +2721,33 @@ impl HigTileLayoutCache {
         &mut self,
         photos: &[PhotoRow],
         masonry: bool,
+        cols: usize,
+        col_w: f32,
+        content_w: f32,
+        frame_h: f32,
+        dims_revision: u64,
+    ) {
+        let mode = if masonry { 1 } else { 0 };
+        self.ensure_mode(photos, mode, cols, col_w, content_w, frame_h, dims_revision);
+    }
+
+    /// 横向瀑布布局入口（cell_px 为方格基准；行高 = cell_px * 0.85）。
+    pub(crate) fn ensure_h(
+        &mut self,
+        photos: &[PhotoRow],
+        cell_px: f32,
+        content_w: f32,
+        dims_revision: u64,
+    ) {
+        let frame_h = cell_px * 0.85;
+        self.ensure_mode(photos, 2, 0, frame_h, content_w, frame_h, dims_revision);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn ensure_mode(
+        &mut self,
+        photos: &[PhotoRow],
+        mode: u8,
         cols: usize,
         col_w: f32,
         content_w: f32,
@@ -1899,10 +2762,11 @@ impl HigTileLayoutCache {
             return;
         }
         let key = TileLayoutKey {
-            masonry,
+            mode,
             cols,
             col_w_bits: col_w.to_bits(),
             content_w_bits: content_w.to_bits(),
+            frame_h_bits: frame_h.to_bits(),
             first_id: photos[0].id,
             last_id: photos[photos.len() - 1].id,
             len: photos.len(),
@@ -1914,10 +2778,11 @@ impl HigTileLayoutCache {
 
         // 尾部增量追加（分页补齐专用）
         let can_append = self.key.is_some_and(|prev| {
-            prev.masonry == key.masonry
+            prev.mode == key.mode
                 && prev.cols == key.cols
                 && prev.col_w_bits == key.col_w_bits
                 && prev.content_w_bits == key.content_w_bits
+                && prev.frame_h_bits == key.frame_h_bits
                 && prev.dims_revision == key.dims_revision
                 && prev.first_id == key.first_id
                 && photos.len() > self.built
@@ -1933,7 +2798,9 @@ impl HigTileLayoutCache {
                     let g = self.groups.last_mut().expect("last exists");
                     g.end = e;
                     g.count_label = format!("{} 张", g.end - g.start);
-                    if masonry {
+                    if mode == 2 {
+                        Self::push_h_range(g, photos, g.start, e, frame_h, content_w);
+                    } else if mode == 1 {
                         Self::push_masonry_range(g, photos, s, e, cols, col_w);
                     } else {
                         Self::update_grid_bottom(g, cols, frame_h);
@@ -1951,15 +2818,11 @@ impl HigTileLayoutCache {
                         masonry_cols: Vec::new(),
                         col_heights: Vec::new(),
                     };
-                    if masonry {
-                        Self::push_masonry_range(&mut g, photos, s, e, cols, col_w);
-                    } else {
-                        Self::update_grid_bottom(&mut g, cols, frame_h);
-                    }
+                    Self::fill_group(&mut g, photos, mode, cols, col_w, content_w, frame_h);
                     self.groups.push(g);
                 }
             }
-            self.total_h = self.groups.last().map(|g| g.bottom_y).unwrap_or(0.0) + 88.0;
+            self.total_h = self.groups.last().map(|g| g.bottom_y).unwrap_or(0.0) + 28.0;
             self.built = photos.len();
             self.key = Some(key);
             return;
@@ -1982,15 +2845,11 @@ impl HigTileLayoutCache {
                 masonry_cols: Vec::new(),
                 col_heights: Vec::new(),
             };
-            if masonry {
-                Self::push_masonry_range(&mut g, photos, start, end, cols, col_w);
-            } else {
-                Self::update_grid_bottom(&mut g, cols, frame_h);
-            }
+            Self::fill_group(&mut g, photos, mode, cols, col_w, content_w, frame_h);
             y = g.bottom_y;
             self.groups.push(g);
         }
-        self.total_h = y + 88.0;
+        self.total_h = y + 28.0;
         self.built = photos.len();
         self.key = Some(key);
     }
@@ -2001,7 +2860,7 @@ impl HigTileLayoutCache {
         if idx < g.start || idx >= g.end {
             return None;
         }
-        if masonry {
+        if masonry || self.key.is_some_and(|k| k.mode == 2) {
             for col in &g.masonry_cols {
                 if let Some(t) = col.iter().find(|t| t.idx == idx) {
                     return Some(t.frame.top());
@@ -2144,185 +3003,569 @@ fn note_budget(app: &mut OpenPicasaApp, first: usize, visible: usize) {
     app.atlas.note_viewport(distances.iter().copied());
 }
 
+/// 画布内视图头（原型 .view-header：padding 18 0 12）。
+const VIEW_HEADER_H: f32 = 78.0;
+
+#[derive(Clone)]
+enum HeaderChip {
+    Filter(String, ChipKind),
+    Search(String),
+}
+
+fn header_chips(app: &OpenPicasaApp) -> Vec<HeaderChip> {
+    let mut out: Vec<HeaderChip> = app
+        .lib
+        .filter
+        .as_ref()
+        .map(|f| {
+            filter_chips(f)
+                .into_iter()
+                .map(|(l, k)| HeaderChip::Filter(l, k))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !app.lib.search.trim().is_empty() {
+        out.push(HeaderChip::Search(app.lib.search.trim().to_string()));
+    }
+    out
+}
+
+fn paint_view_header(
+    ui: &mut Ui,
+    pal: &Pal,
+    left: f32,
+    top: f32,
+    content_w: f32,
+    title: &str,
+    meta: &str,
+    chips: &[HeaderChip],
+) -> Option<usize> {
+    let painter = ui.painter().clone();
+    let title_f = crate::theme::serif(24.0);
+    let title_y = top + 18.0;
+    draw_ellipsized(
+        &painter,
+        pos2(left, title_y),
+        Align2::LEFT_TOP,
+        title,
+        title_f,
+        pal.p_text(),
+        content_w,
+    );
+    painter.text(
+        pos2(left, title_y + 27.5 + 3.0),
+        Align2::LEFT_TOP,
+        meta,
+        hig::regular(12.0),
+        pal.p_text2(),
+    );
+    if chips.is_empty() {
+        return None;
+    }
+    let chip_f = hig::medium(11.0);
+    let mut widths: Vec<f32> = chips
+        .iter()
+        .map(|c| {
+            let label = match c {
+                HeaderChip::Filter(l, _) => l.as_str(),
+                HeaderChip::Search(l) => l,
+            };
+            8.0 + hig::text_width(&painter, label, chip_f.clone()) + 5.0 + 12.0 + 8.0
+        })
+        .collect();
+    let gap = 6.0_f32;
+    let mut total: f32 = widths.iter().sum::<f32>() + gap * (chips.len().saturating_sub(1)) as f32;
+    // 放不下时从右侧收窄（省略最后几枚）
+    while total > content_w && widths.len() > 1 {
+        let last = widths.pop().unwrap_or(0.0);
+        total -= last + gap;
+    }
+    let mut x = left + (content_w - total).max(0.0);
+    let y = top + VIEW_HEADER_H - 12.0 - 23.0;
+    let mut clicked = None;
+    for (i, chip) in chips.iter().take(widths.len()).enumerate() {
+        let w = widths[i];
+        let r = Rect::from_min_size(pos2(x, y), vec2(w, 23.0));
+        let label = match chip {
+            HeaderChip::Filter(l, _) => l.as_str(),
+            HeaderChip::Search(l) => l,
+        };
+        painter.rect_filled(r, 11.5, pal.p_track());
+        painter.rect_stroke(r, 11.5, Stroke::new(1.0, pal.p_line()), StrokeKind::Inside);
+        let label_right = r.right() - 8.0 - 12.0 - 5.0;
+        hig::text_clipped(
+            &painter,
+            Rect::from_min_max(pos2(r.left() + 8.0, r.top()), pos2(label_right + 2.0, r.bottom())),
+            pos2(r.left() + 8.0, r.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            chip_f.clone(),
+            pal.p_text(),
+        );
+        let xr = Rect::from_center_size(pos2(r.right() - 8.0 - 5.5, r.center().y), vec2(18.0, 23.0));
+        let resp = ui.interact(xr, egui::Id::new(("p8-chip-x", i)), Sense::click());
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            painter.circle_filled(xr.center(), 7.0, pal.p_hover());
+        }
+        icons::draw(
+            &painter,
+            Icon::Close,
+            Rect::from_center_size(xr.center(), vec2(8.0, 8.0)),
+            if resp.hovered() { pal.p_text() } else { pal.p_text3() },
+            1.6,
+        );
+        if resp.clicked() {
+            clicked = Some(i);
+        }
+        x += w + gap;
+    }
+    clicked
+}
+
 fn canvas(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) {
-    // 原型没有常驻滚动条：用「浮动、细、低对比」的 egui 滚动条近似 macOS 覆盖式滚动条。
     {
         let sp = &mut ui.style_mut().spacing.scroll;
         sp.floating = true;
-        sp.bar_width = 6.0;
-        sp.floating_width = 6.0;
+        sp.bar_width = 7.0;
+        sp.floating_width = 7.0;
         sp.bar_inner_margin = 2.0;
         sp.bar_outer_margin = 2.0;
         let vis = ui.visuals_mut();
         vis.extreme_bg_color = Color32::TRANSPARENT;
-        vis.widgets.inactive.bg_fill = pal.label_tertiary().gamma_multiply(0.8);
-        vis.widgets.hovered.bg_fill = pal.label_secondary();
-        vis.widgets.active.bg_fill = pal.label_secondary();
+        vis.widgets.inactive.bg_fill = pal.p_scrollbar();
+        vis.widgets.hovered.bg_fill = pal.p_scrollbar().gamma_multiply(1.4);
+        vis.widgets.active.bg_fill = pal.p_scrollbar().gamma_multiply(1.6);
     }
     let rect = ui.max_rect();
-    // m9：画布顶部一行——视图标题 + 张数（左），文件夹范围切换 / 静态范围说明（右）。
-    let body = canvas_top(app, ui, pal, rect);
+    let content_w = (rect.width() - 2.0 * CANVAS_PAD).max(80.0);
+    let title = app.view_header_title.clone();
+    let total = app.lib.total_in_db.max(app.lib.photos_total as u64);
+    let meta = format!(
+        "显示 {} 张 · 全库共 {} 张 · 点击选中 / Ctrl+点击多选 / 双击打开查看器",
+        app.lib.photos.len(),
+        thousands(total)
+    );
+    let chips_now = header_chips(app);
+
     if app.lib.photos.is_empty() {
+        let top = rect.top();
+        if let Some(i) = paint_view_header(ui, pal, rect.left() + CANVAS_PAD, top, content_w, &title, &meta, &chips_now) {
+            apply_header_chip_action(app, &chips_now, i);
+        }
+        let body = Rect::from_min_max(pos2(rect.left(), top + VIEW_HEADER_H), rect.max);
         empty_state(app, ui, pal, body);
         return;
     }
-    // 滚动区必须收在顶部条以下（body）：否则时间线分组头会画到标题条上叠字。
-    let mut body_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(body)
-            .layout(egui::Layout::top_down(egui::Align::Min)),
-    );
-    match app.lib.view_mode {
-        ViewMode::List => canvas_list(app, &mut body_ui, pal, ctx, body),
-        ViewMode::MasonryV => canvas_tiles(app, &mut body_ui, pal, ctx, body, true),
-        ViewMode::Grid => canvas_tiles(app, &mut body_ui, pal, ctx, body, false),
+    if app.lib.view_mode == ViewMode::List {
+        canvas_list(app, ui, pal, ctx, rect);
+        return;
+    }
+    let mode: u8 = match app.lib.view_mode {
+        ViewMode::Grid => 0,
+        ViewMode::MasonryV => 1,
+        ViewMode::List => 0,
+    };
+    let narrow = rect.width() < 920.0;
+    let cell_px = app.zoom.cell_px();
+    let frame_h: f32;
+    let cols: usize;
+    let col_w: f32;
+    let col_gap: f32;
+    if mode == 2 {
+        frame_h = cell_px * 0.85;
+        cols = 0;
+        col_w = frame_h;
+        col_gap = GRID_GAP;
+    } else if mode == 1 {
+        cols = if narrow { 3 } else { 4 };
+        col_gap = MASONRY_COL_GAP;
+        col_w = ((content_w - col_gap * (cols as f32 - 1.0)) / cols as f32).max(40.0);
+        frame_h = col_w * 0.75;
+    } else {
+        cols = (((content_w + GRID_GAP) / (cell_px + GRID_GAP)).floor() as usize).max(1);
+        col_gap = GRID_GAP;
+        col_w = ((content_w - col_gap * (cols as f32 - 1.0)) / cols as f32).max(40.0);
+        frame_h = col_w * 0.75;
+    }
+    if mode == 2 {
+        app.hig_layout.ensure_h(&app.lib.photos, cell_px, content_w, app.dims_revision);
+    } else {
+        app.hig_layout.ensure(
+            &app.lib.photos,
+            mode == 1,
+            cols,
+            col_w,
+            content_w,
+            frame_h,
+            app.dims_revision,
+        );
+    }
+    let total_h = app.hig_layout.total_h;
+
+    let mut scroll_off: Option<f32> = app.restore_scroll.take().map(|v| v + VIEW_HEADER_H);
+    if let Some(id) = app.pending_anchor.take() {
+        scroll_off = Some(
+            app.lib
+                .photos
+                .iter()
+                .position(|p| p.id == id)
+                .and_then(|idx| {
+                    app.hig_layout
+                        .y_of_index(idx, mode == 1, cols, frame_h)
+                })
+                .map(|y| (y + VIEW_HEADER_H - 80.0).max(0.0))
+                .unwrap_or(0.0),
+        );
+    }
+
+    let mut actions: Vec<CanvasAction> = Vec::new();
+    let mut need_dims: Vec<i64> = Vec::new();
+    let mut top_index: usize = 0;
+    let mut visible: usize = 0;
+    let scroll_y: f32;
+    {
+        let db_arc = app.lib.db.clone();
+        let db_guard = if app.cache.has_loader() {
+            None
+        } else {
+            Some(db_arc.lock().expect("db 锁"))
+        };
+        let db_opt = db_guard.as_deref();
+        let mut sa = egui::ScrollArea::vertical()
+            .id_salt(match mode { 2 => "hig-canvas-masonry-h", 1 => "hig-canvas-masonry", _ => "hig-canvas-grid" })
+            .auto_shrink([false, false])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded);
+        if let Some(off) = scroll_off {
+            sa = sa.vertical_scroll_offset(off);
+        }
+        let out = sa.show_viewport(ui, |ui, viewport| {
+            let origin = ui.max_rect().left_top();
+            let clip = ui.clip_rect();
+            let painter = ui.painter().clone();
+            let photos = &app.lib.photos;
+            let selection = &app.lib.selection;
+            let tray = &app.lib.tray;
+            let current = app.lib.current;
+            let groups = &app.hig_layout.groups;
+            let cache = &mut app.cache;
+            let service = &app.service;
+            let f_head = hig::semibold(13.0);
+            let f_count = hig::regular(11.0);
+
+            // 空白点击清空选择（含头部空白与网格空白）；先于头部 chip / 卡片交互注册
+            let bg = ui.interact(
+                Rect::from_min_size(
+                    pos2(origin.x, origin.y),
+                    vec2(content_w + 2.0 * CANVAS_PAD, VIEW_HEADER_H + total_h),
+                ),
+                egui::Id::new("hig-canvas-bg"),
+                Sense::click(),
+            );
+            if bg.clicked() {
+                actions.push(CanvasAction::ClearSelection);
+            }
+            // 视图头（随滚动移动）
+            if let Some(ci) = paint_view_header(
+                ui,
+                pal,
+                origin.x + CANVAS_PAD,
+                origin.y,
+                content_w,
+                &title,
+                &meta,
+                &chips_now,
+            ) {
+                actions.push(CanvasAction::HeaderChip(ci));
+            }
+
+            let mut first_seen = usize::MAX;
+            let mut draw_tile = |idx: usize, frame: Rect| {
+                first_seen = first_seen.min(idx);
+                visible += 1;
+                let p = &photos[idx];
+                let screen_thumb = frame.translate(origin.to_vec2() + vec2(0.0, VIEW_HEADER_H));
+                let is_sel = selection.contains(&p.id);
+                let id = egui::Id::new(("hig-tile-card", p.id));
+                let hit_rect = Rect::from_min_max(
+                    screen_thumb.min,
+                    pos2(screen_thumb.right(), screen_thumb.bottom() + TILE_META_H),
+                );
+                let resp = ui.interact(hit_rect, id, Sense::click());
+                let hovered = resp.hovered();
+                let is_cur = current == Some(idx);
+                let lift = if hovered && !is_sel { -2.0 } else { 0.0 };
+                let thumb = screen_thumb.translate(vec2(0.0, lift));
+                let card = hit_rect.translate(vec2(0.0, lift));
+                let r = 10.0_f32;
+                // 悬浮/选中阴影
+                if is_sel {
+                    painter.rect_filled(card.translate(vec2(0.0, 3.0)).expand(1.5), r + 2.0, Color32::from_rgba_unmultiplied(59, 125, 216, 42));
+                } else if hovered {
+                    painter.rect_filled(card.translate(vec2(0.0, 4.0)).expand(1.5), r + 2.0, Color32::from_black_alpha(if pal.dark { 70 } else { 24 }));
+                }
+                painter.rect_filled(card, r, pal.sb_card());
+                // 缩略图
+                painter.rect_filled(thumb, r, pal.p_track());
+                paint_thumb(&painter, pal, ctx, cache, service, db_opt, thumb, r, p, true);
+                // 卡片边框 / 选中环
+                if is_sel {
+                    painter.rect_stroke(card, r, Stroke::new(1.0, pal.sel_ring()), StrokeKind::Inside);
+                    painter.rect_stroke(card.expand(2.0), r + 2.0, Stroke::new(2.0, pal.sel_ring()), StrokeKind::Outside);
+                } else {
+                    painter.rect_stroke(
+                        card,
+                        r,
+                        Stroke::new(1.0, if is_cur { pal.p_text3() } else { pal.card_border() }),
+                        StrokeKind::Inside,
+                    );
+                }
+                // 左上选择圈（悬停或已选时显示）
+                if hovered || is_sel {
+                    let c = pos2(thumb.left() + 7.0 + 10.0, thumb.top() + 7.0 + 10.0);
+                    if is_sel {
+                        painter.circle_filled(c, 10.0, pal.sel_ring());
+                        icons::draw(&painter, Icon::Check, Rect::from_center_size(c, vec2(11.0, 11.0)), Color32::WHITE, 2.3);
+                    } else {
+                        painter.circle_filled(c, 10.0, Color32::from_rgba_unmultiplied(20, 21, 24, 88));
+                        painter.circle_stroke(c, 9.25, Stroke::new(1.5, Color32::from_rgba_unmultiplied(255, 255, 255, 224)));
+                    }
+                }
+                // 右上星标
+                if p.starred {
+                    let c = pos2(thumb.right() - 7.0 - 10.5, thumb.top() + 7.0 + 10.5);
+                    painter.circle_filled(c, 10.5, Color32::from_rgba_unmultiplied(20, 21, 24, 108));
+                    icons::draw_star(&painter, c, 5.2, rgb_color(0xff, 0xd2, 0x7d));
+                }
+                // RAW 角标
+                if format_label(p.format) == "RAW" {
+                    let f = hig::semibold(9.0);
+                    let tw = hig::text_width(&painter, "RAW", f.clone());
+                    let br = Rect::from_min_size(
+                        pos2(thumb.left() + 7.0, thumb.bottom() - 7.0 - 15.0),
+                        vec2(tw + 10.0, 15.0),
+                    );
+                    painter.rect_filled(br, 4.0, Color32::from_rgba_unmultiplied(20, 21, 24, 142));
+                    painter.text(br.center(), Align2::CENTER_CENTER, "RAW", f, Color32::from_rgba_unmultiplied(255, 255, 255, 236));
+                }
+                // 托盘角标
+                if tray.contains(&p.id) {
+                    let tr = Rect::from_min_size(pos2(thumb.right() - 7.0 - 18.0, thumb.bottom() - 7.0 - 18.0), vec2(18.0, 18.0));
+                    painter.rect_filled(tr, 5.0, Color32::from_rgba_unmultiplied(20, 21, 24, 133));
+                    icons::draw(&painter, Icon::Tray, Rect::from_center_size(tr.center(), vec2(11.0, 11.0)), Color32::WHITE, 1.7);
+                }
+                // 文件名 + 日期 / RAW
+                let foot = Rect::from_min_max(pos2(card.left(), card.bottom() - TILE_META_H), card.max);
+                painter.rect_filled(foot, 0.0, pal.sb_card());
+                // 圆角底边
+                painter.rect_filled(Rect::from_min_max(pos2(foot.left(), foot.bottom() - 10.0), foot.max), 0.0, pal.sb_card());
+                painter.line_segment(
+                    [pos2(foot.left(), foot.top()), pos2(foot.right(), foot.top())],
+                    Stroke::new(1.0, pal.card_border()),
+                );
+                let dim = if format_label(p.format) == "RAW" {
+                    "RAW".to_string()
+                } else if p.eff_taken_at > 0 {
+                    let d = date_short(p.eff_taken_at);
+                    if d.len() >= 10 { d[5..10].to_string() } else { d }
+                } else {
+                    "—".to_string()
+                };
+                let f_dim = hig::regular(9.8);
+                let dw = hig::text_width(&painter, &dim, f_dim.clone());
+                let f_name = hig::regular(11.0);
+                let cy = foot.center().y;
+                let clip_name = Rect::from_min_max(pos2(foot.left() + 8.0, foot.top()), pos2(foot.right() - 8.0 - dw - 6.0, foot.bottom()));
+                hig::text_clipped(&painter, clip_name, pos2(foot.left() + 8.0, cy), Align2::LEFT_CENTER, &p.name, f_name, pal.p_text2());
+                painter.text(pos2(foot.right() - 8.0, cy), Align2::RIGHT_CENTER, &dim, f_dim, pal.p_text3());
+                // 交互
+                if hovered {
+                    ctx.set_cursor_icon(CursorIcon::PointingHand);
+                }
+                if resp.double_clicked() {
+                    actions.push(CanvasAction::Open(idx));
+                } else if resp.clicked() {
+                    let (add, range) = ctx.input(|i| (i.modifiers.command || i.modifiers.ctrl, i.modifiers.shift));
+                    actions.push(CanvasAction::Select { index: idx, additive: add, range });
+                }
+                if resp.secondary_clicked() {
+                    actions.push(CanvasAction::Context {
+                        index: idx,
+                        pos: resp.interact_pointer_pos().unwrap_or(hit_rect.center()),
+                    });
+                }
+                if p.width.is_none() || p.height.is_none() {
+                    need_dims.push(p.id);
+                }
+            };
+
+            let head_offset = VIEW_HEADER_H;
+            let g_start = groups.partition_point(|g| head_offset + g.bottom_y + 20.0 < viewport.top());
+            for g in &groups[g_start..] {
+                if head_offset + g.head_y - 20.0 > viewport.bottom() {
+                    break;
+                }
+                // 日期组头（不 sticky 的原位置；sticky 覆盖在末尾统一画）
+                let head_top = origin.y + head_offset + g.head_y;
+                let head_content_top = head_offset + g.head_y;
+                if head_content_top + MONTH_HEAD_H >= viewport.top() - 30.0
+                    && head_content_top <= viewport.bottom() + 30.0
+                {
+                    let hx = origin.x + CANVAS_PAD;
+                    painter.text(
+                        pos2(hx, head_top + 8.0),
+                        Align2::LEFT_TOP,
+                        &g.title,
+                        f_head.clone(),
+                        pal.p_text(),
+                    );
+                    painter.text(
+                        pos2(origin.x + CANVAS_PAD + content_w, head_top + 8.0 + 17.0),
+                        Align2::RIGHT_BOTTOM,
+                        &g.count_label,
+                        f_count.clone(),
+                        pal.p_text3(),
+                    );
+                    painter.line_segment(
+                        [pos2(hx, head_top + 34.0), pos2(hx + content_w, head_top + 34.0)],
+                        Stroke::new(1.0, pal.p_line()),
+                    );
+                }
+                if mode == 1 || mode == 2 {
+                    for col in &g.masonry_cols {
+                        let k_start = col.partition_point(|t| {
+                            head_offset + t.frame.bottom() + TILE_META_H + 8.0 < viewport.top()
+                        });
+                        for lay in &col[k_start..] {
+                            if head_offset + lay.frame.top() - 8.0 > viewport.bottom() {
+                                break;
+                            }
+                            draw_tile(lay.idx, lay.frame);
+                        }
+                    }
+                } else {
+                    let row_stride = frame_h + TILE_META_H + GRID_GAP;
+                    let total_rows = g.end.saturating_sub(g.start).div_ceil(cols);
+                    let r_first = ((viewport.top() - head_offset - 8.0 - g.body_y) / row_stride).floor().max(0.0) as usize;
+                    let r_last = ((viewport.bottom() - head_offset + 8.0 - g.body_y) / row_stride).ceil().max(0.0) as usize;
+                    let r_end = (r_last + 1).min(total_rows);
+                    for row in r_first..r_end {
+                        let fy = g.body_y + row as f32 * row_stride;
+                        if head_offset + fy + frame_h + TILE_META_H + 8.0 < viewport.top() {
+                            continue;
+                        }
+                        if head_offset + fy - 8.0 > viewport.bottom() {
+                            break;
+                        }
+                        for c in 0..cols {
+                            let i = g.start + row * cols + c;
+                            if i >= g.end {
+                                break;
+                            }
+                            let fx = CANVAS_PAD + c as f32 * (col_w + GRID_GAP);
+                            draw_tile(i, Rect::from_min_size(pos2(fx, fy), vec2(col_w, frame_h)));
+                        }
+                    }
+                }
+            }
+            if first_seen != usize::MAX {
+                top_index = first_seen;
+            }
+            // 吸顶日期头（滚过原组头后覆盖在滚动视口顶部）
+            if viewport.top() > head_offset + MONTH_HEAD_H {
+                let active_g = groups.iter().find(|g| {
+                    let top_c = head_offset + g.head_y;
+                    let body_c = head_offset + g.body_y;
+                    let bottom_c = head_offset + g.bottom_y;
+                    viewport.top() > top_c + MONTH_HEAD_H - 8.0
+                        && viewport.top() >= body_c
+                        && viewport.top() < bottom_c
+                });
+                if let Some(g) = active_g {
+                    let sy = clip.top();
+                    let sx = origin.x + CANVAS_PAD;
+                    let sticky = Rect::from_min_size(pos2(sx, sy), vec2(content_w, 34.0));
+                    let sp = ui.painter().with_clip_rect(clip);
+                    sp.rect_filled(sticky, 0.0, pal.sticky_bg());
+                    sp.text(pos2(sx, sy + 8.0), Align2::LEFT_TOP, &g.title, f_head.clone(), pal.p_text());
+                    sp.text(
+                        pos2(sx + content_w, sy + 8.0 + 17.0),
+                        Align2::RIGHT_BOTTOM,
+                        &g.count_label,
+                        f_count.clone(),
+                        pal.p_text3(),
+                    );
+                    sp.line_segment(
+                        [pos2(sx, sy + 34.0), pos2(sx + content_w, sy + 34.0)],
+                        Stroke::new(1.0, pal.p_line()),
+                    );
+                }
+            }
+            ui.allocate_space(vec2(content_w + 2.0 * CANVAS_PAD, VIEW_HEADER_H + total_h));
+        });
+        scroll_y = out.state.offset().y;
+    }
+
+    // ---- 滚动状态 / 预算 ----
+    if let Some(p) = app.lib.photos.get(top_index) {
+        app.anchor_id = Some(p.id);
+    }
+    app.viewport_top_index = top_index;
+    if (scroll_y - app.last_scroll_y).abs() > 0.5 {
+        app.scroll_dir_down = scroll_y > app.last_scroll_y;
+        app.last_scroll_y = scroll_y;
+        app.lib.prefs.grid_scroll = scroll_y;
+        app.lib.mark_prefs_dirty();
+    }
+    app.dims.request_visible(&need_dims);
+    note_budget(app, top_index, visible);
+    {
+        let prefetch = build_directional_prefetch(&app.lib.photos, top_index, visible, app.scroll_dir_down);
+        app.cache.submit_wanted(&prefetch);
+    }
+    let _ = app.cache.flush_evictions();
+
+    // ---- 交互 ----
+    for a in actions {
+        match a {
+            CanvasAction::Select { index, additive, range } => {
+                app.lib.click_select(index, additive, range);
+            }
+            CanvasAction::Open(i) => app.open_viewer(i),
+            CanvasAction::Context { index, pos } => {
+                app.lib.click_select(index, false, false);
+                app.folder_ctx = None;
+                app.photo_ctx = Some((index, pos));
+                app.photo_ctx_frame = ctx.cumulative_frame_nr();
+            }
+            CanvasAction::ClearSelection => app.lib.select_none(),
+            CanvasAction::HeaderChip(i) => {
+                let chips_now = header_chips(app);
+                apply_header_chip_action(app, &chips_now, i);
+            }
+        }
     }
 }
 
-/// m9 画布顶部条高度（含原型 canvas padding-top 16 + 标题 24 + 底部间距 16）。
-const CANVAS_TOP_H: f32 = 56.0;
-
-/// m9 画布顶部：标题（19/650）+ 张数；右侧是「仅本文件夹 / 含子文件夹」切换，
-/// 没有子目录（或非文件夹视图）时显示一条静态范围说明（F21）。
-/// 返回标题栏以下可用于滚动内容的矩形。
-fn canvas_top(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, rect: Rect) -> Rect {
-    let painter = ui.painter().clone();
-    let left = rect.left() + CANVAS_PAD;
-    let right = rect.right() - CANVAS_PAD;
-    let cy = rect.top() + 16.0 + 12.0;
-
-    // ---------- 右：范围切换 / 静态范围说明 ----------
-    let mut new_recurse: Option<bool> = None;
-    let mut scope_left = right;
-    let folder_scope = app.view_is_folder && !app.view_folder_offline;
-    if folder_scope && app.view_scope_subtree > app.view_scope_direct {
-        let items = [
-            ("仅本文件夹", app.view_scope_direct),
-            ("含子文件夹", app.view_scope_subtree),
-        ];
-        let f_lab = hig::medium(11.5);
-        let f_num = hig::semibold(11.5);
-        let mut widths = [0.0_f32; 2];
-        for (i, (lab, n)) in items.iter().enumerate() {
-            let num = thousands(*n as u64);
-            widths[i] = 10.0
-                + hig::text_width(&painter, lab, f_lab.clone())
-                + 4.0
-                + hig::text_width(&painter, &num, f_num.clone())
-                + 10.0;
+fn apply_header_chip_action(app: &mut OpenPicasaApp, chips: &[HeaderChip], i: usize) {
+    let Some(chip) = chips.get(i) else { return; };
+    match chip {
+        HeaderChip::Search(_) => {
+            app.search_buf.clear();
+            let _ = app.lib.set_search(String::new());
+            app.restore_scroll = Some(0.0);
         }
-        let inner_w = widths[0] + 2.0 + widths[1];
-        let cont = Rect::from_min_size(
-            pos2(right - inner_w - 4.0, cy - 15.0),
-            vec2(inner_w + 4.0, 30.0),
-        );
-        painter.rect_filled(cont, 10.0, pal.fill());
-        scope_left = cont.left();
-        let mut ix = cont.left() + 2.0;
-        for (i, (lab, n)) in items.iter().enumerate() {
-            let r = Rect::from_min_size(pos2(ix, cy - 13.0), vec2(widths[i], 26.0));
-            let active = if i == 0 { !app.lib.recurse } else { app.lib.recurse };
-            let resp = ui.interact(r, egui::Id::new(("hig-scope", i)), Sense::click());
-            if resp.hovered() {
-                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        HeaderChip::Filter(_, kind) => {
+            if let Some(mut f) = app.lib.filter.clone() {
+                remove_chip(&mut f, kind);
+                let next = f.is_active().then_some(f);
+                if let Err(e) = app.lib.set_filter(next) {
+                    tracing::warn!(error = %e, "移除筛选条件失败");
+                }
+                app.restore_scroll = Some(0.0);
             }
-            if active {
-                painter.rect_filled(r, 8.0, pal.seg_active_m9());
-            }
-            let num = thousands(*n as u64);
-            let nw = hig::text_width(&painter, &num, f_num.clone());
-            let tx = r.center().x
-                - (hig::text_width(&painter, lab, f_lab.clone()) + 4.0 + nw) * 0.5;
-            let fg = if active { pal.label() } else { pal.text2() };
-            painter.text(
-                pos2(tx, cy),
-                Align2::LEFT_CENTER,
-                *lab,
-                f_lab.clone(),
-                fg,
-            );
-            painter.text(
-                pos2(tx + hig::text_width(&painter, lab, f_lab.clone()) + 4.0, cy),
-                Align2::LEFT_CENTER,
-                num,
-                f_num.clone(),
-                fg,
-            );
-            if resp.clicked() && !active {
-                new_recurse = Some(i == 1);
-            }
-            ix += widths[i] + 2.0;
-        }
-    } else {
-        let text = if !app.view_is_folder {
-            format!(
-                "全部关注文件夹 · {} 张",
-                thousands(app.lib.total_in_db)
-            )
-        } else if app.view_folder_offline {
-            "离线 · 未建立索引".to_string()
-        } else {
-            format!(
-                "仅本文件夹 · {} 张（无子文件夹）",
-                thousands(app.view_scope_direct as u64)
-            )
-        };
-        let tw = hig::text_width(&painter, &text, hig::regular(11.5));
-        let pill = Rect::from_min_size(pos2(right - tw - 20.0, cy - 14.0), vec2(tw + 20.0, 28.0));
-        painter.rect_filled(pill, 14.0, pal.fill());
-        painter.text(
-            pill.center(),
-            Align2::CENTER_CENTER,
-            &text,
-            hig::regular(11.5),
-            pal.text2(),
-        );
-        scope_left = pill.left();
-    }
-
-    // ---------- 左：标题 + 张数 ----------
-    let title = app.view_header_title.clone();
-    let count_txt = format!(
-        "{} 张照片",
-        thousands(app.lib.photos_total.max(app.lib.photos.len()) as u64)
-    );
-    // 「标签：X · N 张」「本次导入 · N 张」标题自带张数，不再重复。
-    let show_count = !(title.contains(" · ") && title.ends_with("张"));
-    let count_w = if show_count {
-        hig::text_width(&painter, &count_txt, hig::regular(12.0)) + 10.0
-    } else {
-        0.0
-    };
-    let avail = (scope_left - 14.0 - count_w - left).max(40.0);
-    let f_title = hig::semibold(19.0);
-    let title_w = hig::text_width(&painter, &title, f_title.clone());
-    draw_ellipsized(
-        &painter,
-        pos2(left, cy),
-        Align2::LEFT_CENTER,
-        &title,
-        f_title,
-        pal.label(),
-        avail,
-    );
-    if show_count {
-        let shown = title_w.min(avail);
-        painter.text(
-            pos2(left + shown + 10.0, cy + 1.0),
-            Align2::LEFT_CENTER,
-            &count_txt,
-            hig::regular(12.0),
-            pal.text3(),
-        );
-    }
-
-    if let Some(next) = new_recurse {
-        if next != app.lib.recurse {
-            app.toggle_recurse();
         }
     }
-
-    Rect::from_min_max(pos2(rect.left(), rect.top() + CANVAS_TOP_H), rect.max)
 }
 
 fn empty_state(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, rect: Rect) {
@@ -2413,404 +3656,6 @@ fn paint_thumb(
 }
 
 #[allow(unused_assignments)]
-fn canvas_tiles(
-    app: &mut OpenPicasaApp,
-    ui: &mut Ui,
-    pal: &Pal,
-    ctx: &egui::Context,
-    rect: Rect,
-    masonry: bool,
-) {
-    let narrow = rect.width() < 920.0;
-    let content_w = (rect.width() - 2.0 * CANVAS_PAD).max(80.0);
-    let cell_px = app.zoom.cell_px();
-    let cols = if masonry {
-        if narrow { 3usize } else { 4usize }
-    } else {
-        (((content_w + GRID_GAP) / (cell_px + GRID_GAP)).floor() as usize).max(1)
-    };
-    let col_gap = if masonry { MASONRY_COL_GAP } else { GRID_GAP };
-    let col_w = ((content_w - col_gap * (cols as f32 - 1.0)) / cols as f32).max(40.0);
-    let frame_h = col_w * 0.75;
-
-    // ---- 缓存布局（稳态 O(1) 复用，分页 O(新增量) 增量追加） ----
-    app.hig_layout.ensure(
-        &app.lib.photos,
-        masonry,
-        cols,
-        col_w,
-        content_w,
-        frame_h,
-        app.dims_revision,
-    );
-    let total_h = app.hig_layout.total_h;
-
-    // ---- 滚动偏移恢复 / 锚定 ----
-    let mut scroll_off: Option<f32> = app.restore_scroll.take();
-    if let Some(id) = app.pending_anchor.take() {
-        scroll_off = Some(
-            app.lib
-                .photos
-                .iter()
-                .position(|p| p.id == id)
-                .and_then(|idx| app.hig_layout.y_of_index(idx, masonry, cols, frame_h))
-                .map(|y| (y - 70.0).max(0.0))
-                .unwrap_or(0.0),
-        );
-    }
-
-    let mut actions: Vec<CanvasAction> = Vec::new();
-    let mut need_dims: Vec<i64> = Vec::new();
-    let mut top_index: usize = 0;
-    let mut visible: usize = 0;
-    let scroll_y: f32;
-    {
-        let db_arc = app.lib.db.clone();
-        let db_guard = if app.cache.has_loader() {
-            None
-        } else {
-            Some(db_arc.lock().expect("db 锁"))
-        };
-        let db_opt = db_guard.as_deref();
-        let mut sa = egui::ScrollArea::vertical()
-            .id_salt(if masonry { "hig-canvas-masonry" } else { "hig-canvas-grid" })
-            .auto_shrink([false, false])
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded);
-        if let Some(off) = scroll_off {
-            sa = sa.vertical_scroll_offset(off);
-        }
-        let out = sa.show_viewport(ui, |ui, viewport| {
-            let origin = ui.max_rect().left_top();
-            let painter = ui.painter().clone();
-            let photos = &app.lib.photos;
-            let selection = &app.lib.selection;
-            let current = app.lib.current;
-            let groups = &app.hig_layout.groups;
-            let cache = &mut app.cache;
-            let service = &app.service;
-            let f_head = hig::semibold(15.0);
-            let f_count = hig::regular(12.0);
-            let f_name = hig::medium(12.0);
-            let f_sub = hig::regular(10.5);
-
-            // 背景点击 → 清空选择
-            let bg = ui.interact(
-                Rect::from_min_size(origin, vec2(content_w + 2.0 * CANVAS_PAD, total_h)),
-                egui::Id::new("hig-canvas-bg"),
-                Sense::click(),
-            );
-            if bg.clicked() {
-                actions.push(CanvasAction::ClearSelection);
-            }
-
-            let mut first_seen = usize::MAX;
-            let mut draw_tile = |idx: usize, frame: Rect| {
-                first_seen = first_seen.min(idx);
-                visible += 1;
-                let p = &photos[idx];
-                let screen_frame = frame.translate(origin.to_vec2());
-                let tile_rect = Rect::from_min_max(
-                    screen_frame.min,
-                    pos2(screen_frame.max.x, screen_frame.max.y + TILE_META_H),
-                );
-                let id = egui::Id::new(("hig-tile", p.id));
-                let resp = ui.interact(tile_rect, id, Sense::click());
-                let hovered = resp.hovered();
-                let is_sel = selection.contains(&p.id);
-                let is_cur = current == Some(idx);
-
-                // 帧背景 + 圆角缩略图
-                let r = 10.0;
-                painter.rect_filled(screen_frame, r, pal.bg_secondary());
-                paint_thumb(
-                    &painter,
-                    pal,
-                    ctx,
-                    cache,
-                    service,
-                    db_opt,
-                    screen_frame,
-                    r,
-                    p,
-                    true,
-                );
-
-                // 描边 / 选中环 / 键盘游标环
-                painter.rect_stroke(
-                    screen_frame,
-                    r,
-                    Stroke::new(0.5, pal.separator()),
-                    StrokeKind::Inside,
-                );
-                if is_sel {
-                    painter.rect_stroke(
-                        screen_frame.expand(3.0),
-                        r + 3.0,
-                        Stroke::new(2.0, pal.blue()),
-                        StrokeKind::Middle,
-                    );
-                    painter.rect_stroke(
-                        screen_frame.expand(1.0),
-                        r + 1.0,
-                        Stroke::new(2.0, pal.bg_primary()),
-                        StrokeKind::Middle,
-                    );
-                } else if is_cur {
-                    painter.rect_stroke(
-                        screen_frame.expand(1.75),
-                        r + 1.75,
-                        Stroke::new(3.5, pal.label_tertiary()),
-                        StrokeKind::Middle,
-                    );
-                    painter.rect_stroke(
-                        screen_frame.expand(1.0),
-                        r + 1.0,
-                        Stroke::new(2.0, pal.bg_primary()),
-                        StrokeKind::Middle,
-                    );
-                }
-
-                // 左上角选择圆点
-                if hovered || is_sel {
-                    let c = pos2(screen_frame.left() + 17.0, screen_frame.top() + 17.0);
-                    if is_sel {
-                        painter.circle_filled(c, 10.0, pal.blue());
-                        painter.circle_stroke(c, 10.0, Stroke::new(1.5, pal.blue()));
-                        icons::draw(
-                            &painter,
-                            Icon::Check,
-                            Rect::from_center_size(c, vec2(11.0, 11.0)),
-                            Color32::WHITE,
-                            2.4,
-                        );
-                    } else {
-                        painter.circle_filled(
-                            c,
-                            10.0,
-                            Color32::from_rgba_unmultiplied(0, 0, 0, 92),
-                        );
-                        painter.circle_stroke(
-                            c,
-                            9.25,
-                            Stroke::new(1.5, Color32::from_rgba_unmultiplied(255, 255, 255, 230)),
-                        );
-                    }
-                }
-
-                // 右上角徽标：旗标（左）→ 收藏（右）
-                let mut bx = screen_frame.right() - 7.0;
-                let pill_bg = Color32::from_rgba_unmultiplied(0, 0, 0, 122);
-                if p.starred {
-                    let w = 21.0_f32;
-                    let pr = Rect::from_min_size(pos2(bx - w, screen_frame.top() + 7.0), vec2(w, 20.0));
-                    painter.rect_filled(pr, 10.0, pill_bg);
-                    icons::draw(
-                        &painter,
-                        Icon::Heart,
-                        Rect::from_center_size(pr.center(), vec2(11.0, 11.0)),
-                        pal.orange(),
-                        1.6,
-                    );
-                    bx -= w + 4.0;
-                }
-                if p.flag {
-                    let w = 21.0_f32;
-                    let pr = Rect::from_min_size(pos2(bx - w, screen_frame.top() + 7.0), vec2(w, 20.0));
-                    painter.rect_filled(pr, 10.0, pill_bg);
-                    icons::draw(
-                        &painter,
-                        Icon::Flag,
-                        Rect::from_center_size(pr.center(), vec2(11.0, 11.0)),
-                        pal.red(),
-                        1.6,
-                    );
-                }
-
-                // 元信息：单遍省略排版（零前缀分配）
-                let meta_top = screen_frame.bottom() + 6.0;
-                let nx = screen_frame.left() + 2.0;
-                let name_w = (screen_frame.width() - 4.0).max(20.0);
-                draw_ellipsized(
-                    &painter,
-                    pos2(nx, meta_top),
-                    Align2::LEFT_TOP,
-                    &p.name,
-                    f_name.clone(),
-                    pal.label(),
-                    name_w,
-                );
-                let sub_y = meta_top + 15.5;
-                let sub = format!("{} · {}", format_label(p.format), list::human_size(p.size_bytes));
-                let rating = p.rating.clamp(0, 5) as usize;
-                let rating_w = if rating > 0 {
-                    rating as f32 * 11.0 + 4.0
-                } else {
-                    0.0
-                };
-                draw_ellipsized(
-                    &painter,
-                    pos2(nx, sub_y),
-                    Align2::LEFT_TOP,
-                    &sub,
-                    f_sub.clone(),
-                    pal.text3(),
-                    (name_w - rating_w).max(16.0),
-                );
-                for k in 0..rating {
-                    let c = pos2(
-                        screen_frame.right() - 5.0 - (rating - 1 - k) as f32 * 11.0,
-                        sub_y + 7.0,
-                    );
-                    icons::draw_star(&painter, c, 4.5, pal.orange());
-                }
-
-                if hovered {
-                    ctx.set_cursor_icon(CursorIcon::PointingHand);
-                }
-                if resp.double_clicked() {
-                    actions.push(CanvasAction::Open(idx));
-                } else if resp.clicked() {
-                    let (add, range) =
-                        ctx.input(|i| (i.modifiers.command || i.modifiers.ctrl, i.modifiers.shift));
-                    actions.push(CanvasAction::Select {
-                        index: idx,
-                        additive: add,
-                        range,
-                    });
-                }
-                if resp.secondary_clicked() {
-                    actions.push(CanvasAction::Context {
-                        index: idx,
-                        pos: resp.interact_pointer_pos().unwrap_or(tile_rect.center()),
-                    });
-                }
-                if p.width.is_none() || p.height.is_none() {
-                    need_dims.push(p.id);
-                }
-            };
-
-            // O(log N) 二分定位视口内的分组（0 基内容坐标直接与 viewport 比较）
-            let g_start = groups.partition_point(|g| g.bottom_y + 20.0 < viewport.top());
-            for g in &groups[g_start..] {
-                if g.head_y - 20.0 > viewport.bottom() {
-                    break;
-                }
-                // 月份头
-                let head_top = origin.y + g.head_y;
-                if g.head_y + MONTH_HEAD_H >= viewport.top() - 20.0
-                    && g.head_y <= viewport.bottom() + 20.0
-                {
-                    let hx = origin.x + CANVAS_PAD;
-                    let tw = hig::text_width(&painter, &g.title, f_head.clone());
-                    painter.text(
-                        pos2(hx, head_top + 14.0),
-                        Align2::LEFT_TOP,
-                        &g.title,
-                        f_head.clone(),
-                        pal.label(),
-                    );
-                    painter.text(
-                        pos2(hx + tw + 8.0, head_top + 14.0 + 18.0),
-                        Align2::LEFT_BOTTOM,
-                        &g.count_label,
-                        f_count.clone(),
-                        pal.text3(),
-                    );
-                }
-
-                if masonry {
-                    for col in &g.masonry_cols {
-                        let k_start = col
-                            .partition_point(|t| t.frame.bottom() + TILE_META_H + 6.0 < viewport.top());
-                        for lay in &col[k_start..] {
-                            if lay.frame.top() - 6.0 > viewport.bottom() {
-                                break;
-                            }
-                            draw_tile(lay.idx, lay.frame);
-                        }
-                    }
-                } else {
-                    let row_stride = frame_h + TILE_META_H + GRID_GAP;
-                    let total_rows = g.end.saturating_sub(g.start).div_ceil(cols);
-                    let r_first = ((viewport.top() - 6.0 - g.body_y) / row_stride)
-                        .floor()
-                        .max(0.0) as usize;
-                    let r_last = ((viewport.bottom() + 6.0 - g.body_y) / row_stride)
-                        .ceil()
-                        .max(0.0) as usize;
-                    let r_end = (r_last + 1).min(total_rows);
-                    for r in r_first..r_end {
-                        let fy = g.body_y + r as f32 * row_stride;
-                        if fy + frame_h + TILE_META_H + 6.0 < viewport.top() {
-                            continue;
-                        }
-                        if fy - 6.0 > viewport.bottom() {
-                            break;
-                        }
-                        for c in 0..cols {
-                            let i = g.start + r * cols + c;
-                            if i >= g.end {
-                                break;
-                            }
-                            let fx = CANVAS_PAD + c as f32 * (col_w + GRID_GAP);
-                            draw_tile(i, Rect::from_min_size(pos2(fx, fy), vec2(col_w, frame_h)));
-                        }
-                    }
-                }
-            }
-            if first_seen != usize::MAX {
-                top_index = first_seen;
-            }
-            // ScrollArea 的内容尺寸取自闭包里分配出的矩形。只画不分配的话内容高度
-            // 恒为 0，滚轮和滚动条都动不了（列表画布里有同一行 allocate_space）。
-            ui.allocate_space(vec2(content_w + 2.0 * CANVAS_PAD, total_h));
-        });
-        scroll_y = out.state.offset().y;
-    }
-
-    // ---- 滚动状态 / 预算 ----
-    if let Some(p) = app.lib.photos.get(top_index) {
-        app.anchor_id = Some(p.id);
-    }
-    app.viewport_top_index = top_index;
-    if (scroll_y - app.last_scroll_y).abs() > 0.5 {
-        app.scroll_dir_down = scroll_y > app.last_scroll_y;
-        app.last_scroll_y = scroll_y;
-        app.last_scroll_at = Some(Instant::now());
-        app.lib.prefs.grid_scroll = scroll_y;
-        app.lib.mark_prefs_dirty();
-    }
-    app.dims.request_visible(&need_dims);
-    note_budget(app, top_index, visible);
-    {
-        let prefetch =
-            build_directional_prefetch(&app.lib.photos, top_index, visible, app.scroll_dir_down);
-        app.cache.submit_wanted(&prefetch);
-    }
-    let _ = app.cache.flush_evictions();
-
-    // ---- 交互 ----
-    for a in actions {
-        match a {
-            CanvasAction::Select { index, additive, range } => {
-                app.lib.click_select(index, additive, range);
-            }
-            CanvasAction::Open(i) => app.open_viewer(i),
-            CanvasAction::Context { index, pos } => {
-                app.lib.click_select(index, false, false);
-                app.folder_ctx = None;
-                app.photo_ctx = Some((index, pos));
-                app.photo_ctx_frame = ctx.cumulative_frame_nr();
-            }
-            CanvasAction::ClearSelection => app.lib.select_none(),
-        }
-    }
-}
-
-// =====================================================================
-// 列表视图
-// =====================================================================
-
 pub(crate) fn date_short(ts: i64) -> String {
     use chrono::TimeZone;
     match chrono::Local.timestamp_opt(ts, 0).single() {
@@ -3140,6 +3985,10 @@ fn canvas_list(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Cont
                 app.photo_ctx_frame = ctx.cumulative_frame_nr();
             }
             CanvasAction::ClearSelection => app.lib.select_none(),
+            CanvasAction::HeaderChip(i) => {
+                let chips_now = header_chips(app);
+                apply_header_chip_action(app, &chips_now, i);
+            },
         }
     }
 }
@@ -3634,214 +4483,91 @@ fn inspector(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Contex
 fn status_bar(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) {
     let rect = ui.max_rect();
     let painter = ui.painter().clone();
-    hline(&painter, rect.left(), rect.right(), rect.top() + 0.5, pal);
-    let cy = rect.center().y;
-
-    // ---------- 右侧：缩略图滑块 / 列表密度 ----------
-    let mut rx = rect.right() - 16.0;
-    if app.lib.view_mode == ViewMode::List {
-        let items = [(None, "标准"), (None, "紧凑")];
-        let sw = hig::segmented_width(&painter, &items, 11.0);
-        let srect = Rect::from_min_size(pos2(rx - sw, cy - 14.0), vec2(sw, 28.0));
-        let sel = match app.lib.prefs.list_density {
-            ListDensity::Std => 0,
-            ListDensity::Compact => 1,
-        };
-        if let Some(i) = hig::segmented(ui, pal, srect, &items, Some(sel), 11.0) {
-            let d = if i == 0 { ListDensity::Std } else { ListDensity::Compact };
-            if app.lib.prefs.list_density != d {
-                app.lib.set_list_density(d);
-                app.lib.mark_prefs_dirty();
-                app.restore_scroll = Some(0.0);
-                ctx.request_repaint();
-            }
-        }
-        rx = srect.left();
-        let _ = rx;
-    } else {
-        // 30px 读数
-        let cell = app.zoom.cell_px();
-        let read = format!("{cell:.0}");
-        painter.text(
-            pos2(rx, cy),
-            Align2::RIGHT_CENTER,
-            &read,
-            hig::regular(11.5),
-            pal.label_secondary(),
-        );
-        let track = Rect::from_min_size(pos2(rx - 36.0 - 112.0, cy - 1.5), vec2(112.0, 3.0));
-        // label「缩略图」在轨道左侧 8px
-        let lab = "缩略图";
-        let lw = hig::text_width(&painter, lab, hig::regular(11.5));
-        painter.text(
-            pos2(track.left() - 8.0, cy),
-            Align2::RIGHT_CENTER,
-            lab,
-            hig::regular(11.5),
-            pal.text2(),
-        );
-        // 轨道
-        painter.rect_filled(track, 1.5, pal.fill_secondary());
-        let t = ((cell - MIN_CELL) / (MAX_CELL - MIN_CELL)).clamp(0.0, 1.0);
-        let tc = pos2(track.left() + t * track.width(), cy);
-        // 拖动手势
-        let hit = Rect::from_min_size(
-            pos2(track.left() - 8.0, cy - 14.0),
-            vec2(track.width() + 16.0, 28.0),
-        );
-        let resp = ui.interact(hit, egui::Id::new("hig-zoom-slider"), Sense::click_and_drag());
-        if resp.hovered() || resp.dragged() {
-            ctx.set_cursor_icon(CursorIcon::PointingHand);
-        }
-        if resp.clicked() || resp.dragged() {
-            if let Some(pos) = resp.interact_pointer_pos() {
-                let tt = ((pos.x - track.left()) / track.width()).clamp(0.0, 1.0);
-                let mut px = MIN_CELL + tt * (MAX_CELL - MIN_CELL);
-                px = (px / CELL_STEP).round() * CELL_STEP;
-                px = px.clamp(MIN_CELL, MAX_CELL);
-                app.zoom.set_cell_px(px, Instant::now());
-                ctx.request_repaint();
-            }
-        }
-        if resp.drag_stopped() || resp.clicked() {
-            app.persist_zoom();
-        }
-        // 缩略图滑块拇指（白圆 + 轻影）
-        painter.circle_filled(tc + vec2(0.0, 1.0), 7.5, Color32::from_black_alpha(30));
-        painter.circle_filled(tc, 6.5, Color32::WHITE);
-        painter.circle_stroke(tc, 6.5, Stroke::new(0.5, Color32::from_black_alpha(24)));
-        rx = track.left() - 8.0 - lw;
-        let _ = rx;
-    }
-
-    // ---------- 左侧：运行中（可点击直达索引管理）/ 校验 / 导入 / 照片计数 ----------
-    let snap = app.progress.snapshot().clone();
-    let running = snap.tasks.iter().any(|t| t.state.is_running());
-    let mut x = rect.left() + 16.0;
-    let io_active = matches!(
-        app.index_mgr.io.state,
-        crate::index_mgr::IoState::Preparing | crate::index_mgr::IoState::Running
+    painter.line_segment(
+        [pos2(rect.left(), rect.top() + 0.5), pos2(rect.right(), rect.top() + 0.5)],
+        Stroke::new(1.0, pal.status_border()),
     );
-    if running {
-        let bw = hig::badge_width(&painter, "索引中", true);
-        let done = snap.processed_running();
-        let elapsed = app.running_elapsed_secs(true).unwrap_or(0);
-        let text = format!("已处理 {} 张 · 已用 {}", thousands(done), mmss(elapsed));
-        let tw = hig::text_width(&painter, &text, hig::regular(11.5));
-        let pill_rect = Rect::from_min_size(pos2(x, cy - 11.0), vec2(bw + 7.0 + tw + 6.0, 22.0));
-        let resp = ui.interact(pill_rect, egui::Id::new("hig-status-idx"), Sense::click());
-        if resp.hovered() {
-            ctx.set_cursor_icon(CursorIcon::PointingHand);
-        }
-        hig::badge(&painter, pal, pos2(x, cy - 10.0), "索引中", BadgeKind::Blue, true);
-        x += bw + 7.0;
-        painter.text(
-            pos2(x, cy),
-            Align2::LEFT_CENTER,
-            text,
-            hig::regular(11.5),
-            pal.label_secondary(),
+    let cy = rect.center().y;
+    let f = hig::regular(11.0);
+    let f_med = hig::medium(11.0);
+    let mut x = rect.left() + 14.0;
+    let mut item = |painter: &Painter, text: &str, color: Color32, font: FontId, x: &mut f32| {
+        painter.text(pos2(*x, cy), Align2::LEFT_CENTER, text, font.clone(), color);
+        *x += hig::text_width(painter, text, font) + 12.0;
+    };
+    let sel = app.lib.selected_count();
+    if sel > 0 {
+        item(&painter, &format!("已选 {} 张", sel), pal.p_text2(), f.clone(), &mut x);
+    }
+    let mode_label = match app.lib.view_mode {
+        ViewMode::Grid => "方格",
+        ViewMode::MasonryV => "纵瀑",
+        ViewMode::List => "列表",
+    };
+    item(
+        &painter,
+        &format!("{} · {:.0}px", mode_label, app.zoom.cell_px()),
+        pal.p_text2(),
+        f.clone(),
+        &mut x,
+    );
+    item(
+        &painter,
+        if app.lib.recurse { "含子文件夹" } else { "只看本文件夹" },
+        pal.p_text2(),
+        f.clone(),
+        &mut x,
+    );
+    let _ = x;
+
+    let snap = app.progress.snapshot();
+    let active = snap.running()
+        || matches!(
+            app.index_mgr.io.state,
+            crate::index_mgr::IoState::Preparing | crate::index_mgr::IoState::Running
         );
-        if resp.clicked() {
-            app.refresh_mgmt();
-            app.index_mgr.open_at(&app.mgmt);
-        }
-        // 已用时长每 250ms 走一格
-        ctx.request_repaint_after(std::time::Duration::from_millis(250));
-    } else if io_active {
-        let _ = app.running_elapsed_secs(false);
-        let msg = if app.index_mgr.io.message.is_empty() {
-            "正在处理索引文件…".to_string()
-        } else {
-            app.index_mgr.io.message.clone()
-        };
-        let bw = hig::badge_width(&painter, "迁移中", true);
-        let tw = hig::text_width(&painter, &msg, hig::regular(11.5));
-        let hit = Rect::from_min_size(pos2(x, cy - 11.0), vec2(bw + 7.0 + tw + 6.0, 22.0));
-        let resp = ui.interact(hit, egui::Id::new("hig-status-io"), Sense::click());
-        if resp.hovered() {
-            ctx.set_cursor_icon(CursorIcon::PointingHand);
-        }
-        hig::badge(&painter, pal, pos2(x, cy - 10.0), "迁移中", BadgeKind::Blue, true);
-        x += bw + 7.0;
-        painter.text(
-            pos2(x, cy),
-            Align2::LEFT_CENTER,
-            msg,
-            hig::regular(11.5),
-            pal.label_secondary(),
-        );
-        if resp.clicked() {
-            app.refresh_mgmt();
-            app.index_mgr.open = true;
-            app.index_mgr.tab = picasa_core::MgmtTab::Maintenance;
-        }
-    } else if !app.verify_text.trim().is_empty() {
-        let _ = app.running_elapsed_secs(false);
-        let msg = app.verify_text.clone();
-        let bw = hig::badge_width(&painter, "校验中", true);
-        let tw = hig::text_width(&painter, &msg, hig::regular(11.5));
-        let hit = Rect::from_min_size(pos2(x, cy - 11.0), vec2(bw + 7.0 + tw + 6.0, 22.0));
-        let resp = ui.interact(hit, egui::Id::new("hig-status-verify"), Sense::click());
-        if resp.hovered() {
-            ctx.set_cursor_icon(CursorIcon::PointingHand);
-        }
-        hig::badge(&painter, pal, pos2(x, cy - 10.0), "校验中", BadgeKind::Blue, true);
-        x += bw + 7.0;
-        painter.text(
-            pos2(x, cy),
-            Align2::LEFT_CENTER,
-            msg,
-            hig::regular(11.5),
-            pal.label_secondary(),
-        );
-        if resp.clicked() {
-            app.refresh_mgmt();
-            app.index_mgr.open_at(&app.mgmt);
-        }
+    let dot_color = if active { pal.p_progress() } else { pal.p_ok() };
+    let btn_label = "索引管理";
+    let label_w = hig::text_width(&painter, btn_label, f_med.clone());
+    let badge = app.mgmt.badge;
+    let badge_txt = format!("{badge}");
+    let badge_f = hig::semibold(9.5);
+    let badge_w = if badge > 0 {
+        hig::text_width(&painter, &badge_txt, badge_f.clone()).max(9.0) + 8.0
     } else {
-        let _ = app.running_elapsed_secs(false);
-        let f_b = hig::semibold(11.5);
-        let f_r = hig::regular(11.5);
-        let n = thousands(app.lib.photos.len() as u64);
-        painter.text(pos2(x, cy), Align2::LEFT_CENTER, &n, f_b.clone(), pal.label());
-        x += hig::text_width(&painter, &n, f_b.clone());
-        painter.text(
-            pos2(x, cy),
-            Align2::LEFT_CENTER,
-            " 张照片",
-            f_r.clone(),
-            pal.label_secondary(),
-        );
-        x += hig::text_width(&painter, " 张照片", f_r.clone());
-        let sel = app.lib.selected_count();
-        if sel > 0 {
-            let seg = " · 已选 ";
-            painter.text(
-                pos2(x, cy),
-                Align2::LEFT_CENTER,
-                seg,
-                f_r.clone(),
-                pal.label_secondary(),
-            );
-            x += hig::text_width(&painter, seg, f_r.clone());
-            let s = thousands(sel as u64);
-            painter.text(pos2(x, cy), Align2::LEFT_CENTER, &s, f_b.clone(), pal.label());
-            x += hig::text_width(&painter, &s, f_b.clone());
-            painter.text(
-                pos2(x, cy),
-                Align2::LEFT_CENTER,
-                " 张",
-                f_r.clone(),
-                pal.label_secondary(),
-            );
-        }
+        0.0
+    };
+    let btn_w = 7.0 + 6.0 + 5.0 + label_w + if badge > 0 { 5.0 + badge_w } else { 0.0 } + 7.0;
+    let btn_rect = Rect::from_min_size(
+        pos2(rect.right() - 14.0 - btn_w, cy - 12.0),
+        vec2(btn_w, 24.0),
+    );
+    let resp = ui.interact(btn_rect, egui::Id::new("p8-status-index-btn"), Sense::click());
+    if resp.hovered() {
+        ctx.set_cursor_icon(CursorIcon::PointingHand);
+        painter.rect_filled(btn_rect, 6.0, pal.p_hover());
+    }
+    let mut bx = btn_rect.left() + 7.0;
+    paint_dot(&painter, pos2(bx + 3.0, cy), dot_color, 3.0);
+    bx += 6.0 + 5.0;
+    painter.text(
+        pos2(bx, cy),
+        Align2::LEFT_CENTER,
+        btn_label,
+        f_med.clone(),
+        if resp.hovered() { pal.p_text() } else { pal.p_text2() },
+    );
+    bx += label_w + 5.0;
+    if badge > 0 {
+        let br = Rect::from_center_size(pos2(bx + badge_w / 2.0, cy), vec2(badge_w, 15.0));
+        painter.rect_filled(br, 7.5, pal.p_warn());
+        painter.text(br.center(), Align2::CENTER_CENTER, &badge_txt, badge_f, Color32::WHITE);
+    }
+    if resp.clicked() {
+        app.refresh_mgmt();
+        app.index_mgr.open_at(&app.mgmt);
     }
 }
-
-// =====================================================================
-// 多选浮动操作栏（画布底部居中，毛玻璃药丸）
-// =====================================================================
 
 fn bulk_pill(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, canvas_rect: Rect, ctx: &egui::Context) {
     let n = app.lib.selection.len();
@@ -4021,6 +4747,90 @@ fn popup_clicked_outside(
 }
 
 fn menus(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) {
+    // 标签排序 / 显示空标签 菜单
+    if let Some(ts) = ctx.memory(|m| m.data.get_temp::<TagMenuState>(tag_menu_id())) {
+        let sort = app.lib.tags_sort();
+        let show_zero = app.lib.show_zero_tags();
+        let mut picked: Option<SidebarAction> = None;
+        let mut close = false;
+        egui::Area::new(tag_menu_id())
+            .order(egui::Order::Foreground)
+            .fixed_pos(ts.pos)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(pal.p_pop_bg())
+                    .stroke(Stroke::new(1.0, pal.p_pop_border()))
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .shadow(pal.shadow())
+                    .inner_margin(egui::Margin::same(6))
+                    .show(ui, |ui| {
+                        ui.set_width(176.0);
+                        ui.spacing_mut().item_spacing = Vec2::ZERO;
+                        let rows = [
+                            ("按名称", sort == picasa_core::TagsSort::Name, false),
+                            ("按数量", sort == picasa_core::TagsSort::Count, false),
+                            ("显示空标签", show_zero, true),
+                        ];
+                        for (label, checked, sep_before) in rows {
+                            if sep_before {
+                                let (r, _) = ui.allocate_exact_size(vec2(176.0, 5.0), Sense::hover());
+                                ui.painter().line_segment(
+                                    [pos2(r.left() + 4.0, r.center().y), pos2(r.right() - 4.0, r.center().y)],
+                                    Stroke::new(1.0, pal.p_line()),
+                                );
+                            }
+                            let (r, resp) = ui.allocate_exact_size(vec2(176.0, 28.0), Sense::click());
+                            let hovered = resp.hovered();
+                            if hovered {
+                                ui.painter().rect_filled(r, 7.5, pal.p_hover());
+                                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                            }
+                            ui.painter().text(
+                                pos2(r.left() + 8.0, r.center().y),
+                                Align2::LEFT_CENTER,
+                                label,
+                                hig::regular(12.0),
+                                pal.p_text(),
+                            );
+                            if checked {
+                                icons::draw(
+                                    ui.painter(),
+                                    Icon::Check,
+                                    Rect::from_center_size(pos2(r.right() - 16.0, r.center().y), vec2(11.0, 11.0)),
+                                    pal.p_ok(),
+                                    1.9,
+                                );
+                            }
+                            if resp.clicked() {
+                                if sep_before {
+                                    picked = Some(SidebarAction::ToggleShowZeroTags);
+                                } else if sort != picasa_core::TagsSort::Name && label == "按名称" {
+                                    picked = Some(SidebarAction::SetTagsSort(picasa_core::TagsSort::Name));
+                                } else if sort != picasa_core::TagsSort::Count && label == "按数量" {
+                                    picked = Some(SidebarAction::SetTagsSort(picasa_core::TagsSort::Count));
+                                } else {
+                                    close = true;
+                                }
+                            }
+                        }
+                    });
+            });
+        let menu_rect = Rect::from_min_size(ts.pos, vec2(188.0, 100.0));
+        let outside = ts.frame != ctx.cumulative_frame_nr()
+            && ctx.input(|i| i.pointer.any_click())
+            && ctx
+                .input(|i| i.pointer.interact_pos())
+                .is_some_and(|p| !menu_rect.contains(p));
+        let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        if let Some(action) = picked {
+            app.apply_sidebar_action(action, ctx);
+            close = true;
+        }
+        if close || outside || esc {
+            ctx.memory_mut(|m| m.data.remove::<TagMenuState>(tag_menu_id()));
+        }
+    }
+
     let Some(ps) = popup_get(ctx) else {
         return;
     };
@@ -4148,84 +4958,40 @@ mod m8_library_fix_tests {
         }
     }
 
-    /// 用户要求：侧栏展开时开关在侧栏顶部右端；折叠后按钮不能消失，
-    /// 要出现在顶栏「图库」面包屑左侧（这里同样先让开 macOS 红绿灯），点击展开侧栏。
-    /// m9：侧栏隐藏后由顶栏左侧的展开按钮恢复（「更多」菜单不再放侧栏开关）。
+    /// 0.8 原型：侧栏开关固定在顶栏第二行左端，图标按钮；不再画在侧栏里。
+    /// 用户要求顶栏按钮仍走既有中性配色（toolbar_button）。
     #[test]
-    fn sidebar_toggle_lives_in_sidebar_and_menu_can_restore_it() {
+    fn sidebar_toggle_lives_in_topbar_with_neutral_toolbar_button() {
         let src = include_str!("hig_library.rs");
         let code = &src[..src.find("#[cfg(test)]").unwrap()];
         let sb = &code[code.find("fn sidebar(").unwrap()..code.find("fn filter_is_active(").unwrap()];
-        assert!(sb.contains("Icon::SidebarToggle"), "侧栏开关必须画在侧栏里");
-        assert_eq!(
-            code.matches("Icon::SidebarToggle").count(),
-            2,
-            "侧栏展开时在侧栏顶部；折叠后在顶栏「图库」左侧（同一时刻只画一处）"
-        );
-        assert!(sb.contains("app.sidebar_visible = false;"), "点侧栏里的开关应隐藏侧栏");
+        assert!(!sb.contains("Icon::SidebarToggle"), "0.8 侧栏不画开关");
         let tb = &code[code.find("fn toolbar_panel(").unwrap()..code.find("fn chip_count(").unwrap()];
-        assert!(
-            tb.contains("if !app.sidebar_visible {")
-                && tb.contains("Icon::SidebarToggle")
-                && tb.contains("\"显示侧边栏\""),
-            "侧栏折叠后顶栏必须在「图库」左侧画展开按钮"
-        );
-        assert!(tb.contains("app.sidebar_visible = true;"), "点顶栏的展开按钮应恢复侧栏");
-        assert!(
-            tb.contains("content_left = expand_rect.right() + 6.0;")
-                && tb.contains("let mut x = content_left;"),
-            "面包屑 / 标题必须从展开按钮右侧开始，不能压住按钮"
-        );
-        assert!(code.contains("hig::hover_tip(&resp, \"显示侧边栏\")"), "顶栏展开按钮应有「显示侧边栏」提示");
-        assert!(!code.contains("app.sidebar_visible = !app.sidebar_visible,"), "m9 菜单不再承担侧栏开关");
-        // 侧栏里的开关不能压住 macOS 红绿灯（x≈14..74），并且落在侧栏内。
-        let full = Rect::from_min_size(pos2(0.0, 0.0), vec2(SIDEBAR_W, 800.0));
-        let r = sidebar_toggle_rect(full);
-        assert!(r.left() >= 74.0 + 12.0, "侧栏开关压到 macOS 红绿灯：{r:?}");
-        assert!(r.right() <= SIDEBAR_W - 16.0 + 0.01, "开关超出侧栏右缘：{r:?}");
-        assert!(r.top() >= 0.0 && r.bottom() <= 52.0, "开关应在侧栏顶部 52px 留白内：{r:?}");
-        // 折叠后的顶栏展开按钮：同样让开红绿灯、垂直居中在 52px 顶栏里。
+        assert!(tb.contains("Icon::SidebarToggle"), "顶栏必须画侧栏开关");
+        assert!(tb.contains("app.sidebar_visible = !app.sidebar_visible"), "点击切换侧栏");
+        assert_eq!(code.matches("Icon::SidebarToggle").count(), 1, "同一时刻只画一处");
+        assert!(tb.contains("hig::toolbar_button("), "顶栏按钮沿用 toolbar_button 中性配色");
         let topbar = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, TOOLBAR_H));
         let e = topbar_sidebar_expand_rect(topbar);
         assert_eq!(e.left(), toolbar_left_pad(false));
-        if cfg!(target_os = "macos") {
-            assert!(e.left() >= 94.0, "顶栏展开按钮压到 macOS 红绿灯：{e:?}");
-        }
-        assert!((e.center().y - topbar.center().y).abs() < 0.01, "展开按钮应在顶栏垂直居中：{e:?}");
         assert!((e.width() - 28.0).abs() < 0.01 && (e.height() - 28.0).abs() < 0.01);
     }
 
-    /// 用户要求：顶栏选中按钮的样式与分段控件选中的「方格」一致（白底凸起 + 阴影）。
-    /// 三枚带 active 的工具栏图标按钮（筛选 / 检查器 / 更多）共用 `hig::icon_button`，
-    /// 与 `segmented` 共用 `raised_selected`，锁住这两处调用即可一并保证。
+    /// 顶栏选中按钮的样式与分段控件选中的「方格」一致（白底凸起 + 阴影），不得改成蓝色。
     #[test]
-    fn toolbar_icon_button_active_state_is_neutral() {
+    fn toolbar_active_state_stays_neutral() {
         let src = include_str!("../hig.rs");
-        let start = src.find("pub fn icon_button(").expect("icon_button 必须存在");
-        let end = src[start..]
-            .find("/// 图标 + 文字的小按钮")
-            .map(|i| start + i)
-            .expect("icon_button 后面应紧跟 text_icon_button");
-        let f = &src[start..end];
-        assert!(f.contains("if active && enabled"), "开启态应有独立分支");
-        let on = &f[f.find("if active && enabled").unwrap()..];
-        assert!(on.contains("raised_selected(painter, pal, rect, radius)"), "开启态应复用分段控件的白色凸起选中底板");
-        assert!(!f.contains("blue_tint"), "active 不应再用蓝色 Tinted");
-        assert!(!f.contains("pal.blue()"), "active 图标不应再用蓝色");
-        assert!(f.contains("active || hovered"), "active 应与 hover 同用主文字色");
-        let h0 = src.find("fn raised_selected(").expect("应有共享的选中底板 helper");
-        let helper = &src[h0..src[h0..].find("pub fn icon_button(").unwrap() + h0];
-        assert!(helper.contains("pal.seg_active()"), "选中底板应与方格共用 seg_active 填充");
-        assert!(helper.contains("from_black_alpha"), "选中底板应带与方格相同的阴影");
-        let s0 = src.find("pub fn segmented(").expect("segmented 必须存在");
-        let seg = &src[s0..s0 + 4000];
-        assert!(seg.contains("raised_selected(painter, pal, br, 8.0)"), "方格选中项应走同一个 helper");
+        let start = src.find("pub fn toolbar_button(").expect("toolbar_button 必须存在");
+        let f = &src[start..start + 2600];
+        assert!(f.contains("raised_selected("), "toolbar_button 开启态复用白色凸起选中底板");
+        assert!(f.contains("fill_tertiary"), "hover 用中性 fill_tertiary");
+        assert!(!f.contains("blue_tint"), "顶栏按钮 active 不用蓝色 Tinted");
+        assert!(!f.contains("pal.blue()"), "顶栏按钮 active 不用蓝色");
     }
 
-    /// 用户要求：topbar 与 sidebar 的底色对调——顶栏用原侧栏的 glass_sidebar，
-    /// 侧栏用原顶栏的 glass_bg（其它面板不受影响）。
+    /// 0.8 原型：侧栏底色 --sb-bg，顶栏底色 --topbar-bg。
     #[test]
-    fn topbar_and_sidebar_background_tokens_are_swapped() {
+    fn topbar_and_sidebar_background_tokens_match_prototype() {
         let src = include_str!("hig_library.rs");
         let code = &src[..src.find("#[cfg(test)]").unwrap()];
         let panel_block = |needle: &str| {
@@ -4235,38 +5001,12 @@ mod m8_library_fix_tests {
             &rest[..end]
         };
         let sidebar = panel_block("egui::Panel::left(\"hig-sidebar-panel\")");
-        assert!(sidebar.contains(".fill(pal.glass_bg())"), "侧栏应改用原顶栏的 glass_bg");
-        assert!(!sidebar.contains("glass_sidebar()"), "侧栏不应再用 glass_sidebar");
+        assert!(sidebar.contains(".fill(pal.sb_bg())"), "侧栏用 --sb-bg");
         let topbar = panel_block("egui::Panel::top(\"hig-toolbar-panel\")");
-        assert!(topbar.contains(".fill(pal.glass_sidebar())"), "顶栏应改用原侧栏的 glass_sidebar");
-        assert!(!topbar.contains("glass_bg()"), "顶栏不应再用 glass_bg");
+        assert!(topbar.contains(".fill(pal.topbar_bg())"), "顶栏用 --topbar-bg");
     }
 
-    /// 回归：侧栏索引进度胶囊有 × 可关闭，关闭后不占 footer 高度；开始索引时再自动弹出。
-    #[test]
-    fn sidebar_progress_pill_has_close_and_reappears_on_indexing() {
-        let src = include_str!("hig_library.rs");
-        let code = &src[..src.find("#[cfg(test)]").unwrap()];
-        assert!(code.contains("let show_progress = app.progress.sidebar_pill_visible();"));
-        assert!(
-            code.contains(
-                "let footer_h = 8.0 + 28.0 + if show_progress { 4.0 + 44.0 } else { 0.0 } + 10.0;"
-            ),
-            "关闭胶囊后 footer 应收回 4 + 44 的高度"
-        );
-        assert!(code.contains("egui::Id::new(\"hig-sb-progress-close\")"));
-        assert!(code.contains("Icon::Close"));
-        assert!(code.contains("app.progress.dismiss_sidebar_pill();"));
-        assert!(
-            code.contains(
-                "let pill_main = Rect::from_min_max(pill.min, pos2(close_rect.left() - 2.0, pill.max.y));"
-            ),
-            "胶囊主体点击区必须排除关闭钮，点 × 不得同时打开索引管理"
-        );
-        assert!(code.contains("} else if pill_resp.clicked() {"));
-    }
-
-    /// 回归（运行反馈）：点顶栏「⋯」的那一帧不能把刚打开的弹层当成「点了外面」关掉。
+    /// 0.8 原型：点顶栏「⋯」的那一帧不能把刚打开的弹层当成「点了外面」关掉。
     #[test]
     fn popup_survives_the_click_that_opened_it() {
         let ps = PopupState {
@@ -4275,92 +5015,79 @@ mod m8_library_fix_tests {
             frame: 10,
         };
         let menu_rect = Rect::from_min_size(ps.pos, vec2(210.0, 200.0));
-        let button_pos = Some(pos2(1000.0, 20.0)); // 顶栏「⋯」按钮上
-        // 打开帧：同一帧的点击在按钮上（菜单外）→ 不能关。
+        let button_pos = Some(pos2(1000.0, 20.0));
         assert!(!popup_clicked_outside(&ps, 10, true, button_pos, menu_rect));
-        // 后续帧：点菜单外 → 关。
         assert!(popup_clicked_outside(&ps, 11, true, button_pos, menu_rect));
-        // 后续帧：点菜单内 → 不关（交给菜单行自己处理）。
-        assert!(!popup_clicked_outside(
-            &ps,
-            11,
-            true,
-            Some(menu_rect.center()),
-            menu_rect
-        ));
-        // 后续帧：没有点击 → 不关。
+        assert!(!popup_clicked_outside(&ps, 11, true, Some(menu_rect.center()), menu_rect));
         assert!(!popup_clicked_outside(&ps, 11, false, button_pos, menu_rect));
     }
 
-    /// 回归（运行反馈）：方格/瀑布画布必须给 ScrollArea 分配内容尺寸，否则滚轮无效。
-    /// 锁源码不变量（与列表画布同样的 allocate_space）。
+    /// 0.8 原型：方格/瀑布画布必须给 ScrollArea 分配内容尺寸，否则滚轮无效。
     #[test]
     fn tile_canvas_allocates_scroll_content_height() {
         let src = include_str!("hig_library.rs");
-        let grid = &src[src.find("fn canvas_tiles(").unwrap()..src.find("fn canvas_list(").unwrap()];
+        let grid = &src[src.find("fn canvas(").unwrap()..src.find("fn apply_header_chip_action(").unwrap()];
         assert!(
-            grid.contains("ui.allocate_space(vec2(content_w + 2.0 * CANVAS_PAD, total_h));"),
-            "canvases_tiles 必须 allocate_space 内容高度，否则 ScrollArea 认为无内容可滚"
+            grid.contains("allocate_space(vec2(content_w + 2.0 * CANVAS_PAD, VIEW_HEADER_H + total_h))"),
+            "画布必须 allocate_space 内容高度，否则 ScrollArea 认为无内容可滚"
         );
     }
 
-    /// 回归（运行反馈）：「时间」组头可折叠，走既有 ToggleSection 动作（写偏好、重启保留）。
+    /// 0.8 原型：时间轴折叠走既有 ToggleSection 动作（写偏好、重启保留）。
     #[test]
     fn timeline_group_is_collapsible_via_existing_action() {
         let src = include_str!("hig_library.rs");
-        let sb = &src[src.find("fn sidebar(").unwrap()..src.find("// ---- footer").unwrap()];
-        assert!(sb.contains("sb_group_header_collapsible(ui, pal, hr, \"时间\", app.timeline_collapsed)"));
+        let sb = &src[src.find("fn sidebar(").unwrap()..src.find("fn rgb_color(").unwrap()];
         assert!(sb.contains("SidebarAction::ToggleSection(\"时间\".to_string())"));
-        assert!(sb.contains("if !app.timeline_collapsed {"));
+        assert!(sb.contains("if !app.timeline_collapsed"));
     }
 
+    /// 0.8 原型：文件夹树点行名只打开当前目录；箭头才展开下级。
     #[test]
     fn sidebar_folder_tree_supports_chevron_and_subfolder_toggle() {
         let src = include_str!("hig_library.rs");
-        let sb = &src[src.find("fn sidebar(").unwrap()..src.find("// ---- footer").unwrap()];
+        let sb = &src[src.find("fn sidebar(").unwrap()..src.find("fn rgb_color(").unwrap()];
         assert!(sb.contains("crate::sidebar::merge_direct_tree"));
-        assert!(sb.contains("sb_folder_item(ui, pal, \"hig-sb-folder\""));
-        assert!(sb.contains("\"hig-sb-imp-folder\""));
-        let acts = &src[src.find("fn folder_row_actions(").unwrap()..src.find("fn sb_group_header(").unwrap()];
+        assert!(sb.contains("sb_tree_row("));
+        let acts = &src[src.find("fn folder_row_actions(").unwrap()..src.find("fn source_expanded(").unwrap()];
         assert!(acts.contains("if chev_clicked {"), "只有点箭头才展开/折叠下级");
         assert!(acts.contains("SidebarAction::ToggleFolder(row.path.clone())"));
         assert!(acts.contains("SidebarAction::DirectExpand(row.path.clone())"));
         assert!(acts.contains("SidebarAction::DirectOpen(row.path.clone())"), "点行名只打开这个目录");
         assert!(acts.contains("SidebarAction::OpenFolder"), "索引目录点行名只切到该目录");
-        assert!(
-            !acts.contains("row.has_children && row.collapsed"),
-            "点目录行不能再自动展开下级文件夹"
-        );
-        assert!(
-            !acts.contains("if active && row.has_children"),
-            "点已选中的目录行也不能改展开状态"
-        );
-        assert!(
-            !acts.contains("double_clicked"),
-            "只有旁边的箭头负责展开下级；双击行名不代劳"
-        );
+        assert!(!acts.contains("double_clicked"), "只有旁边的箭头负责展开下级；双击行名不代劳");
     }
 
-    /// 回归（用户要求）：「添加文件夹」按钮与分段视图切换（方格 / 瀑布 / 列表）同色——
-    /// 中性灰底 + 主文字色（BtnKind::Secondary），不是蓝色 Tinted。
-    /// m9：顶栏不再放「添加文件夹」（收进「更多」菜单），空态保留 Secondary 胶囊。
+    /// 0.8 原型：侧栏顶部「添加文件夹」低对比按钮 + 遥测卡片；标签/相册/导入索引保留。
     #[test]
-    fn add_folder_pill_matches_segmented_control_colors() {
+    fn sidebar_matches_redesign_structure() {
         let src = include_str!("hig_library.rs");
-        // 只看生产代码，别把本测试里的断言字符串也算进去。
         let code = &src[..src.find("#[cfg(test)]").unwrap()];
-        let expected = "hig::pill_button(ui, pal, br, \"添加文件夹\", Some(Icon::Plus), BtnKind::Secondary, true)";
-        assert!(code.contains(expected), "空态「添加文件夹」必须用中性 Secondary 胶囊");
-        let plus_pills: Vec<&str> = code
-            .lines()
-            .filter(|l| l.contains("pill_button(") && l.contains("Icon::Plus"))
-            .collect();
-        assert_eq!(plus_pills.len(), 1, "只剩空态一处「添加文件夹」胶囊");
-        for line in plus_pills {
-            assert!(!line.contains("BtnKind::Tinted"), "「添加文件夹」不应再出现蓝色 Tinted：{line}");
-            assert!(line.contains("BtnKind::Secondary"), "「添加文件夹」应为中性 Secondary：{line}");
+        let sb = &code[code.find("fn sidebar(").unwrap()..code.find("fn rgb_color(").unwrap()];
+        for needle in [
+            "添加文件夹",
+            "全部",
+            "文件夹",
+            "整理",
+            "所有照片",
+            "最近更改",
+            "时间轴",
+            "照片托盘",
+            "SidebarAction::NewTag",
+            "SidebarAction::NewAlbum",
+            "SidebarAction::NewFolder",
+            "SidebarAction::TrayOpen",
+        ] {
+            assert!(sb.contains(needle), "侧栏缺少原型元素：{needle}");
         }
-        assert!(code.contains("MenuRow::new(\"添加关注文件夹…\")"), "m9 把添加文件夹收进「更多」菜单");
+        let tb = &code[code.find("fn toolbar_panel(").unwrap()..code.find("fn chip_count(").unwrap()];
+        for needle in ["排序", "筛选", "p8_view_seg", "幻灯片", "编辑", "搜索文件名、说明、标签"] {
+            assert!(tb.contains(needle), "顶栏缺少原型元素：{needle}");
+        }
+        let st = &code[code.find("fn status_bar(").unwrap()..code.find("fn bulk_pill(").unwrap()];
+        for needle in ["已选", "索引管理", "含子文件夹", "只看本文件夹"] {
+            assert!(st.contains(needle), "状态栏缺少原型元素：{needle}");
+        }
     }
 
     fn mk_photo(id: i64, eff_taken_at: i64, w: i64, h: i64) -> PhotoRow {

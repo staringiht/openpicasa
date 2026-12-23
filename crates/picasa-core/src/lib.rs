@@ -98,23 +98,16 @@ pub enum CoreError {
 
 pub type Result<T> = std::result::Result<T, CoreError>;
 
-/// 视图模式（M3 追加瀑布流；M7.1 把第三枚「横向瀑布流」换成照片列表）。
+/// 视图模式：方格 / 纵向瀑布流 / 照片列表。
 ///
-/// - `Grid`：默认等宽等高方格（对齐 Picasa 3.9）。
+/// - `Grid`：等宽等高方格。
 /// - `MasonryV`：纵向瀑布流——列宽固定、图片按真实宽高比缩放、放进当前最矮的列。
-/// - `List`：照片列表——一行一张照片，显示名称 / 类型 / 拍摄日期 / 大小 / 尺寸 / 星标。
-///
-/// 纵向瀑布流依赖照片的真实宽高比（`photos.width/height`），宽高缺失时按 1:1
-/// 占位，回填后布局自动重排；日期分组头在瀑布流下**不显示**。
-///
-/// 旧偏好里存过 `MasonryH`（横向瀑布流，M7.1 已移除）：反序列化时按 `List` 读，
-/// 不报错、不丢配置（`#[serde(alias = "MasonryH")]`）。
+/// - `List`：照片列表（列表视图，0.8.1 保持原列表实现）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ViewMode {
     #[default]
     Grid,
     MasonryV,
-    #[serde(alias = "MasonryH")]
     List,
 }
 

@@ -46,16 +46,12 @@ use picasa_db::PhotoRow;
 use crate::icons::{self, Icon};
 use crate::theme::Theme;
 
-/// 顶栏高度（逻辑像素）。顶栏只有左端一枚「返回」胶囊（V1.4 单返回）。
-///
-/// 用户 2026-11-28：「上下都有一个面板，挡住了照片。把这两个面板的高度减到最小」
-/// → 44 → 32。顶栏里的按钮/图标**不是**再写死 `+10` 的，统一走
-/// [`topbar_ctrl_top`] 求竖直居中，改这个常量就整排跟着走。
-pub const TOP_H: f32 = 48.0;
+/// 顶栏高度（逻辑像素）：全屏 Lightbox 原型 `.viewer-bar` = 50。
+pub const TOP_H: f32 = 50.0;
 
 /// 翻页模式下攒够这么多滚动像素才翻一张。
 const SCROLL_PAGE_STEP: f32 = 60.0;
-/// 底栏高度。同上，27 → 20（底栏只有一行 12px 文字，20 高仍留 4px 上下气口）。
+/// 旧版底栏高度（保留公开常量兼容；新版 Lightbox 不画底栏，几何里高度为 0）。
 pub const STATUS_H: f32 = 26.0;
 
 /// 顶栏里一个 `h` 高的控件（返回胶囊 / 汉字按钮 / 图标钮 / 信息胶囊）的顶边。
@@ -67,20 +63,14 @@ pub fn topbar_ctrl_top(top: Rect, h: f32) -> f32 {
     top.top() + ((top.height() - h) / 2.0).max(0.0)
 }
 
-/// 主图下方说明条高度（只读，不是编辑台）。V3：标题 + 日期 + 收藏/标签行。
+/// 旧版说明条 / 胶片条高度（保留公开常量兼容；新版 Lightbox 不单独占行）。
 pub const CAPTION_H: f32 = 42.0;
-/// 胶片条高度。
 pub const FILM_H: f32 = 68.0;
-/// 右侧「照片信息」栏占窗口宽度的比例。
-///
-/// 信息栏宽度（亮色）：原型 v1.4 `css/app.css` 的 `.info-panel` 写死
-/// `width:328px;flex:0 0 328px`，**不随窗口变宽**。
-pub const INFO_W: f32 = 328.0;
-/// 信息栏宽度（暗色）：原型 `html[data-theme="dark"] .info-panel`
-/// `width:316px;flex-basis:316px`。
-pub const INFO_DARK_W: f32 = 288.0;
-// 原型两套主题必须不同宽（328 / 316），违反就是常量被改坏。
-const _: () = assert!(INFO_W > INFO_DARK_W);
+/// 右侧检查器宽度：原型 `.viewer-inspector { width: 284px; flex-shrink: 0 }`。
+pub const INFO_W: f32 = 284.0;
+/// 兼容旧主题两档宽度；全屏 Lightbox 检查器不分亮暗恒为 284。
+pub const INFO_DARK_W: f32 = 284.0;
+const _: () = assert!(INFO_W == 284.0 && INFO_DARK_W == 284.0);
 /// 缩放上下限（说明书 §4.5：约 5%–800%）。
 pub const ZOOM_MIN: f32 = 0.05;
 pub const ZOOM_MAX: f32 = 8.0;
@@ -101,11 +91,13 @@ pub enum Bg {
 }
 
 impl Bg {
+    /// 原型 `state.viewerBg` 的循环顺序：dark（深灰）→ black（纯黑）→ light（浅灰）→ dark。
+    /// 枚举名/持久化编号保持旧口径（0=Black 深灰默认、1=White 浅灰、2=Grey 纯黑）。
     fn next(self) -> Self {
         match self {
-            Bg::Black => Bg::White,
-            Bg::White => Bg::Grey,
-            Bg::Grey => Bg::Black,
+            Bg::Black => Bg::Grey,
+            Bg::Grey => Bg::White,
+            Bg::White => Bg::Black,
         }
     }
 
@@ -127,11 +119,27 @@ impl Bg {
         }
     }
 
-    fn color(self, theme: &Theme) -> Color32 {
+    /// 查看器整屏底色（原型 `.viewer-overlay` / `.bg-black` / `.bg-light`）。
+    /// 亮/暗系统主题不改变 Lightbox 的底色档位，档位由背景开关单独决定。
+    fn color(self, _theme: &Theme) -> Color32 {
         match self {
-            Bg::Black => theme.viewer_bg,
-            Bg::White => Color32::from_rgb(0xF7, 0xF7, 0xF7),
-            Bg::Grey => Color32::from_rgb(0x80, 0x80, 0x80),
+            Bg::Black => Color32::from_rgb(0x12, 0x13, 0x16),
+            Bg::White => Color32::from_rgb(0xEE, 0xED, 0xE8),
+            Bg::Grey => Color32::BLACK,
+        }
+    }
+
+    /// 当前档位是否走 `.viewer-overlay.bg-light`（浅灰底 + 深色字 + 白卡）。
+    fn is_light(self) -> bool {
+        self == Bg::White
+    }
+
+    /// 顶栏背景按钮文案：原型 `背景：深灰 / 纯黑 / 浅灰`。
+    fn label(self) -> &'static str {
+        match self {
+            Bg::Black => "背景：深灰",
+            Bg::Grey => "背景：纯黑",
+            Bg::White => "背景：浅灰",
         }
     }
 }
@@ -172,12 +180,11 @@ pub struct StageLayout {
 ///
 /// 早先按「窗口宽 25%」实现（1280→320、1920→480），与原型差 8px 且越宽的屏
 /// 越不像；2026-11-27 按原型改为固定值。
-pub fn info_panel_width(body_w: f32, dark: bool) -> f32 {
+pub fn info_panel_width(body_w: f32, _dark: bool) -> f32 {
     if body_w <= 0.0 {
         return 0.0;
     }
-    let want = if dark { INFO_DARK_W } else { INFO_W };
-    want.min(body_w).max(0.0)
+    INFO_W.min(body_w).max(0.0)
 }
 
 pub fn layout(rect: Rect, info_open: bool, compare: bool, dark: bool) -> StageLayout {
@@ -195,19 +202,20 @@ pub fn layout_ex(
     show_filmstrip: bool,
     clean_mode: bool,
 ) -> StageLayout {
+    let _ = (dark, show_caption, show_filmstrip);
+    // 全屏 Lightbox：顶栏 50 高；无底栏 / 说明条 / 胶片条（都收成 0 高）。
     let top_h = if clean_mode { 0.0 } else { TOP_H };
-    let status_h = if clean_mode { 0.0 } else { STATUS_H };
     let top = Rect::from_min_size(rect.min, vec2(rect.width(), top_h));
     let status = Rect::from_min_size(
-        pos2(rect.left(), (rect.bottom() - status_h).max(rect.top())),
-        vec2(rect.width(), status_h),
+        pos2(rect.left(), rect.bottom()),
+        vec2(rect.width(), 0.0),
     );
     let body = Rect::from_min_max(
         pos2(rect.left(), top.bottom()),
-        pos2(rect.right(), status.top()),
+        pos2(rect.right(), rect.bottom()),
     );
-    // 按原型固定宽取（见 [`INFO_W`] / [`INFO_DARK_W`]）；仍是推窄而不是遮挡。
-    let info_w = info_panel_width(body.width(), dark);
+    // 右侧检查器固定 284px（推窄舞台列，不覆盖照片）。
+    let info_w = info_panel_width(body.width(), false);
     let info_panel = (info_open && !clean_mode).then(|| {
         Rect::from_min_size(
             pos2(body.right() - info_w, body.top()),
@@ -216,42 +224,15 @@ pub fn layout_ex(
     });
     let stage_right = info_panel.map(|p| p.left()).unwrap_or(body.right());
     let stage = Rect::from_min_max(body.min, pos2(stage_right, body.bottom()));
-
-    // 说明书 §4.5 的顺序：主图 → 说明条 → 胶片条 → 底栏（胶片条在最下）。
-    let caption_h = if clean_mode || !show_caption {
-        0.0
-    } else {
-        CAPTION_H.min((stage.height() * 0.4).max(0.0))
-    };
-    let film_h = if clean_mode || !show_filmstrip {
-        0.0
-    } else {
-        FILM_H.min((stage.height() * 0.4).max(0.0))
-    };
-    let filmstrip = Rect::from_min_size(
-        pos2(stage.left(), stage.bottom() - film_h),
-        vec2(stage.width(), film_h),
-    );
-    let caption = Rect::from_min_size(
-        pos2(stage.left(), (filmstrip.top() - caption_h).max(stage.top())),
-        vec2(stage.width(), caption_h),
-    );
-    // V1：照片放在圆角卡片上，卡片四周留白（亮色展厅不能把图贴到浅灰底上）。
-    //
-    // 用户 2026-11-28：「去掉照片和 topbar 之间的这个面板」——原来顶部纵向留白是
-    // `6（canvas_outer）+ 8（card）+ 18（canvas）= 32` 逻辑像素，照片上沿被一条固定
-    // 宽度的展厅底色横带推开，在灰色背景上就是一块「面板」。顶部改为 0：照片上沿直接
-    // 对着顶栏。左右留白保持不变，照片不贴边、圆角与落影才有地方落脚。
-    //
-    // 同一句里还有「去掉照片与照片名字之间的这个距离」：底部原来是
-    // `2（canvas_outer）+ 8（card）+ 18（canvas）= 28`，再加上 `fit_pane` 在底部给
-    // 落影预留的 16，照片下沿离标题文字足足 52 逻辑像素，看着像多了一整条空白。
-    // 落影是 `offset: [0, 4]` 加 `blur: 6`，向下 10 就够，不需要 44。
-    // 原型 `.viewer-canvas` padding: 18px 28px。左右 16 加上 fit_pane 的
-    // shadow_room 12 正好 28；上下 18 由这里给出。
+    // 新版 Lightbox 无独立说明条 / 胶片条；保留零高矩形给旧 API 调用方。
+    let caption = Rect::from_min_size(pos2(stage.left(), stage.bottom()), Vec2::ZERO);
+    let filmstrip = Rect::from_min_size(pos2(stage.left(), stage.bottom()), Vec2::ZERO);
+    // 原型 `.viewer-stage { padding: 28px 68px; display:flex; align-items:center; justify-content:center }`。
+    let pad_x = 68.0_f32.min(stage.width() * 0.25);
+    let pad_y = 28.0_f32.min(stage.height() * 0.25);
     let canvas = Rect::from_min_max(
-        pos2(stage.left() + 16.0, stage.top() + 18.0),
-        pos2(stage.right() - 16.0, (caption.top() - 18.0).max(stage.top() + 18.0)),
+        pos2(stage.left() + pad_x, stage.top() + pad_y),
+        pos2((stage.right() - pad_x).max(stage.left() + pad_x), (stage.bottom() - pad_y).max(stage.top() + pad_y)),
     );
     let card = canvas;
     let main_pane = if compare {
@@ -290,11 +271,6 @@ pub fn layout_ex(
 // 左端留白给 macOS 红绿灯：原型（`js/app.js` / `css/app.css`，1280 逻辑宽）
 // `.traffic` 占 x=16..68，返回按钮从 x=94 起，水平上不与红绿灯重叠。
 // 旧值 10 让返回胶囊从 x=10 起，正好压在红绿灯上（用户实测反馈）。
-/// 查看器顶栏整排内容（图标 / 汉字 / 数字 / 英文）的**统一纵向偏移**。
-/// 用户按截图要求「都往下挪动半格」，即再下移 2.5px。
-const TOPBAR_TEXT_DY: f32 = 2.5;
-
-
 const TB_PAD: f32 = 94.0;
 // 左端必须给 macOS 红绿灯（约 70 px）留出余量。
 const _: () = assert!(TB_PAD >= 94.0);
@@ -307,7 +283,6 @@ const TB_INFO_W: f32 = 26.0;
 const TB_BG_GAP: f32 = 2.0;
 const TB_EDGE: f32 = 8.0;
 const TB_BG_W: f32 = 64.0;
-const TB_BG_FONT: f32 = 11.0;
 const ZOOM_PILL_H: f32 = 32.0;
 const ZOOM_PILL_CELL: f32 = 30.0;
 const ZOOM_PILL_READ: f32 = 46.0;
@@ -407,7 +382,7 @@ pub fn filmstrip_slots(rect: Rect, count: usize, current: usize) -> Vec<FilmSlot
     const CELL_H: f32 = 46.0;
     const GAP: f32 = 8.0;
     const PAD: f32 = 16.0;
-    if count == 0 || rect.width() <= PAD * 2.0 {
+    if count == 0 || rect.width() <= PAD * 2.0 || rect.height() <= 0.0 {
         return Vec::new();
     }
     let visible = (((rect.width() - PAD * 2.0 + GAP) / (CELL_W + GAP)).floor() as usize).max(1);
@@ -944,7 +919,9 @@ pub fn ensure_loaded(
 }
 
 fn fit_scale(avail: Vec2, iw: f32, ih: f32) -> f32 {
-    let fit = (avail.x / iw).min(avail.y / ih).min(1.0);
+    // 原型 `.viewer-photo-box { width:680px; max-width:100%; max-height:100% }`：
+    // 默认照片盒宽最多 680，再按舞台可用宽高封顶。
+    let fit = (680.0 / iw).min(avail.x / iw).min(avail.y / ih);
     if fit.is_finite() && fit > 0.0 {
         fit
     } else {
@@ -1040,12 +1017,14 @@ pub fn show(
     let mut action = None;
     let rect = ui.max_rect();
     let painter = ui.painter_at(rect);
-    // M6 P1 S14：幻灯片一律黑底（S14「整屏黑底」），不受背景开关影响。
+    // 原型的整屏 Lightbox：底色由背景档位决定（默认深灰 / 纯黑 / 浅灰），
+    // 幻灯片仍是整屏纯黑。
     let bg = if viewer.slideshow {
         Color32::BLACK
     } else {
         viewer.bg.color(theme)
     };
+    let light = !viewer.slideshow && viewer.bg.is_light();
     painter.rect_filled(rect, 0.0, bg);
 
     let Some(row) = photos.get(viewer.index) else {
@@ -1141,7 +1120,14 @@ pub fn show(
     //
     // 主图裁到自己的窗格里：比较模式下 100% 的大图会超出半屏，不裁就会画到
     // 相邻窗格 / 信息栏上（视觉上是「比较图被主图盖住」）。
-    let main_painter = painter.with_clip_rect(pane.intersect(rect));
+    // 原型 `.viewer-stage` 不裁切落影；非比较模式下放宽到整条舞台（仍不盖住顶栏/检查器），
+    // 比较模式则各自裁在自己的半窗格里。
+    let main_clip = if lay.compare_pane.is_some() {
+        pane.intersect(rect)
+    } else {
+        lay.stage.intersect(rect)
+    };
+    let main_painter = painter.with_clip_rect(main_clip);
     let full_uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     let photo_r = photo_radius(theme);
     // 原型是照片直接落在展厅底色上 + 一层柔和落影，不是一圈白色画框；
@@ -1530,43 +1516,31 @@ pub fn show(
         resp.on_hover_cursor(CursorIcon::PointingHand);
     }
 
-    // ---- chrome：顶栏 / 说明条 / 胶片条 / 信息栏 / 底栏 ----
+    // ---- chrome：全屏 Lightbox（顶栏 / 舞台左右翻页圆钮 / 右侧 284px 检查器）----
+    let _ = film_thumbs;
     if chrome_visible {
-        if viewer.index > 0 {
-            draw_big_chevron(
-                &painter,
-                left_zone.center(),
-                false,
-                if is_bright(bg) { Color32::from_black_alpha(90) } else { Color32::from_white_alpha(90) },
-            );
-        }
-        if viewer.index + 1 < photos.len() {
-            draw_big_chevron(
-                &painter,
-                right_zone.center(),
-                true,
-                if is_bright(bg) { Color32::from_black_alpha(90) } else { Color32::from_white_alpha(90) },
-            );
-        }
-
-       crate::hig_viewer::topbar(&painter, ui, &lay, viewer, theme, row, &mut action);
-        if lay.caption.height() > 0.0 {
-           crate::hig_viewer::caption(&painter, ui, &lay, viewer, theme, row, &mut action);
-        }
-        if lay.filmstrip.height() > 0.0 {
-           crate::hig_viewer::filmstrip(&painter, ui, &lay, viewer, theme, photos, film_thumbs, &mut action);
-        }
-       crate::hig_viewer::statusbar(&painter, &lay, viewer, theme, row, photos.len());
-       crate::hig_viewer::zoom_pill(&painter, ui, &lay, viewer, theme, &mut action);
         if let Some(panel) = lay.info_panel {
-            if compare_active
-                && let Some(next) = photos.get(viewer.index + 1)
-            {
-                crate::hig_viewer::compare_info_panel(&painter, ui, panel, viewer, theme, row, next);
-            } else {
-                crate::hig_viewer::info_panel(&painter, ui, panel, viewer, theme, row);
-            }
+            draw_lightbox_inspector(&painter, panel, viewer, row, light);
         }
+        draw_lightbox_bar(
+            &painter,
+            ui,
+            lay.top,
+            viewer,
+            row,
+            photos.len(),
+            light,
+            fit,
+            &mut action,
+        );
+        draw_lightbox_nav(
+            &painter,
+            ui,
+            &lay,
+            viewer.index,
+            photos.len(),
+            &mut action,
+        );
     }
 
     // M8：纯净看图模式的居中提示（原型 `.viewer-clean-badge`）。
@@ -1689,1011 +1663,638 @@ pub fn show(
     action
 }
 
+
+// ===========================================================================
+// 全屏 Lightbox 原型（docs/prototypes/openpicasa-app-redesign-prototype.html）
+// .viewer-overlay / .viewer-bar / .viewer-btn / .viewer-stage / .viewer-nav /
+// .viewer-inspector / .vi-card
+// ===========================================================================
+
+fn fade(c: Color32, a: f32) -> Color32 {
+    if a >= 0.999 {
+        c
+    } else {
+        Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a.clamp(0.0, 1.0) * 255.0).round() as u8)
+    }
+}
+
+fn ov_rgba(r: u8, g: u8, b: u8, a: f32) -> Color32 {
+    crate::hig::rgba(r, g, b, a)
+}
+
+fn ov_white(a: f32) -> Color32 {
+    crate::hig::rgba(255, 255, 255, a)
+}
+
+fn ov_black(a: f32) -> Color32 {
+    crate::hig::rgba(24, 24, 22, a)
+}
+
+fn lightbox_pal(light: bool) -> crate::hig::Pal {
+    crate::hig::Pal { dark: !light }
+}
+
 #[allow(clippy::too_many_arguments)]
-fn draw_topbar(
+fn ov_button(
     painter: &egui::Painter,
     ui: &Ui,
-    lay: &StageLayout,
-    viewer: &Viewer,
-    theme: &Theme,
-    row: &PhotoRow,
-    action: &mut Option<ViewerAction>,
-) {
-    let top = lay.top;
-    let light = !theme.dark;
-    let (bar_bg, fg) = if light {
-        (theme.viewer_chrome_bg, Color32::from_black_alpha(215))
+    rect: Rect,
+    label: &str,
+    font: FontId,
+    ink: Color32,
+    light: bool,
+    starred: bool,
+    id: egui::Id,
+) -> egui::Response {
+    let resp = ui.interact(rect, id, Sense::click());
+    let hovered = resp.hovered();
+    let (bg, border) = if light {
+        (ov_white(0.72), ov_black(0.12))
+    } else if starred {
+        (ov_rgba(229, 149, 98, 0.22), ov_rgba(229, 149, 98, 0.45))
+    } else if hovered {
+        (ov_white(0.14), ov_white(0.12))
     } else {
-        (
-            Color32::from_black_alpha(160),
-            Color32::from_white_alpha(225),
-        )
+        (ov_white(0.07), ov_white(0.12))
     };
-    painter.rect_filled(top, 0.0, bar_bg);
-    painter.line_segment(
-        [top.left_bottom(), top.right_bottom()],
-        Stroke::new(1.0, theme.hairline),
-    );
-    let hover_fill = if light {
-        Color32::from_black_alpha(16)
+    let fg = if starred {
+        Color32::from_rgb(0xFF, 0xD2, 0x7D)
     } else {
-        Color32::from_white_alpha(26)
+        ink
     };
-
-    // 原型 `.vtop` 左簇：返回 / 收藏 / 显示位置 / 比较（26×24，圆角 6）。
-    let [back, fav, reveal, compare, delete] = topbar_left_rects(top);
-    let icon_btn = |id: &str,
-                    rect: Rect,
-                    icon: Icon,
-                    color: Color32,
-                    tip: &str|
-     -> bool {
-        let resp = ui.interact(rect, ui.scope_id().with(id), Sense::click());
-        if resp.hovered() {
-            painter.rect_filled(rect, 6.0, hover_fill);
-            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-        }
-        icons::draw(
-            painter,
-            icon,
-            Rect::from_center_size(rect.center(), vec2(15.0, 15.0)),
-            color,
-            1.6,
-        );
-        let clicked = resp.clicked();
-        let _ = resp.on_hover_text(tip);
-        clicked
-    };
-    if icon_btn("viewer-back-icon", back, Icon::Back, fg, "返回图库 · Esc") {
-        *action = Some(ViewerAction::Close);
-    }
-    let fav_color = if row.starred { theme.star } else { fg };
-    let _ = icon_btn(
-        "viewer-fav",
-        fav,
-        Icon::Star,
-        fav_color,
-        if row.starred { "已收藏" } else { "未收藏" },
-    );
-    let reveal_tip = reveal_label();
-    if icon_btn(
-        "viewer-reveal",
-        reveal,
-        Icon::Reveal,
-        fg,
-        reveal_tip,
-    ) {
-        *action = Some(ViewerAction::Reveal);
-    }
-    if icon_btn(
-        "viewer-compare",
-        compare,
-        Icon::LayoutMasonryV,
-        if viewer.compare { theme.selected } else { fg },
-        "并排比较 · C",
-    ) {
-        *action = Some(ViewerAction::ToggleCompare);
-    }
-
-    // 删除（原型顶栏「🗑」）：与 ⌫ 完全同一条确认流程，只是多一个看得见的按钮。
-    if icon_btn("viewer-delete", delete, Icon::Trash, fg, "移到废纸篓 · ⌫") {
-        *action = Some(ViewerAction::Delete);
-    }
-
-    // 文件名：右对齐到信息按钮左侧（原型 `.vname` 11.5px，压不到信息/宽按钮）。
-    // M7.2 P1-4：信息栏打开时右侧已展示完整文件名，顶栏不再重复输出。
-    let slot = filename_slot_rect(top);
-    if !viewer.info_open && slot.width() > 24.0 {
-        let name = truncate_to_width(painter, &display_title(row), 11.5, slot.width(), fg);
-        painter.text(
-            pos2(
-                slot.right(),
-                top.center().y + TOPBAR_TEXT_DY - crate::theme::optical_shift(11.5),
-            ),
-            Align2::RIGHT_CENTER,
-            name,
-            FontId::new(11.5, egui::FontFamily::Proportional),
-            fg,
-        );
-    }
-
-    // 信息图标（原型 `.vtbtn`，打开时浅强调底）。
-    let info = info_toggle_rect(top);
-    let info_resp = ui.interact(info, ui.scope_id().with("viewer-info-icon"), Sense::click());
-    if viewer.info_open {
-        painter.rect_filled(info, 6.0, theme.accent_soft);
-    } else if info_resp.hovered() {
-        painter.rect_filled(info, 6.0, hover_fill);
-    }
-    icons::draw(
-        painter,
-        Icon::Info,
-        Rect::from_center_size(info.center(), vec2(15.0, 15.0)),
-        if viewer.info_open { theme.selected } else { fg },
-        1.6,
-    );
-    if info_resp.clicked() {
-        *action = Some(ViewerAction::ToggleInfo);
-    }
-    let _ = info_resp.on_hover_text("照片信息 · I");
-
-    // 右端宽按钮：深色舞台（原型 `.vtbtn.wide`：11px、1px 描边、圆角 7）。
-    let bg_rect = stage_button_rect(top);
-    let bg_resp = ui.interact(bg_rect, ui.scope_id().with("viewer-bg-wide"), Sense::click());
-    if bg_resp.hovered() {
-        painter.rect_filled(bg_rect, 7.0, hover_fill);
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
+    painter.rect_filled(rect, 8.0, bg);
     painter.rect_stroke(
-        bg_rect,
-        7.0,
-        Stroke::new(1.0, theme.hairline),
+        rect,
+        8.0,
+        Stroke::new(1.0, border),
         egui::StrokeKind::Inside,
     );
-    let bg_label = match viewer.bg {
-        Bg::Black => "深色舞台",
-        Bg::White => "亮色舞台",
-        Bg::Grey => "灰色舞台",
-    };
-    painter.text(
-        pos2(
-            bg_rect.center().x,
-            bg_rect.center().y + TOPBAR_TEXT_DY - crate::theme::optical_shift(TB_BG_FONT),
-        ),
-        Align2::CENTER_CENTER,
-        bg_label,
-        FontId::new(TB_BG_FONT, egui::FontFamily::Proportional),
-        fg,
+    painter.text(rect.center(), Align2::CENTER_CENTER, label, font, fg);
+    if hovered {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    resp
+}
+
+/// 顶栏（50 高）：左端 返回图库 / 文件名 / i / n；右端 星标 / 1:1 放大 / 背景 / 显示信息。
+#[allow(clippy::too_many_arguments)]
+fn draw_lightbox_bar(
+    painter: &egui::Painter,
+    ui: &Ui,
+    top: Rect,
+    viewer: &mut Viewer,
+    row: &PhotoRow,
+    total: usize,
+    light: bool,
+    fit: f32,
+    action: &mut Option<ViewerAction>,
+) {
+    if top.height() <= 0.0 {
+        return;
+    }
+    let pal = lightbox_pal(light);
+    let ink = pal.p_text();
+    let pad = if cfg!(target_os = "macos") { 94.0 } else { 16.0 };
+    let border = if light { ov_black(0.10) } else { ov_white(0.08) };
+    painter.line_segment(
+        [
+            pos2(top.left(), top.bottom() - 0.5),
+            pos2(top.right(), top.bottom() - 0.5),
+        ],
+        Stroke::new(1.0, border),
+    );
+    let cy = top.center().y;
+    let btn_font = crate::hig::medium(11.5);
+    let btn_y = cy - 15.0;
+
+    // ---- 右端组：星标 / 缩放 / 背景 / 检查器（自右向左排，显示顺序从左到右）----
+    let star_label = if row.starred { "★ 已星标" } else { "☆ 星标" };
+    let zoom_label = if viewer.user_zoomed { "适应窗口" } else { "1:1 放大" };
+    let bg_label = viewer.bg.label();
+    let insp_label = if viewer.info_open { "隐藏信息" } else { "显示信息" };
+    let labels: [&str; 4] = [star_label, zoom_label, bg_label, insp_label];
+    let gap = 6.0_f32;
+    let widths: [f32; 4] =
+        labels.map(|l| crate::hig::text_width(painter, l, btn_font.clone()) + 20.0);
+    let total_w = widths.iter().sum::<f32>() + gap * 3.0;
+    let right_x = (top.right() - pad - total_w).max(top.left() + pad);
+    let mut rx = right_x;
+    let mut rects = [Rect::ZERO; 4];
+    for (i, w) in widths.iter().enumerate() {
+        rects[i] = Rect::from_min_size(pos2(rx, btn_y), vec2(*w, 30.0));
+        rx += *w + gap;
+    }
+    let star_resp = ov_button(
+        painter,
+        ui,
+        rects[0],
+        labels[0],
+        btn_font.clone(),
+        ink,
+        light,
+        row.starred,
+        ui.scope_id().with("ov-star"),
+    );
+    if star_resp.clicked() {
+        *action = Some(ViewerAction::ToggleFavorite);
+    }
+    let zoom_resp = ov_button(
+        painter,
+        ui,
+        rects[1],
+        labels[1],
+        btn_font.clone(),
+        ink,
+        light,
+        false,
+        ui.scope_id().with("ov-zoom"),
+    );
+    if zoom_resp.clicked() {
+        if viewer.user_zoomed {
+            viewer.request_fit();
+        } else {
+            viewer.zoom = (fit * 1.22).clamp(ZOOM_MIN, ZOOM_MAX);
+            viewer.fit_pending = false;
+            viewer.user_zoomed = true;
+            viewer.pan = Vec2::ZERO;
+        }
+    }
+    let bg_resp = ov_button(
+        painter,
+        ui,
+        rects[2],
+        labels[2],
+        btn_font.clone(),
+        ink,
+        light,
+        false,
+        ui.scope_id().with("ov-bg"),
     );
     if bg_resp.clicked() {
         *action = Some(ViewerAction::ToggleBg);
     }
-    let _ = bg_resp.on_hover_text("切换背景 · B");
-}
-
-/// 舞台右下的悬浮缩放胶囊（原型 `.zoompill`：适合｜− 读数 +，高 34、圆角 9）。
-#[allow(clippy::too_many_arguments)]
-fn draw_zoom_pill(
-    painter: &egui::Painter,
-    ui: &Ui,
-    lay: &StageLayout,
-    viewer: &Viewer,
-    theme: &Theme,
-    action: &mut Option<ViewerAction>,
-) {
-    let pill = zoom_pill_rect(lay);
-    let cells = zoom_pill_cells(pill);
-    let fit = viewer.fit_pending;
-    let _ = theme;
-    // 原型 `.zoompill{background:rgba(20,20,22,.72)}`：无论舞台亮暗都是深色胶囊，
-    // 叠在浅色照片上也看得见（白色胶囊压在白色舞台上会消失）。
-    let (fill, fg, sub) = (
-        Color32::from_rgba_unmultiplied(20, 20, 22, 196),
-        Color32::from_white_alpha(235),
-        Color32::from_white_alpha(150),
-    );
-    painter.rect_filled(pill, 9.0, fill);
-    painter.line_segment(
-        [
-            pos2(cells.divider_x, pill.center().y - 7.0),
-            pos2(cells.divider_x, pill.center().y + 7.0),
-        ],
-        Stroke::new(1.0, sub.gamma_multiply(0.6)),
-    );
-    let hover_fill = Color32::from_white_alpha(22);
-    let cell = |id: &str, rect: Rect, label: &str, color: Color32| -> bool {
-        let resp = ui.interact(rect, ui.scope_id().with(id), Sense::click());
-        if resp.hovered() {
-            painter.rect_filled(rect, 6.0, hover_fill);
-            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-        }
-        painter.text(
-            pos2(
-                rect.center().x,
-                rect.center().y + TOPBAR_TEXT_DY - crate::theme::optical_shift(11.5),
-            ),
-            Align2::CENTER_CENTER,
-            label,
-            FontId::new(11.5, egui::FontFamily::Proportional),
-            color,
-        );
-        resp.clicked()
-    };
-    if cell("zoom-pill-fit", cells.fit, "适合", if fit { fg } else { sub })
-        && !fit
-    {
-        *action = Some(ViewerAction::ZoomFit);
-    }
-    if cell("zoom-pill-out", cells.minus, "−", fg) {
-        *action = Some(ViewerAction::ZoomOut);
-    }
-    // 读数只在手动缩放过时出现（适配态下「适合」格已说明状态，不画双生簇）。
-    let label = zoom_readout(
-        viewer.fit_pending,
-        viewer.user_zoomed,
-        viewer.zoom,
-        viewer.tex_scale,
-    );
-    if viewer.user_zoomed && label != "适合" {
-        painter.with_clip_rect(cells.read).text(
-            pos2(
-                cells.read.center().x,
-                cells.read.center().y + TOPBAR_TEXT_DY - crate::theme::optical_shift(11.5),
-            ),
-            Align2::CENTER_CENTER,
-            label,
-            FontId::new(11.5, egui::FontFamily::Proportional),
-            sub,
-        );
-    }
-    if cell("zoom-pill-in", cells.plus, "+", fg) {
-        *action = Some(ViewerAction::ZoomIn);
-    }
-}
-
-/// 「显示位置」按平台命名（I3：非 macOS 不写 Finder）。
-fn reveal_label() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "在 Finder 中显示"
-    } else {
-        "在文件管理器中显示"
-    }
-}
-
-/// 说明条（照片正下方）的左右内缩：内容不再贴着窗口边缘。
-const CAPTION_PAD_X: f32 = 20.0;
-
-/// 说明条内容的顶部内缩。
-///
-/// 用户 2026-11-28：「压缩图片和图片名字之间的距离，压缩到十分之一」——原来标题
-/// 从 `caption.top() + 8` 起画，加上说明条上方的留白，照片到标题足有 30 多像素。
-/// 收到 1：字形的上升部自然占掉那一点点，照片下沿几乎贴住标题。
-const CAPTION_PAD_Y: f32 = 1.0;
-
-/// 照片下沿与说明条之间的窄缝。
-///
-/// 用户 2026-11-28：「去掉照片与照片名字之间的这个距离」→「压缩到十分之一」。
-/// 一路从 `2 + 2×8 + 18 + 16（落影）= 52` 收到 0：照片下沿与说明条严格贴合，
-/// 中间只剩落影自身那几像素（见 [`FIT_BOTTOM_ROOM`]）与标题行首的行高。
-const CANVAS_BOTTOM_GAP: f32 = 0.0;
-
-/// `canvas_outer → card → canvas` 每一层在底部再收的像素。
-///
-/// 顶部与底部都是 0：照片一条边顶栏、一条边贴说明条，不再层层叠留白。
-const CANVAS_BOTTOM_STEP: f32 = 0.0;
-
-fn draw_caption(
-    painter: &egui::Painter,
-    lay: &StageLayout,
-    viewer: &Viewer,
-    theme: &Theme,
-    row: &PhotoRow,
-) {
-    let caption = lay.caption;
-    if caption.height() < 20.0 {
-        return;
-    }
-    let bg = viewer.bg.color(theme);
-    let ink = if is_bright(bg) {
-        theme.text_primary
-    } else {
-        Color32::from_white_alpha(230)
-    };
-    let soft = if is_bright(bg) {
-        theme.text_secondary
-    } else {
-        Color32::from_white_alpha(150)
-    };
-
-    // V3：标题 + 日期 + 收藏/标签行，紧贴照片正下方。
-    let title = display_title(row);
-    painter.text(
-        pos2(
-            caption.left() + CAPTION_PAD_X,
-            caption.top() + CAPTION_PAD_Y,
-        ),
-        Align2::LEFT_TOP,
-        title,
-        FontId::new(16.0, egui::FontFamily::Proportional),
-        ink,
-    );
-    let mut line2 = String::new();
-    if let Some(date) = format_taken_date(row.eff_taken_at) {
-        line2.push_str(&date);
-    }
-    if !viewer.caption_text.trim().is_empty() {
-        if !line2.is_empty() {
-            line2.push_str("   ");
-        }
-        line2.push_str(viewer.caption_text.trim());
-    }
-    if !line2.is_empty() {
-        painter.text(
-            pos2(
-                caption.left() + CAPTION_PAD_X,
-                caption.top() + CAPTION_PAD_Y + 22.0,
-            ),
-            Align2::LEFT_TOP,
-            line2,
-            FontId::new(11.5, egui::FontFamily::Proportional),
-            soft,
-        );
-    }
-
-    // 收藏 / 标签行（只读，显示在标题与日期下方）
-    carve_star_and_tags(
+    let insp_resp = ov_button(
         painter,
-        Rect::from_min_max(
-            pos2(
-                caption.left() + CAPTION_PAD_X,
-                caption.top() + CAPTION_PAD_Y + 40.0,
-            ),
-            pos2(
-                caption.left() + caption.width() * 0.5,
-                caption.bottom() - 4.0,
-            ),
-        ),
-        row.starred,
-        &viewer.tags,
-        // M6 S15：评分与旗标在说明条里同排显示（只读；改分在网格点星串 / 数字键）。
-        (row.rating, row.flag),
-        theme,
-        bg,
+        ui,
+        rects[3],
+        labels[3],
+        btn_font.clone(),
+        ink,
+        light,
+        false,
+        ui.scope_id().with("ov-inspector"),
     );
+    if insp_resp.clicked() {
+        *action = Some(ViewerAction::ToggleInfo);
+    }
 
-    // 右侧元数据摘要（只读，不编辑）
-    let summary = caption_summary(viewer);
-    if !summary.is_empty() {
-        let clip = Rect::from_min_max(
-            pos2(caption.left() + caption.width() * 0.45, caption.top()),
-            pos2(caption.right(), caption.top() + 34.0),
-        );
-        painter.with_clip_rect(clip).text(
-            pos2(
-                caption.right() - CAPTION_PAD_X,
-                caption.top() + CAPTION_PAD_Y + 6.0,
-            ),
-            Align2::RIGHT_TOP,
-            summary,
-            FontId::new(11.0, egui::FontFamily::Proportional),
-            soft,
-        );
+    // ---- 左端组：返回图库 / 文件名 / 第 i / n 张 ----
+    let back_label = "← 返回图库";
+    let back_w = crate::hig::text_width(painter, back_label, btn_font.clone()) + 20.0;
+    let back_rect = Rect::from_min_size(pos2(top.left() + pad, btn_y), vec2(back_w, 30.0));
+    let back_resp = ov_button(
+        painter,
+        ui,
+        back_rect,
+        back_label,
+        btn_font.clone(),
+        ink,
+        light,
+        false,
+        ui.scope_id().with("ov-back"),
+    );
+    if back_resp.clicked() {
+        *action = Some(ViewerAction::Close);
     }
-}
 
-/// 说明条里的「收藏 / 标签」一行（V3）。
-#[allow(clippy::too_many_arguments)]
-fn carve_star_and_tags(
-    painter: &egui::Painter,
-    area: Rect,
-    starred: bool,
-    tags: &[String],
-    rating: (i64, bool),
-    theme: &Theme,
-    bg: Color32,
-) {
-    if area.height() < 12.0 {
-        return;
-    }
-    let font = FontId::new(11.0, egui::FontFamily::Proportional);
-    let ink = if is_bright(bg) {
-        theme.text_secondary
-    } else {
-        Color32::from_white_alpha(160)
-    };
-    let chip_color = if is_bright(bg) {
-        Color32::from_black_alpha(18)
-    } else {
-        Color32::from_white_alpha(36)
-    };
-    let cy = area.center().y;
-    let mut x = area.left();
-    if starred {
-        let c = pos2(x + 6.0, cy);
-        icons::draw_star(painter, c, 6.0, theme.star);
-        x += 18.0;
-        painter.text(pos2(x, cy), Align2::LEFT_CENTER, "收藏", font.clone(), ink);
-        x += 30.0;
-    }
-    // M6 S15：5 颗评分星（实心到 N 星）+ 旗标。未评分画灰星（查看器里要看得到位置）。
-    let (r_n, flagged) = rating;
-    for i in 0..5i64 {
-        let c = pos2(x + 6.0 + i as f32 * 13.0, cy);
-        let color = if i < r_n {
-            theme.star
-        } else {
-            theme.star.gamma_multiply(0.28)
-        };
-        icons::draw_star(painter, c, 5.0, color);
-    }
-    x += 5.0 * 13.0 + 6.0;
-    if flagged {
-        painter.text(pos2(x, cy), Align2::LEFT_CENTER, "旗标", font.clone(), ink);
-        x += 34.0;
-    }
-    if tags.is_empty() && !starred && r_n == 0 && !flagged {
+    let name_font = crate::hig::semibold(12.5);
+    let idx_font = crate::hig::regular(11.0);
+    let idx_text = format!("{} / {}", viewer.index + 1, total.max(1));
+    let idx_w = crate::hig::text_width(painter, &idx_text, idx_font.clone());
+    let name_x = back_rect.right() + 10.0;
+    let left_limit = right_x - 10.0;
+    let name_avail = (left_limit - name_x - idx_w - 10.0).max(0.0);
+    if name_avail > 8.0 {
+        let shown = crate::app::hig_library::ellipsize(painter, &row.name, &name_font, name_avail);
+        let name_w = crate::hig::text_width(painter, &shown, name_font.clone()).min(name_avail);
         painter.text(
-            pos2(x, cy),
+            pos2(name_x, cy),
             Align2::LEFT_CENTER,
-            "未收藏 · 未评分 · 无标签",
-            font,
+            shown,
+            name_font,
             ink,
         );
-        return;
-    }
-    let mut shown = 0usize;
-    for label in tags {
-        let galley = painter.layout_no_wrap(label.clone(), font.clone(), ink);
-        let w = galley.size().x + 14.0;
-        if x + w > area.right() {
-            break;
-        }
-        let chip = Rect::from_min_size(pos2(x, cy - 9.0), vec2(w, 18.0));
-        painter.rect_filled(chip, 9.0, chip_color);
-        painter.galley(pos2(x + 7.0, cy - galley.size().y / 2.0), galley, ink);
-        x += w + 5.0;
-        shown += 1;
-    }
-    if shown < tags.len() {
-        painter.text(
-            pos2(x, cy),
-            Align2::LEFT_CENTER,
-            format!("+{}", tags.len() - shown),
-            font,
-            ink,
-        );
-    }
-}
-
-#[allow(clippy::too_many_arguments)] // 胶片条要同时读布局/查看器/主题/照片与交互出口
-fn draw_filmstrip(
-    painter: &egui::Painter,
-    ui: &Ui,
-    lay: &StageLayout,
-    viewer: &Viewer,
-    theme: &Theme,
-    photos: &[PhotoRow],
-    film_thumbs: &[FilmThumb],
-    action: &mut Option<ViewerAction>,
-) {
-    let strip = lay.filmstrip;
-    if strip.height() < 20.0 {
-        return;
-    }
-    let bg = viewer.bg.color(theme);
-    let strip_bg = if is_bright(bg) {
-        Color32::from_white_alpha(150)
-    } else {
-        Color32::from_black_alpha(70)
-    };
-    painter.rect_filled(strip, 0.0, strip_bg);
-
-    let slots = filmstrip_slots(strip, photos.len(), viewer.index);
-    for slot in &slots {
-        let is_current = slot.index == viewer.index;
-        let resp = ui.interact(
-            slot.rect,
-            ui.scope_id().with(("viewer-film", slot.index)),
-            Sense::click(),
-        );
-        let tex = film_thumbs
-            .iter()
-            .find(|t| t.index == slot.index)
-            .and_then(|t| t.tex);
-        if let Some((id, size)) = tex {
-            let fitted = fit_rect(slot.rect, size);
-            painter.image(
-                id,
-                fitted,
-                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        } else {
-            painter.rect_filled(slot.rect, 4.0, theme.chip_bg);
-            let label = format!("{}", slot.index + 1);
+        let idx_x = name_x + name_w + 10.0;
+        if idx_x + idx_w <= top.right() - 4.0 {
             painter.text(
-                slot.rect.center(),
-                Align2::CENTER_CENTER,
-                label,
-                FontId::new(10.5, egui::FontFamily::Proportional),
-                theme.text_secondary,
-            );
-        }
-        if resp.hovered() {
-            painter.rect_filled(
-                slot.rect,
-                4.0,
-                Color32::from_white_alpha(if is_bright(bg) { 50 } else { 26 }),
-            );
-            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-        }
-        if is_current {
-            painter.rect_stroke(
-                slot.rect.expand(2.0),
-                5.0,
-                Stroke::new(2.5, theme.ring_outer),
-                egui::StrokeKind::Outside,
-            );
-        }
-        if resp.clicked() {
-            *action = Some(ViewerAction::JumpTo(slot.index));
-        }
-    }
-
-    // 胶片条两端提示（还有更多时）
-    if let (Some(first), Some(last)) = (slots.first(), slots.last()) {
-        if first.index > 0 {
-            painter.text(
-                pos2(strip.left() + 3.0, strip.center().y),
+                pos2(idx_x, cy),
                 Align2::LEFT_CENTER,
-                "‹",
-                FontId::new(14.0, egui::FontFamily::Proportional),
-                stage_ink_soft(bg),
-            );
-        }
-        if last.index + 1 < photos.len() {
-            painter.text(
-                pos2(strip.right() - 3.0, strip.center().y),
-                Align2::RIGHT_CENTER,
-                "›",
-                FontId::new(14.0, egui::FontFamily::Proportional),
-                stage_ink_soft(bg),
+                idx_text,
+                idx_font,
+                fade(ink, 0.55),
             );
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn draw_statusbar(
+/// 舞台左右翻页圆钮（40 圆、白色大箭头，位置相对 .viewer-stage 左/右 16）。
+fn lightbox_nav_rects(stage: Rect) -> [Rect; 2] {
+    let cy = stage.center().y;
+    let left = Rect::from_min_size(pos2(stage.left() + 16.0, cy - 20.0), vec2(40.0, 40.0));
+    let right = Rect::from_min_size(pos2(stage.right() - 16.0 - 40.0, cy - 20.0), vec2(40.0, 40.0));
+    [left, right]
+}
+
+fn draw_lightbox_chevron(painter: &egui::Painter, center: egui::Pos2, right: bool, color: Color32) {
+    // 原型 I.chevLeftLg：18×18、viewBox 16、stroke-width 1.7、round；路径 (10,3.5)-(5.5,8)-(10,12.5)。
+    let k = 18.0 / 16.0;
+    let x = |v: f32| if right { (16.0 - v - 8.0) * k } else { (v - 8.0) * k };
+    let y = |v: f32| (v - 8.0) * k;
+    let s = Stroke::new(1.7 * k, color);
+    let a = pos2(center.x + x(10.0), center.y + y(3.5));
+    let b = pos2(center.x + x(5.5), center.y + y(8.0));
+    let c = pos2(center.x + x(10.0), center.y + y(12.5));
+    painter.line_segment([a, b], s);
+    painter.line_segment([b, c], s);
+}
+
+fn draw_lightbox_nav(
     painter: &egui::Painter,
+    ui: &Ui,
     lay: &StageLayout,
-    viewer: &Viewer,
-    theme: &Theme,
-    row: &PhotoRow,
-    photo_count: usize,
-    fit: f32,
-    bg: Color32,
+    index: usize,
+    total: usize,
+    action: &mut Option<ViewerAction>,
 ) {
-    let bar = lay.status;
-    // V1：亮色展厅的底栏也是浅色（深字）；暗色保持深底浅字。
-    let light = is_bright(bg);
-    let bar_bg = if light {
-        theme.viewer_chrome_bg
-    } else {
-        Color32::from_rgba_premultiplied(0, 0, 0, 160)
-    };
-    let ink = if light {
-        theme.text_primary
-    } else {
-        Color32::from_white_alpha(215)
-    };
-    let ink_soft = if light {
-        theme.text_secondary
-    } else {
-        Color32::from_white_alpha(150)
-    };
-    painter.rect_filled(bar, 0.0, bar_bg);
-    painter.line_segment(
-        [bar.left_top(), bar.right_top()],
-        Stroke::new(1.0, theme.hairline),
-    );
-    let dims = viewer
-        .dims
-        .map(|(w, h)| format!("{w} × {h}"))
-        .unwrap_or_else(|| format!("{} × {}", row.width.unwrap_or(0), row.height.unwrap_or(0)));
-    let zoom_text = if (viewer.zoom - fit).abs() < 0.005 {
-        "适合".to_string()
-    } else {
-        format!("{}%", (viewer.zoom * 100.0).round() as i32)
-    };
-    let left_font = FontId::new(STATUS_FONT_SIZE, egui::FontFamily::Proportional);
-
-    // 右侧快捷键提示先量宽：窄窗时必须先给它留出位置，再做文件名截断，
-    // 否则左段会一直铺过去、和提示文字叠在一起（原型 .vstat 是 flex + gap，
-    // 每段各占自己的宽度，不会互相压）。
-    let hint = {
-        let mut parts = vec![
-            if viewer.info_open {
-                "I 隐藏信息"
-            } else {
-                "I 显示信息"
-            },
-            "Space 切背景",
-            "C 并排比较",
-        ];
-        if viewer.live_movie.is_some() {
-            parts.push("L 实况");
+    if lay.stage.width() <= 0.0 || lay.stage.height() <= 0.0 {
+        return;
+    }
+    let [prev, next] = lightbox_nav_rects(lay.stage);
+    let fill = ov_rgba(20, 21, 24, 0.55);
+    let hover = ov_white(0.18);
+    let border = ov_white(0.14);
+    let fg = Color32::from_rgb(0xF2, 0xF2, 0xEF);
+    for (rect, right, id) in [
+        (prev, false, "ov-prev"),
+        (next, true, "ov-next"),
+    ] {
+        let resp = ui.interact(rect, ui.scope_id().with(id), Sense::click());
+        let c = rect.center();
+        painter.circle_filled(c, 20.0, if resp.hovered() { hover } else { fill });
+        painter.circle_stroke(c, 19.5, Stroke::new(1.0, border));
+        draw_lightbox_chevron(painter, c, right, fg);
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
-        parts.push("←/→ 翻页");
-        parts.push("Esc 返回");
-        parts.join(" · ")
-    };
-    let hint_font = FontId::new(11.0, egui::FontFamily::Proportional);
-    let hint_w = painter
-        .layout_no_wrap(hint.to_string(), hint_font.clone(), ink_soft)
-        .size()
-        .x;
+        if resp.clicked() && total > 0 {
+            let target = if right {
+                (index + 1) % total
+            } else {
+                (index + total - 1) % total
+            };
+            *action = Some(ViewerAction::JumpTo(target));
+        }
+    }
+}
 
-    // 文件名后面的固定尾段（尺寸 / 第 i/n 张 / 缩放）保持完整，只压文件名本身。
-    // 原型 `.vfoot`：文件名 · 尺寸 · N.N MP · 格式 · 大小 ……（第 i/n 张是产品
-    // 自己的导航信息，原型没有，保留在尺寸之后作为「有意差异」）。
-    let (pw, ph) = viewer
-        .dims
-        .unwrap_or((
-            row.width.unwrap_or(0).clamp(0, u32::MAX as i64) as u32,
-            row.height.unwrap_or(0).clamp(0, u32::MAX as i64) as u32,
-        ));
-    let mp = format!("{:.1} MP", (pw as f64 * ph as f64) / 1_000_000.0);
-    let fmt = file_format(&row.name);
-    let size = human_bytes(row.size_bytes);
-    let anim_note = match viewer.anim.as_ref() {
-        Some(a) => format!("   动画 {} 帧", a.frames.len()),
-        None => String::new(),
-    };
-    let live_note = if viewer.live_movie.is_some() {
-        "   实况"
+fn vi_card(painter: &egui::Painter, rect: Rect, light: bool) {
+    let bg = if light {
+        Color32::WHITE
     } else {
-        ""
+        ov_white(0.045)
     };
-    let tail = format!(
-        "   {}   {}   {}   {}{}{}   第 {} / {} 张   {}",
-        dims, mp, fmt, size, anim_note, live_note, viewer.index + 1, photo_count, zoom_text
-    );
-    let tail_w = painter
-        .layout_no_wrap(tail.clone(), left_font.clone(), ink)
-        .size()
-        .x;
-    let left_start = bar.left() + 10.0;
-    let left_limit = bar.right() - 10.0 - hint_w - 12.0; // 12 = 与提示的最小间距
-    let name_budget = (left_limit - left_start - tail_w).max(0.0);
-    let shown_name = if name_budget < 12.0 {
-        String::new()
-    } else {
-        truncate_to_width(painter, &row.name, 11.5, name_budget, ink)
-    };
-    let left_text = format!("{shown_name}{tail}");
-    let left_w = painter
-        .layout_no_wrap(left_text.clone(), left_font.clone(), ink)
-        .size()
-        .x;
-    // 字形在行框内偏下，补偿后与底栏中心齐平（实测 808 → 804.9）。
-    let bar_cy = bar.center().y - crate::theme::optical_shift(STATUS_FONT_SIZE);
-    painter.text(
-        pos2(left_start, bar_cy),
-        Align2::LEFT_CENTER,
-        left_text,
-        left_font,
-        ink,
-    );
-
-    painter.text(
-        pos2(bar.right() - 10.0, bar_cy),
-        Align2::RIGHT_CENTER,
-        hint,
-        hint_font,
-        ink_soft,
-    );
-
-    draw_star_and_tags(
-        painter,
-        bar,
-        &viewer.tags,
-        bar.left() + 10.0 + left_w + 12.0,
-        bar.right() - 20.0 - hint_w,
-        theme,
-        bg,
+    let border = if light { ov_black(0.08) } else { ov_white(0.07) };
+    painter.rect_filled(rect, 11.0, bg);
+    painter.rect_stroke(
+        rect,
+        11.0,
+        Stroke::new(1.0, border),
+        egui::StrokeKind::Inside,
     );
 }
 
-/// 照片信息栏（M5-V1 r7）：亮 / 暗两套**不同**的结构，按原型 v1.4 还原。
-///
-/// * 亮色：白色圆角面板浮在浅灰底上；大缩略图 + 标题组；日期 / 文件 /
-///   尺寸 / 路径是一条条带圆形图标的两行字段（值在上、注释在下，行间细分隔）；
-///   曝光组在路径之后、相机之前，四小卡并排；最后是状态行与真实直方图。
-/// * 暗色：深色圆角面板；缩略图标题卡下面直接 2x2 曝光格（细线分隔），
-///   再往下才是「文件 / 尺寸 / 大小 / 格式 / 日期 / 相机 / 镜头 / 路径 / 说明」
-///   的密集数据行，最后是状态行与直方图。
-///
-/// 两套都只画真实数据：缺字段用「—」占位，不编造日期 / 相机 / 镜头，
-/// 也不复述原型里的示例 / 只读演示文案。
-fn draw_info_panel(
+fn vi_title(painter: &egui::Painter, x: f32, y: f32, text: &str, ink: Color32) -> f32 {
+    let font = crate::hig::semibold(10.0);
+    let color = fade(ink, 0.55);
+    let g = painter.layout_no_wrap(text.to_string(), font, color);
+    let h = 14.0_f32;
+    let gh = g.size().y;
+    painter.galley(egui::pos2(x, y + ((h - gh) / 2.0).max(0.0)), g, color);
+    h
+}
+
+fn format_taken_datetime(ts: i64) -> String {
+    if ts <= 0 {
+        return "—".to_string();
+    }
+    use chrono::{Local, TimeZone};
+    Local
+        .timestamp_opt(ts, 0)
+        .single()
+        .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
+        .unwrap_or_else(|| "—".to_string())
+}
+
+fn vi_camera_line(e: &picasa_imaging::ExifSummary) -> String {
+    let clean = |o: &Option<String>| {
+        o.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let body = match (clean(&e.make), clean(&e.model)) {
+        (Some(mk), Some(md)) => {
+            if md.to_ascii_lowercase().contains(&mk.to_ascii_lowercase()) {
+                md
+            } else {
+                format!("{mk} {md}")
+            }
+        }
+        (None, Some(md)) => md,
+        (Some(mk), None) => mk,
+        (None, None) => String::new(),
+    };
+    match (body.is_empty(), clean(&e.lens)) {
+        (true, Some(lens)) => lens,
+        (false, Some(lens)) => format!("{body} · {lens}"),
+        (false, None) => body,
+        (true, None) => "无设备信息".to_string(),
+    }
+}
+
+fn vi_params_line(e: &picasa_imaging::ExifSummary) -> String {
+    let clean = |o: &Option<String>| {
+        o.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let iso = clean(&e.iso).map(|v| {
+        if v.to_ascii_uppercase().starts_with("ISO") {
+            v
+        } else {
+            format!("ISO {v}")
+        }
+    });
+    let parts: Vec<String> = [clean(&e.exposure_time), clean(&e.f_number), iso]
+        .into_iter()
+        .flatten()
+        .collect();
+    if parts.is_empty() {
+        "缺失 EXIF".to_string()
+    } else {
+        parts.join(" · ")
+    }
+}
+
+fn vi_format_line(row: &PhotoRow) -> &'static str {
+    if picasa_core::filters::is_raw(&row.name) {
+        "RAW"
+    } else {
+        "JPEG / HEIC"
+    }
+}
+
+fn draw_vi_histogram(painter: &egui::Painter, body: Rect, viewer: &Viewer, ink: Color32) {
+    let Some(hist) = &viewer.histogram else {
+        painter.text(
+            body.center(),
+            Align2::CENTER_CENTER,
+            "原图载入后显示",
+            crate::hig::regular(10.5),
+            fade(ink, 0.45),
+        );
+        return;
+    };
+    const N: usize = 28;
+    let mut bins = [0.0_f32; N];
+    for (i, slot) in bins.iter_mut().enumerate() {
+        let start = i * 256 / N;
+        let end = (((i + 1) * 256 / N).max(start + 1)).min(256);
+        let mut sum = 0.0_f32;
+        for j in start..end {
+            sum += (hist.r[j] + hist.g[j] + hist.b[j]) / 3.0;
+        }
+        *slot = sum;
+    }
+    let max = bins.iter().cloned().fold(0.0_f32, f32::max).max(1e-6);
+    let slot = body.width() / N as f32;
+    let bw = (slot * 6.5 / 8.5).max(1.0);
+    let bottom = body.top() + (body.height() * 58.0 / 60.0);
+    for (i, v) in bins.iter().enumerate() {
+        let frac = (*v / max).clamp(0.0, 1.0).sqrt();
+        let h = 10.0 + 46.0 * frac;
+        let x = body.left() + (i as f32 + 0.5) * slot - bw / 2.0;
+        let bar = Rect::from_min_size(pos2(x, bottom - h), vec2(bw, h));
+        let opacity = (0.24 + h / 80.0).clamp(0.0, 1.0);
+        painter.rect_filled(bar, 1.5, fade(ink, opacity));
+    }
+}
+
+/// 右侧 284px 检查器：直方图 / 拍摄信息 / 标签 / 说明 四张卡片（原型 .viewer-inspector）。
+fn draw_lightbox_inspector(
     painter: &egui::Painter,
-    ui: &Ui,
     panel: Rect,
     viewer: &Viewer,
-    theme: &Theme,
     row: &PhotoRow,
-    id: egui::Id,
-) -> bool {
-    // 原型 `.vinfo`：整条信息栏就是一块面板（`--vcard` 底 + 左侧 1px `--vtool-line`），
-    // 不是「卡片浮在展厅上」；头 36px 只放文件名，正文 14px 内衬。
-    painter.rect_filled(panel, 0.0, theme.viewer_card);
+    light: bool,
+) {
+    if panel.width() <= 0.0 || panel.height() <= 0.0 {
+        return;
+    }
+    let pal = lightbox_pal(light);
+    let ink = pal.p_text();
+    let bg = if light {
+        Color32::from_rgb(0xFA, 0xFA, 0xF8)
+    } else {
+        ov_rgba(22, 23, 25, 0.92)
+    };
+    let border = if light { ov_black(0.10) } else { ov_white(0.08) };
+    painter.rect_filled(panel, 0.0, bg);
     painter.line_segment(
         [panel.left_top(), panel.left_bottom()],
-        Stroke::new(1.0, theme.hairline),
+        Stroke::new(1.0, border),
     );
 
-    let head = Rect::from_min_size(panel.min, vec2(panel.width(), INFO_HEAD_H));
-    painter.line_segment(
-        [
-            pos2(head.left(), head.bottom() - 0.5),
-            pos2(head.right(), head.bottom() - 0.5),
-        ],
-        Stroke::new(1.0, theme.hairline),
+    let ip = painter.with_clip_rect(panel);
+    let content = Rect::from_min_max(
+        pos2(panel.left() + 17.0, panel.top() + 16.0),
+        pos2(panel.right() - 16.0, (panel.bottom() - 16.0).max(panel.top() + 16.0)),
     );
-    let title_budget = (head.width() - INFO_PAD_X - 10.0 - 26.0 - 8.0).max(20.0);
-    painter.text(
-        pos2(head.left() + INFO_PAD_X, head.center().y),
-        Align2::LEFT_CENTER,
-        truncate_to_width(
-            painter,
-            &row.name,
-            INFO_TITLE_FONT,
-            title_budget,
-            theme.text_primary,
-        ),
-        FontId::new(INFO_TITLE_FONT, egui::FontFamily::Proportional),
-        theme.text_primary,
-    );
-
-    let close = Rect::from_center_size(
-        pos2(head.right() - 10.0 - 13.0, head.center().y),
-        vec2(26.0, 26.0),
-    );
-    let close_resp = ui.interact(close, id.with("close"), Sense::click());
-    if close_resp.hovered() {
-        painter.rect_filled(close, 6.0, theme.sidebar_hover);
+    let card_w = content.width();
+    if card_w <= 20.0 {
+        return;
     }
-    icons::draw(
-        painter,
-        Icon::Close,
-        close.shrink(6.0),
-        theme.text_secondary,
-        1.2,
-    );
-    close_resp.clone().on_hover_text("关闭照片信息");
+    // .vi-card padding 11/12 + 1px 边框；box-sizing:border-box，内部偏移 12/13。
+    let pad_x = 13.0_f32;
+    let pad_y = 12.0_f32;
+    let gap_title = 7.0_f32;
+    let card_gap = 14.0_f32;
+    let mut y = content.top();
 
-    let body = Rect::from_min_max(
-        pos2(head.left() + INFO_PAD_X, head.bottom() + INFO_PAD_TOP),
-        pos2(panel.right() - INFO_PAD_X, panel.bottom() - INFO_PAD_BOTTOM),
-    );
-    if body.width() > 0.0 && body.height() > 0.0 {
-        draw_info_body(&painter.with_clip_rect(body), body, viewer, theme, row);
-    }
-    close_resp.clicked()
-}
-
-const INFO_HEAD_H: f32 = 36.0;
-const INFO_PAD_X: f32 = 14.0;
-const INFO_PAD_TOP: f32 = 12.0;
-const INFO_PAD_BOTTOM: f32 = 14.0;
-const INFO_TITLE_FONT: f32 = 12.5;
-const FIELD_LABEL_W: f32 = 52.0;
-const FIELD_GAP: f32 = 10.0;
-const FIELD_FONT: f32 = 11.5;
-
-/// 正文：`dl.fields`（标签 52 + 值）→「曝光」2×2 格 →「位置」→「元数据」→ 直方图。
-///
-/// 结构与 `docs/prototypes/m7-refine-prototype.html` 的 `.vi-body` 一致；
-/// 原型没有的「元数据」与直方图保留为同一套小节样式，不另起卡片。
-fn draw_info_body(
-    clip: &egui::Painter,
-    area: Rect,
-    viewer: &Viewer,
-    theme: &Theme,
-    row: &PhotoRow,
-) {
-    let e = &viewer.exif;
-    let left = area.left();
-    let right = area.right();
-    let val_x = left + FIELD_LABEL_W + FIELD_GAP;
-    let val_w = (right - val_x).max(30.0);
-    let font = FontId::new(FIELD_FONT, egui::FontFamily::Proportional);
-    let line_h = FIELD_FONT * 1.45;
-
-    let fmt = file_format(&row.name);
-    let fmt = if fmt.trim().is_empty() {
-        "—".to_string()
-    } else {
-        fmt
-    };
-    let taken = format_taken_date(row.eff_taken_at).unwrap_or_else(|| "—".into());
-    let camera = join_opt(&e.make, &e.model).unwrap_or_else(|| "—".into());
-    let lens = e.lens.clone().unwrap_or_else(|| "—".into());
-    let fields: [(&str, String); 6] = [
-        ("尺寸", dims_text(row, viewer)),
-        ("大小", human_bytes(row.size_bytes)),
-        ("格式", fmt),
-        ("日期", taken),
-        ("相机", camera),
-        ("镜头", lens),
-    ];
-    let mut y = area.top();
-    for (label, value) in &fields {
-        clip.text(
-            pos2(left, y),
-            Align2::LEFT_TOP,
-            *label,
-            font.clone(),
-            theme.text_secondary,
+    // ---- 1. 直方图 ----
+    {
+        let h = pad_y * 2.0 + 14.0 + gap_title + 60.0;
+        let card = Rect::from_min_size(pos2(content.left(), y), vec2(card_w, h));
+        vi_card(&ip, card, light);
+        let inner_x = card.left() + pad_x;
+        let inner_y = card.top() + pad_y;
+        let th = vi_title(&ip, inner_x, inner_y, "直方图", ink);
+        let body = Rect::from_min_size(
+            pos2(inner_x, inner_y + th + gap_title),
+            vec2(card_w - pad_x * 2.0, 60.0),
         );
-        clip.text(
-            pos2(val_x, y),
-            Align2::LEFT_TOP,
-            truncate_to_width(clip, value, FIELD_FONT, val_w, theme.text_primary),
-            font.clone(),
-            theme.text_primary,
-        );
-        y += line_h;
+        draw_vi_histogram(&ip, body, viewer, ink);
+        y = card.bottom() + card_gap;
     }
 
-    // 曝光 2×2：原型 EV / ISO / 快门 / 光圈；产品没有 EV 字段，用 ISO / 光圈 / 快门 / 焦距。
-    y = info_section_head(clip, left, right, y, "曝光", theme);
-    let expo_gap = 6.0;
-    let cell_w = ((right - left) - expo_gap) / 2.0;
-    let cell_h = 26.0;
-    let cells = [
-        (e.iso.clone(), "ISO"),
-        (e.f_number.clone(), "光圈"),
-        (e.exposure_time.clone(), "快门"),
-        (e.focal_length.clone(), "焦距"),
-    ];
-    for (i, (value, label)) in cells.iter().enumerate() {
-        let cell = Rect::from_min_size(
-            pos2(
-                left + (i % 2) as f32 * (cell_w + expo_gap),
-                y + (i / 2) as f32 * (cell_h + expo_gap),
-            ),
-            vec2(cell_w, cell_h),
-        );
-        clip.rect_filled(cell, 8.0, info_cell_bg(theme));
-        clip.text(
-            pos2(cell.left() + 9.0, cell.center().y),
-            Align2::LEFT_CENTER,
-            *label,
-            FontId::new(9.5, egui::FontFamily::Proportional),
-            theme.text_secondary,
-        );
-        let shown = value
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or("—");
-        clip.text(
-            pos2(cell.right() - 9.0, cell.center().y),
-            Align2::RIGHT_CENTER,
-            truncate_to_width(clip, shown, 11.5, cell_w - 60.0, theme.text_primary),
-            FontId::new(11.5, egui::FontFamily::Proportional),
-            theme.text_primary,
-        );
-    }
-    y += cell_h * 2.0 + expo_gap;
-
-    // 位置：原型 `.path` 10px 次级灰。
-    y = info_section_head(clip, left, right, y, "位置", theme);
-    clip.text(
-        pos2(left, y),
-        Align2::LEFT_TOP,
-        truncate_to_width(
-            clip,
-            &shorten_path(&row.folder_path),
-            10.0,
-            right - left,
-            theme.text_secondary,
-        ),
-        FontId::new(10.0, egui::FontFamily::Proportional),
-        theme.text_secondary,
-    );
-    y += 15.0;
-
-    // 元数据：原型无此节；保留只读状态（时间来源 / 色彩空间 / 元数据）。
-    y = info_section_head(clip, left, right, y, "元数据", theme);
-    for (label, value) in status_rows(viewer) {
-        clip.text(
-            pos2(left, y),
-            Align2::LEFT_TOP,
-            label,
-            font.clone(),
-            theme.text_secondary,
-        );
-        clip.text(
-            pos2(right, y),
-            Align2::RIGHT_TOP,
-            truncate_to_width(clip, &value, FIELD_FONT, val_w, theme.text_primary),
-            font.clone(),
-            theme.text_primary,
-        );
-        y += line_h;
-    }
-
-    // 直方图：钉在正文末尾，超长时由父级裁剪。
-    y = info_section_head(clip, left, right, y, "RGB 直方图", theme);
-    let bar = Rect::from_min_size(pos2(left, y), vec2(right - left, 52.0));
-    if let Some(hist) = &viewer.histogram {
-        draw_histogram(clip, bar, hist);
-    } else {
-        clip.text(
-            pos2(left, y + 2.0),
-            Align2::LEFT_TOP,
-            "原图载入后显示",
-            FontId::new(10.5, egui::FontFamily::Proportional),
-            theme.text_secondary,
-        );
-    }
-}
-
-/// 小节头：距上一内容 14px 画 1px 线，再 10px 起 10px/600 标题；返回内容起点。
-fn info_section_head(
-    clip: &egui::Painter,
-    left: f32,
-    right: f32,
-    y: f32,
-    title: &str,
-    theme: &Theme,
-) -> f32 {
-    let line_y = y + 14.0;
-    clip.line_segment(
-        [pos2(left, line_y), pos2(right, line_y)],
-        Stroke::new(1.0, theme.hairline),
-    );
-    clip.text(
-        pos2(left, line_y + 10.0),
-        Align2::LEFT_TOP,
-        title,
-        crate::theme::semibold(10.0),
-        theme.text_secondary,
-    );
-    line_y + 10.0 + 14.0 * 1.4
-}
-
-/// 曝光小格底色：暗色是白色 7% 叠层，亮色走芯片灰（原型 `.viewer.light .exp`）。
-fn info_cell_bg(theme: &Theme) -> Color32 {
-    if theme.dark {
-        Color32::from_white_alpha(18)
-    } else {
-        theme.chip_bg
-    }
-}
-
-/// 时间来源 / 色彩空间 / 元数据（真实状态，未知写「—」）。
-fn status_rows(viewer: &Viewer) -> Vec<(&'static str, String)> {
-    let dash = |s: &str| {
-        if s.trim().is_empty() {
-            "—".to_string()
-        } else {
-            s.to_string()
+    // ---- 2. 拍摄信息 ----
+    {
+        let kv_font = crate::hig::regular(11.5);
+        let row_h = 11.5_f32 * 1.4;
+        let row_gap = 7.0_f32;
+        let rows: [(&str, String); 4] = [
+            ("时间", format_taken_datetime(row.eff_taken_at)),
+            ("设备", vi_camera_line(&viewer.exif)),
+            ("参数", vi_params_line(&viewer.exif)),
+            ("格式", vi_format_line(row).to_string()),
+        ];
+        // .vi-card gap:7 作用于 title 与每个 .vi-kv 行之间。
+        let h = pad_y * 2.0
+            + 14.0
+            + gap_title
+            + row_h * rows.len() as f32
+            + row_gap * (rows.len() - 1) as f32;
+        let card = Rect::from_min_size(pos2(content.left(), y), vec2(card_w, h));
+        vi_card(&ip, card, light);
+        let inner_x = card.left() + pad_x;
+        let inner_y = card.top() + pad_y;
+        let th = vi_title(&ip, inner_x, inner_y, "拍摄信息", ink);
+        let mut ry = inner_y + th + gap_title;
+        let inner_w = card_w - pad_x * 2.0;
+        for (label, value) in &rows {
+            let cy = ry + row_h / 2.0;
+            ip.text(
+                pos2(inner_x, cy),
+                Align2::LEFT_CENTER,
+                *label,
+                kv_font.clone(),
+                fade(ink, 0.62),
+            );
+            let lw = crate::hig::text_width(&ip, label, kv_font.clone());
+            let avail = (inner_w - lw - 8.0).max(0.0);
+            let shown = crate::app::hig_library::ellipsize(&ip, value, &kv_font, avail);
+            ip.text(
+                pos2(inner_x + inner_w, cy),
+                Align2::RIGHT_CENTER,
+                shown,
+                kv_font.clone(),
+                ink,
+            );
+            ry += row_h + row_gap;
         }
-    };
-    vec![
-        ("时间来源", dash(&viewer.taken_src)),
-        (
-            "色彩空间",
-            dash(viewer.exif.color_space.as_deref().unwrap_or("")),
-        ),
-        ("元数据", dash(&viewer.exif_status)),
-    ]
-}
+        y = card.bottom() + card_gap;
+    }
 
-/// 文件格式：真实扩展名大写（没有扩展名就留空，不猜格式）。
-fn file_format(name: &str) -> String {
-    std::path::Path::new(name)
-        .extension()
-        .and_then(|s| s.to_str())
-        .map(|s| s.to_ascii_uppercase())
-        .unwrap_or_default()
-}
+    // ---- 3. 标签 ----
+    {
+        let tag_font = crate::hig::regular(11.0);
+        let tag_h = 11.0_f32 * 1.4 + 4.0;
+        let tag_gap = 5.0_f32;
+        let inner_w = card_w - pad_x * 2.0;
+        let mut lines = 1usize;
+        if !viewer.tags.is_empty() {
+            let mut x = 0.0_f32;
+            lines = 1;
+            for tag in &viewer.tags {
+                let text = format!("# {tag}");
+                let cw = (crate::hig::text_width(&ip, &text, tag_font.clone()) + 14.0).min(inner_w);
+                if x > 0.0 && x + cw > inner_w + 0.01 {
+                    lines += 1;
+                    x = 0.0;
+                }
+                x += cw + tag_gap;
+            }
+        }
+        let body_h = if viewer.tags.is_empty() {
+            11.0_f32 * 1.4
+        } else {
+            lines as f32 * tag_h + (lines.saturating_sub(1)) as f32 * tag_gap
+        };
+        let h = pad_y * 2.0 + 14.0 + gap_title + body_h;
+        let card = Rect::from_min_size(pos2(content.left(), y), vec2(card_w, h));
+        vi_card(&ip, card, light);
+        let inner_x = card.left() + pad_x;
+        let inner_y = card.top() + pad_y;
+        let th = vi_title(&ip, inner_x, inner_y, "标签", ink);
+        let ty = inner_y + th + gap_title;
+        if viewer.tags.is_empty() {
+            ip.text(
+                pos2(inner_x, ty + (11.0_f32 * 1.4) / 2.0),
+                Align2::LEFT_CENTER,
+                "暂无标签",
+                tag_font,
+                fade(ink, 0.5),
+            );
+        } else {
+            let chip_bg = if light {
+                Color32::from_rgb(0xEF, 0xEF, 0xED)
+            } else {
+                ov_white(0.08)
+            };
+            let mut x = 0.0_f32;
+            let mut line = 0usize;
+            for tag in &viewer.tags {
+                let text = format!("# {tag}");
+                let cw = (crate::hig::text_width(&ip, &text, tag_font.clone()) + 14.0).min(inner_w);
+                if x > 0.0 && x + cw > inner_w + 0.01 {
+                    line += 1;
+                    x = 0.0;
+                }
+                let chip = Rect::from_min_size(
+                    pos2(inner_x + x, ty + line as f32 * (tag_h + tag_gap)),
+                    vec2(cw, tag_h),
+                );
+                ip.rect_filled(chip, 6.0, chip_bg);
+                let clip = ip.with_clip_rect(chip);
+                clip.text(
+                    pos2(chip.left() + 7.0, chip.center().y),
+                    Align2::LEFT_CENTER,
+                    text,
+                    tag_font.clone(),
+                    ink,
+                );
+                x += cw + tag_gap;
+            }
+        }
+        y = card.bottom() + card_gap;
+    }
 
-/// 尺寸文案：优先原图真实尺寸，读不到就回落到库里的宽高。
-fn dims_text(row: &PhotoRow, viewer: &Viewer) -> String {
-    match viewer.dims {
-        Some((w, h)) => format!("{w} × {h}"),
-        None => match (row.width, row.height) {
-            (Some(w), Some(h)) => format!("{w} × {h}"),
-            _ => String::new(),
-        },
+    // ---- 4. 说明 ----
+    {
+        let cap_font = crate::hig::regular(12.0);
+        let empty = viewer.caption_text.trim().is_empty();
+        let text = if empty {
+            "点击图库工具栏「信息」添加说明".to_string()
+        } else {
+            viewer.caption_text.trim().to_string()
+        };
+        let color = fade(ink, if empty { 0.45 } else { 0.92 });
+        let inner_w = card_w - pad_x * 2.0;
+        let galley = ip.layout(text, cap_font, color, inner_w);
+        let body_h = galley.size().y;
+        let h = pad_y * 2.0 + 14.0 + gap_title + body_h;
+        let card = Rect::from_min_size(pos2(content.left(), y), vec2(card_w, h));
+        vi_card(&ip, card, light);
+        let inner_x = card.left() + pad_x;
+        let inner_y = card.top() + pad_y;
+        let th = vi_title(&ip, inner_x, inner_y, "说明", ink);
+        ip.galley(pos2(inner_x, inner_y + th + gap_title), galley, color);
     }
 }
 
 /// 文件大小（二进制单位，与索引管理页同一口径）。
+#[allow(dead_code)]
 fn human_bytes(n: i64) -> String {
     const KB: f64 = 1024.0;
     let f = n.max(0) as f64;
@@ -2706,55 +2307,6 @@ fn human_bytes(n: i64) -> String {
     } else {
         format!("{n} B")
     }
-}
-
-/// 路径缩短：家目录换成 `~`，长路径中段省略（只影响展示，不改真实路径）。
-fn shorten_path(path: &str) -> String {
-    if path.is_empty() {
-        return String::new();
-    }
-    let mut p = path.to_string();
-    if let Some(home) = std::env::var_os("HOME")
-        && let Some(home) = home.to_str()
-        && let Some(rest) = p.strip_prefix(home)
-    {
-        p = format!("~{rest}");
-    }
-    p
-}
-
-/// 单行裁剪：超出宽度就截断补 `…`（信息栏窄，不能画到栏外）。
-fn truncate_to_width(
-    painter: &egui::Painter,
-    text: &str,
-    size: f32,
-    max_w: f32,
-    color: Color32,
-) -> String {
-    let font = FontId::new(size, egui::FontFamily::Proportional);
-    let full = painter.layout_no_wrap(text.to_string(), font.clone(), color);
-    if full.size().x <= max_w {
-        return text.to_string();
-    }
-    let ell_w = painter
-        .layout_no_wrap("…".to_string(), font.clone(), color)
-        .size()
-        .x;
-    let mut out = String::new();
-    let mut w = 0.0;
-    for ch in text.chars() {
-        let cw = painter
-            .layout_no_wrap(ch.to_string(), font.clone(), color)
-            .size()
-            .x;
-        if w + cw + ell_w > max_w {
-            break;
-        }
-        out.push(ch);
-        w += cw;
-    }
-    out.push('…');
-    out
 }
 
 /// M6 P1 S8：并排比较里右图的矩形。
@@ -2850,8 +2402,9 @@ fn fit_rect(outer: Rect, tex: Vec2) -> Rect {
 /// 不留下的后果不是「落影淡」而是**一点也看不见**：横图按高度贴合窗格时照片底边正好
 /// 压在 `main_pane` 底边上，落影整条落在裁剪区外（实测照片下缘之外 0 灰阶，而原型
 /// `.stage img` 下方有约 5 逻辑像素、40 灰阶的暗带）。
-pub fn shadow_room(theme: &Theme) -> f32 {
-    if theme.dark { 12.0 } else { 16.0 }
+pub fn shadow_room(_theme: &Theme) -> f32 {
+    // Lightbox 舞台自带 28px 上下内边距，照片盒直接卡满内容盒，不再额外内缩。
+    0.0
 }
 
 /// 照片真正可用的画布：**顶端不缩进**。
@@ -2859,15 +2412,8 @@ pub fn shadow_room(theme: &Theme) -> f32 {
 /// 落影是 `offset: [0, 4]` 向下投的，上方根本不会露出来，给它留空间只会把照片从顶栏
 /// 下沿往下推一段——用户 2026-11-28 报的「照片和 topbar 之间有一条面板」正是这 16 逻辑
 /// 像素。左右与下边仍按 [`shadow_room`] 收，横图贴宽时左右留白、竖图贴高时底部留白。
-pub fn fit_pane(pane: Rect, theme: &Theme) -> Rect {
-    let r = shadow_room(theme);
-    // 底部只给「向下投的落影」留一点点（offset 4 + blur 6 的一半），不再按 `r` 全留：
-    // 那会把照片从说明条上方推上去一大截（用户 2026-11-28 报的第二处空白）。
-    let bottom = FIT_BOTTOM_ROOM.min(r).max(0.0);
-    Rect::from_min_max(
-        pos2(pane.left() + r, pane.top()),
-        pos2(pane.right() - r, (pane.bottom() - bottom).max(pane.top())),
-    )
+pub fn fit_pane(pane: Rect, _theme: &Theme) -> Rect {
+    pane
 }
 
 /// 「适合」时照片下沿与可用区底边之间的距离。
@@ -2876,8 +2422,6 @@ pub fn fit_pane(pane: Rect, theme: &Theme) -> Rect {
 /// 只需要 1 像素当做抗锯齿缝，照片下沿就贴着标题行。用户要的是「压到十分之一」，
 /// 任何超过两三像素的预留都会在灰底上重新变成一条空带。
 pub const FIT_BOTTOM_ROOM: f32 = 1.0;
-// 照片到说明条的纵向预留合计压到 2 px 以内（原型图注区）。
-const _: () = assert!(CAPTION_PAD_Y <= 1.0 && FIT_BOTTOM_ROOM <= 1.0);
 
 /// 「适合」的实际缩放：先把窗格按 [`fit_pane`] 收一圈，再等比放入照片。
 ///
@@ -2892,8 +2436,9 @@ pub const INFO_CHIP_FONT_SIZE: f32 = 12.5;
 /// 底栏左段（文件名 / 尺寸 / 第 i-n 张 / 缩放）的字号：原型 `.vstat` 12px。
 pub const STATUS_FONT_SIZE: f32 = 12.0;
 
-pub fn photo_radius(theme: &Theme) -> f32 {
-    if theme.dark { 4.0 } else { 22.0 }
+pub fn photo_radius(_theme: &Theme) -> f32 {
+    // 原型 `.viewer-photo-box { border-radius: 10px }`。
+    10.0
 }
 
 /// 主图落影。原型 `.stage img` 是 `box-shadow: 0 18px 40px -16px rgba(0,0,0,.18)`。
@@ -2902,23 +2447,14 @@ pub fn photo_radius(theme: &Theme) -> f32 {
 /// 照片完全等大，而照片随后整块盖住它，外侧一点也露不出来——实测照片下缘之外没有任何
 /// 暗带（0 灰阶），所以「整体略淡」的真实原因是落影根本没画出来。这里给正的 `spread`
 /// 把阴影撑出照片边界，`offset` 让暗带主要落在下方，才是原型那圈柔和的落影。
-pub fn photo_shadow(theme: &Theme) -> egui::Shadow {
-    if theme.dark {
-        // 原型 `box-shadow: 0 24px 64px rgba(0,0,0,.72)`（egui 阴影 blur 向内羽化，
-        // 用 spread 把影子撑到照片外面才看得见）。
-        egui::Shadow {
-            offset: [0, 10],
-            blur: 28,
-            spread: 4,
-            color: egui::Color32::from_black_alpha(150),
-        }
-    } else {
-        egui::Shadow {
-            offset: [0, 4],
-            blur: 6,
-            spread: 0,
-            color: egui::Color32::from_black_alpha(52),
-        }
+pub fn photo_shadow(_theme: &Theme) -> egui::Shadow {
+    // 原型 `.viewer-photo-box { box-shadow: 0 24px 60px rgba(0,0,0,.48) }`。
+    // egui 的 blur 向内羽化，用正的 spread 把影子撑出照片外。
+    egui::Shadow {
+        offset: [0, 18],
+        blur: 42,
+        spread: 8,
+        color: egui::Color32::from_black_alpha(122),
     }
 }
 
@@ -2990,6 +2526,7 @@ fn display_title(row: &PhotoRow) -> String {
 }
 
 /// 拍摄日期（本地时区）。`eff_taken_at` 与网格分组同一口径。
+#[allow(dead_code)]
 fn format_taken_date(ts: i64) -> Option<String> {
     if ts <= 0 {
         return None;
@@ -2999,121 +2536,6 @@ fn format_taken_date(ts: i64) -> Option<String> {
         .timestamp_opt(ts, 0)
         .single()
         .map(|d| d.format("%Y年%-m月%-d日").to_string())
-}
-
-/// 说明条右侧的元数据摘要（有就显示，没有就留白）。
-fn caption_summary(viewer: &Viewer) -> String {
-    let e = &viewer.exif;
-    let parts: Vec<String> = [
-        join_opt(&e.make, &e.model),
-        e.lens.clone(),
-        e.focal_length.clone(),
-        e.f_number.clone(),
-        e.exposure_time.clone(),
-        e.iso.clone().map(|iso| format!("ISO {iso}")),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|s| !s.is_empty())
-    .collect();
-    parts.join(" · ")
-}
-
-/// 底栏**只画标签 chips**（M42-UI-01 / VW-14：只读，超宽收成 `+N`）。
-///
-/// 原型 `.vstat` 只有「文件名 / 宽×高 / 第 i / n 张 / 缩放」四段，星标与
-/// 「收藏」字样不在底栏 —— 它们属于主图下方说明条（`carve_star_and_tags`）。
-/// 说明书 §4.5 要求「底栏收藏与标签只读」，收藏仍在说明条上只读可见，
-/// 这里不重复画一颗星。
-#[allow(clippy::too_many_arguments)]
-fn draw_star_and_tags(
-    painter: &egui::Painter,
-    bar: Rect,
-    tags: &[String],
-    start_x: f32,
-    max_x: f32,
-    theme: &Theme,
-    bg: Color32,
-) {
-    let font = FontId::new(11.0, egui::FontFamily::Proportional);
-    let mut x = start_x;
-    let cy = bar.center().y;
-    if x > max_x {
-        return;
-    }
-    let ink = stage_ink(bg);
-
-    let chip_color = if is_bright(bg) {
-        Color32::from_black_alpha(24)
-    } else {
-        Color32::from_white_alpha(40)
-    };
-    let mut shown = 0usize;
-    for label in tags {
-        let galley = painter.layout_no_wrap(label.clone(), font.clone(), ink);
-        let w = galley.size().x + 12.0;
-        if x + w > max_x {
-            break;
-        }
-        let chip = Rect::from_min_size(pos2(x, cy - 9.0), vec2(w, 18.0));
-        painter.rect_filled(chip, 8.0, chip_color);
-        painter.galley(
-            pos2(x + 6.0, cy - galley.size().y / 2.0),
-            galley,
-            Color32::WHITE,
-        );
-        x += w + 4.0;
-        shown += 1;
-    }
-    if shown < tags.len() {
-        let more = format!("+{}", tags.len() - shown);
-        let galley = painter.layout_no_wrap(more, font, ink);
-        painter.galley(pos2(x, cy - galley.size().y / 2.0), galley, Color32::WHITE);
-    }
-    let _ = theme;
-}
-
-fn join_opt(a: &Option<String>, b: &Option<String>) -> Option<String> {
-    match (a, b) {
-        (Some(a), Some(b)) => Some(format!("{a} {b}")),
-        (Some(a), None) => Some(a.clone()),
-        (None, Some(b)) => Some(b.clone()),
-        (None, None) => None,
-    }
-}
-
-/// 画 RGB 直方图：三条半透明折线叠在半透明底上。
-fn draw_histogram(painter: &egui::Painter, bar: Rect, hist: &picasa_imaging::Histogram) {
-    // 用户 2026-11-25：去掉直方图底下的灰框（原来的 chip 底色 + 1px 描边）。
-    // 原型 `.histo` 只有一排彩色柱，没有底板也没有边框（css/v13.css:157-161），
-    // 之前那圈灰框在卡片底部看着像多出来一个盒子。
-    let channels: [(&[f32; 256], Color32); 3] = [
-        (&hist.r, Color32::from_rgba_unmultiplied(255, 80, 80, 150)),
-        (&hist.g, Color32::from_rgba_unmultiplied(80, 230, 110, 150)),
-        (&hist.b, Color32::from_rgba_unmultiplied(90, 140, 255, 150)),
-    ];
-    for (data, color) in channels {
-        let mut mesh = egui::Mesh::default();
-        let n = data.len();
-        if n < 2 {
-            continue;
-        }
-        // 顶点：1 个基角 + n 个柱顶 + 1 个收尾基角 = n + 2。
-        // 三角形：(0, i+1, i+2)，i 取 0..n-1，最后一个用到顶点 n+1，
-        // 不能走成 n+2（越界会被 epaint 判成 invalid mesh 直接 panic）。
-        let base = pos2(bar.left(), bar.bottom());
-        mesh.colored_vertex(base, color);
-        for (i, v) in data.iter().enumerate() {
-            let x = bar.left() + (i as f32 / (n - 1) as f32) * bar.width();
-            let y = bar.bottom() - v.clamp(0.0, 1.0) * (bar.height() - 2.0);
-            mesh.colored_vertex(pos2(x, y), color);
-        }
-        mesh.colored_vertex(pos2(bar.right(), bar.bottom()), color);
-        for i in 0..n - 1 {
-            mesh.add_triangle(0, i as u32 + 1, i as u32 + 2);
-        }
-        painter.add(egui::Shape::Mesh(std::sync::Arc::new(mesh)));
-    }
 }
 
 #[cfg(test)]
@@ -3141,13 +2563,11 @@ mod m6_p0_viewer_readout_tests {
 }
 
 #[cfg(test)]
-mod tests {
+mod lightbox_tests {
     use super::*;
     use eframe::egui::Pos2;
     use picasa_core::Appearance;
     use picasa_db::PhotoRow;
-
-    // ---- 夹具 ---------------------------------------------------------------
 
     fn photo(id: i64, taken_at: i64) -> PhotoRow {
         PhotoRow {
@@ -3184,69 +2604,6 @@ mod tests {
         Rect::from_min_size(Pos2::ZERO, STAGE)
     }
 
-    /// 无窗口后端跑一帧查看器，返回（动作，本帧所有文本）。
-    ///
-    /// 纹理增量必须显式丢弃（`drop_without_applying_deltas`）：直接 drop
-    /// `FullOutput` 会触发 epaint 的「有未应用纹理增量」panic。
-    fn run_stage(
-        viewer: &mut Viewer,
-        rows: &[PhotoRow],
-        appearance: Appearance,
-        film: &[FilmThumb],
-    ) -> (Option<ViewerAction>, Vec<String>) {
-        run_stage_at(viewer, rows, appearance, film, 0.0)
-    }
-
-    /// 同上，但把**帧时间**拨到 `time` 秒后再画——用于验证「空闲很久也不藏控件」。
-    fn run_stage_at(
-        viewer: &mut Viewer,
-        rows: &[PhotoRow],
-        appearance: Appearance,
-        film: &[FilmThumb],
-        time: f64,
-    ) -> (Option<ViewerAction>, Vec<String>) {
-        let ctx = egui::Context::default();
-        crate::theme::apply(&ctx, appearance);
-        let theme = Theme::for_appearance(appearance);
-        let input = egui::RawInput {
-            screen_rect: Some(stage_rect()),
-            max_texture_side: Some(2048),
-            time: Some(time),
-            ..Default::default()
-        };
-        let mut action = None;
-        let out = ctx.run_ui(input, |ui| {
-            action = show(ui, viewer, rows, &theme, true, film);
-        });
-        let texts = texts(&out);
-        out.drop_without_applying_deltas();
-        (action, texts)
-    }
-
-    /// 同上，但用调用方给的窗口尺寸（窄窗文件名截断测试用）。
-    fn run_stage_in(
-        viewer: &mut Viewer,
-        rows: &[PhotoRow],
-        appearance: Appearance,
-        rect: Rect,
-    ) -> (Option<ViewerAction>, Vec<String>) {
-        let ctx = egui::Context::default();
-        crate::theme::apply(&ctx, appearance);
-        let theme = Theme::for_appearance(appearance);
-        let input = egui::RawInput {
-            screen_rect: Some(rect),
-            max_texture_side: Some(2048),
-            ..Default::default()
-        };
-        let mut action = None;
-        let out = ctx.run_ui(input, |ui| {
-            action = show(ui, viewer, rows, &theme, true, &[]);
-        });
-        let texts = texts(&out);
-        out.drop_without_applying_deltas();
-        (action, texts)
-    }
-
     fn texts(out: &egui::FullOutput) -> Vec<String> {
         fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
             match shape {
@@ -3266,762 +2623,58 @@ mod tests {
         v
     }
 
-    fn has_text(texts: &[String], needle: &str) -> bool {
-        texts.iter().any(|t| t.contains(needle))
+    fn run_stage(
+        viewer: &mut Viewer,
+        rows: &[PhotoRow],
+        appearance: Appearance,
+    ) -> (Option<ViewerAction>, Vec<String>) {
+        run_stage_in(viewer, rows, appearance, stage_rect())
     }
 
-    /// 两个矩形是否有**正面积**重叠（共用边线不算遮挡）。
-    fn overlaps(a: Rect, b: Rect) -> bool {
-        let x = a.left().max(b.left()) < a.right().min(b.right());
-        let y = a.top().max(b.top()) < a.bottom().min(b.bottom());
-        x && y
-    }
-
-    // ---- AC-VW-STAGE --------------------------------------------------------
-
-    /// 默认展厅可见：大图区（画布）、说明条、胶片条，三者纵向不重叠。
-    /// 用户 2026-11-25：照片信息栏底下那个灰框要拆掉。
-    ///
-    /// 直方图原来是「chip 底色 + 1px separator 描边」的一个盒子，原型 `.histo`
-    /// 只有一排彩色柱（css/v13.css:157-161），没有底板也没有边框。
-    #[test]
-    fn histogram_draws_bars_without_a_chip_box() {
-        let src = include_str!("viewer.rs");
-        let start = src.find("fn draw_histogram(").expect("直方图绘制函数");
-        let end = src[start..].find("#[cfg(test)]").expect("测试模块") + start;
-        let body = &src[start..end];
-        assert!(
-            !body.contains("theme.chip_bg"),
-            "直方图不该再铺 chip 底色（那就是灰框）"
-        );
-        assert!(
-            !body.contains("rect_stroke"),
-            "直方图不该再画 1px 描边（灰框的边）"
-        );
-        assert!(body.contains("Mesh"), "彩色柱还得画");
-    }
-
-    /// 原型 `.vinfo` 是**一块**扁平面板：`--vcard` 底 + 左侧 1px `--vtool-line`，
-    /// 没有卡片、没有落影、没有第二层底板（M7 1:1 校准）。
-    #[test]
-    fn info_panel_is_a_single_flat_panel_like_the_prototype() {
-        let src = include_str!("viewer.rs");
-        let start = src.find("fn draw_info_panel(").expect("信息栏绘制函数");
-        let end = src[start..].find("fn draw_info_body(").expect("正文函数") + start;
-        let code: String = src[start..end]
-            .lines()
-            .filter(|l| !l.trim_start().starts_with("//"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(
-            code.contains("rect_filled(panel, 0.0, theme.viewer_card)"),
-            "整条面板应只铺一层 viewer_card 底：{code}"
-        );
-        assert_eq!(
-            code.matches("rect_filled(panel").count(),
-            1,
-            "只能有一层底板（不许卡片套底板）：{code}"
-        );
-        assert!(
-            code.contains("panel.left_top()"),
-            "左侧要有 1px 分隔线（原型 --vtool-line）"
-        );
-        assert!(!code.contains("photo_shadow"), "扁平面板不该带落影：{code}");
-        assert!(!code.contains("shrink2"), "扁平面板没有内缩卡片：{code}");
-        assert!(
-            code.contains("INFO_HEAD_H"),
-            "头 36px 是原型 .vi-head 的高度"
-        );
-    }
-
-    /// 展厅底色必须是整块铺满的：信息栏不铺底板后，靠的就是 `show()` 那一层 `bg`。
-    #[test]
-    fn stage_background_covers_the_info_column() {
-        let src = include_str!("viewer.rs");
-        let start = src.find("pub fn show(").expect("show");
-        let end = src[start..].find("let Some(row)").expect("取行") + start;
-        let body = &src[start..end];
-        assert!(
-            body.contains("painter.rect_filled(rect, 0.0, bg)"),
-            "整块展厅（含信息栏那一列）要先铺满底色，信息栏才敢不铺底板"
-        );
-    }
-
-    #[test]
-    fn live_frame_keeps_video_aspect_inside_the_slot() {
-        let outer = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
-        let r = live_aspect_rect(outer, 1600, 900);
-        assert!((r.width() / r.height() - 16.0 / 9.0).abs() < 1e-3);
-        assert_eq!(r.center(), outer.center());
-        // 竖屏视频按高度填满、左右留黑边。
-        let p = live_aspect_rect(outer, 900, 1600);
-        assert!((p.width() / p.height() - 9.0 / 16.0).abs() < 1e-3);
-        assert_eq!(p.height(), outer.height());
-    }
-
-    #[test]
-    fn live_pill_is_hidden_in_slideshow() {
-        let src = include_str!("viewer.rs");
-        let i = src.find("viewer.live_movie.is_some() && !viewer.slideshow").expect("实况按钮门条件");
-        let body = &src[i..i + 200];
-        assert!(body.contains("!compare_active"), "比较模式也不该出现实况按钮");
-    }
-
-    #[test]
-    fn default_stage_has_canvas_caption_and_filmstrip() {
-        let lay = layout(stage_rect(), false, false, false);
-        assert!(
-            lay.canvas.height() > 200.0,
-            "主图区应有足够高度：{:?}",
-            lay.canvas
-        );
-        assert!(
-            lay.caption.height() > 20.0,
-            "说明条应存在：{:?}",
-            lay.caption
-        );
-        assert!(
-            lay.filmstrip.height() > 20.0,
-            "胶片条应存在：{:?}",
-            lay.filmstrip
-        );
-        // 纵向顺序（§4.5）：canvas → caption → filmstrip → status
-        assert!(lay.canvas.bottom() <= lay.caption.top() + 0.5);
-        assert!(
-            (lay.caption.top() - lay.canvas.bottom() - 18.0).abs() < 0.5,
-            "照片区下内边距应为原型 .viewer-canvas 的 18：{}",
-            lay.caption.top() - lay.canvas.bottom()
-        );
-        assert!(lay.caption.bottom() <= lay.filmstrip.top() + 0.5);
-        assert!(lay.filmstrip.bottom() <= lay.status.top() + 0.5);
-        // 关闭信息栏时没有右栏
-        assert!(lay.info_panel.is_none());
-    }
-
-    /// 无窗口跑一帧：默认展厅里大图 / 说明条 / 胶片条都有内容可画。
-    #[test]
-    fn default_stage_draws_title_and_filmstrip_cells() {
-        let rows = photos(5);
-        let mut v = Viewer::new(0);
-        let (_action, texts) = run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let all = texts.join("\n");
-        assert!(all.contains("IMG_0001"), "说明条 / 底栏应出现标题：{all}");
-        assert!(all.contains("第 1 / 5 张"), "底栏四段信息：{all}");
-        // M8：胶片条是原型式的小图槽（64×46），不再画占位编号。
-        let slots = filmstrip_slots(
-            layout(stage_rect(), true, false, false).filmstrip,
-            rows.len(),
-            0,
-        );
-        assert_eq!(slots.len(), 5, "胶片条应显示 5 个槽位");
-    }
-
-    /// 信息栏打开 → 主图与胶片条被**推窄**（几何不重叠），关闭后恢复。
-    #[test]
-    fn info_panel_pushes_stage_instead_of_overlaying() {
-        let closed = layout(stage_rect(), false, false, false);
-        let open = layout(stage_rect(), true, false, false);
-        let panel = open.info_panel.expect("打开时应有信息栏");
-        let info_w = info_panel_width(stage_rect().width(), false);
-        assert!((panel.width() - info_w).abs() < 0.5);
-        // 推窄：舞台列宽减少的信息栏宽度
-        assert!(open.stage.width() < closed.stage.width());
-        assert!((closed.stage.width() - open.stage.width() - info_w).abs() < 0.5);
-        assert!(open.canvas.width() < closed.canvas.width());
-        assert!(open.filmstrip.width() < closed.filmstrip.width());
-        // 不遮挡：面板与主图 / 胶片条 / 说明条**面积不重叠**（允许共用边线）
-        assert!(
-            !overlaps(panel, open.canvas),
-            "{panel:?} 盖住了主图 {:?}",
-            open.canvas
-        );
-        assert!(!overlaps(panel, open.filmstrip));
-        assert!(!overlaps(panel, open.caption));
-        assert!(open.stage.right() <= panel.left() + 0.5);
-        // 关闭后主图恢复宽度
-        let reopened = layout(stage_rect(), false, false, false);
-        assert!((reopened.canvas.width() - closed.canvas.width()).abs() < 0.5);
-    }
-
-    /// `M5-V1` 未验收项①：信息栏按窗口宽度的 25% 取宽，并夹在 300–480。
-    ///
-    /// 钉住的是**原型锚点**，不是实现细节：原型 v1.4 在 1280 逻辑宽下
-    /// 原型 `.info-panel` 是**固定像素宽**：亮色 `width:328px;flex:0 0 328px`、
-    /// 暗色 `width:316px;flex-basis:316px`（`css/app.css`）。换窗口不变，只有
-    /// 可用宽度本身不够时才退让。
-    #[test]
-    fn info_panel_width_is_fixed_per_theme_like_the_prototype() {
-        for w in [1280.0_f32, 1440.0, 1800.0, 1920.0, 3840.0] {
-            assert!(
-                (info_panel_width(w, false) - INFO_W).abs() < 0.25,
-                "亮色 {w} 逻辑宽都应是固定 {INFO_W}，实际 {}",
-                info_panel_width(w, false)
-            );
-            assert!(
-                (info_panel_width(w, true) - INFO_DARK_W).abs() < 0.25,
-                "暗色 {w} 逻辑宽都应是固定 {INFO_DARK_W}，实际 {}",
-                info_panel_width(w, true)
-            );
-        }
-        // 两套主题的宽度必须不同（原型 328 / 316）——由模块级 const 断言锁定。
-        // 窗口比固定宽还窄时退让到窗口宽度，但不许为负、不许反超。
-        for w in [320.0_f32, 300.0, 200.0] {
-            let light = info_panel_width(w, false);
-            assert!((light - w).abs() < 0.25, "{w} 时应退让到 {w}，实际 {light}");
-            assert!(light <= w);
-            // 400 比固定宽还宽，应保持固定值不退让。
-            assert!((info_panel_width(400.0, false) - INFO_W).abs() < 0.25);
-            assert!((info_panel_width(400.0, true) - INFO_DARK_W).abs() < 0.25);
-        }
-        // 退化输入不产出负宽。
-        assert_eq!(info_panel_width(0.0, false), 0.0);
-        assert_eq!(info_panel_width(-10.0, true), 0.0);
-    }
-
-    /// `M5-V1` 未验收项②：圆角加在**照片本身**上，亮色大圆角、暗色小圆角。
-    ///
-    /// 原型 `.stage img` 亮色 `border-radius:22px`、暗色 `6px`。此前 r7 把
-    /// 圆角做在外层白色画框上（照片本身直角），实窗看起来是「方图套白框」，
-    /// 正是这一项要修掉的问题。
-    #[test]
-    fn photo_radius_matches_prototype_per_theme() {
-        assert_eq!(
-            photo_radius(&Theme::for_appearance(Appearance::Light)),
-            22.0,
-            "亮色照片圆角应为原型 22"
-        );
-        assert_eq!(
-            photo_radius(&Theme::for_appearance(Appearance::Dark)),
-            4.0,
-            "暗色照片圆角应为原型 4"
-        );
-        // 亮暗两套必须真的不同（原型刻意分两档，不是同一个值换皮）。
-        assert_ne!(
-            photo_radius(&Theme::for_appearance(Appearance::Light)),
-            photo_radius(&Theme::for_appearance(Appearance::Dark))
-        );
-    }
-
-    /// 落影必须在照片外侧看得见：`offset` 向下、`spread` 不吞掉、颜色不是全透明。
-    ///
-    /// 不能只测「Shadow 结构存在」——`blur` 在 egui 里是**向内羽化**，`spread: 0` 时阴影
-    /// 与照片等大、被照片整块盖住，外侧一点也露不出来（这正是此前「落影整体略淡」的
-    /// 真相：实测照片下缘之外 0 灰阶）。
-    #[test]
-    fn photo_shadow_is_pushed_outward_and_downward() {
-        for appearance in [Appearance::Light, Appearance::Dark] {
-            let theme = Theme::for_appearance(appearance);
-            let sh = photo_shadow(&theme);
-            assert!(sh.offset[1] > 0, "落影要向下偏移，否则照片下方没有暗带");
-            assert!(
-                sh.blur >= 4,
-                "模糊至少要够软（{}），否则边缘像一条硬线",
-                sh.blur
-            );
-            assert!(
-                sh.color.a() > 32,
-                "落影太淡看不见（alpha {}）",
-                sh.color.a()
-            );
-            // 阴影的形状与照片自己的圆角一致。
-            assert!(photo_radius(&theme) > 0.0, "照片圆角不能为 0");
-        }
-    }
-
-    /// 「适合」要给落影留出空间：没有留白时照片底边压在窗格底边上，落影整条被裁掉。
-    #[test]
-    fn fit_reserves_room_for_the_drop_shadow() {
-        for appearance in [Appearance::Light, Appearance::Dark] {
-            let theme = Theme::for_appearance(appearance);
-            let room = shadow_room(&theme);
-            assert!(room >= 8.0, "落影预留空间太小：{room}");
-            let pane = stage_rect();
-            let iw = 4000.0;
-            let ih = 3000.0;
-            let with_room = fit_zoom(pane, iw, ih, &theme);
-            let without_room = fit_scale(pane.size(), iw, ih);
-            assert!(
-                with_room < without_room,
-                "适合没有为落影收一圈：{with_room} 应小于 {without_room}"
-            );
-        }
-    }
-
-    /// 查看器里两处字号按原型取：信息胶囊 12.5（`.info-toggle`）、底栏 12（`.vstat`）。
-    ///
-    /// 此前两者都是 11.5，逐像素比对时看出来的——字号偏小会让整条顶栏「显得松」。
-    #[test]
-    fn viewer_text_sizes_follow_the_prototype() {
-        assert_eq!(INFO_CHIP_FONT_SIZE, 12.5);
-        assert_eq!(STATUS_FONT_SIZE, 12.0);
-    }
-
-    /// 信息栏开关是纯切换：打开一次变关、再开一次变开（I 键同路径）。
-    #[test]
-    fn info_toggle_is_reversible() {
-        let mut v = Viewer::new(0);
-        assert!(v.info_open, "默认打开（沿用 viewer_info_open=true）");
-        v.toggle_info();
-        assert!(!v.info_open);
-        v.toggle_info();
-        assert!(v.info_open);
-    }
-
-    /// 顶栏「照片信息」是纯图标按钮（原型 `.vtbtn`），点击仍切换信息栏。
-    #[test]
-    fn v5_info_icon_still_toggles_the_panel() {
-        for appearance in [Appearance::Light, Appearance::Dark] {
-            let ctx = egui::Context::default();
-            crate::theme::apply(&ctx, appearance);
-            let theme = Theme::for_appearance(appearance);
-            let rows = photos(2);
-            let mut v = Viewer::new(0);
-            v.info_open = false;
-            let lay = layout(stage_rect(), true, false, false);
-            let info = crate::hig_viewer::info_button_rect(lay.top);
-            assert!(
-                lay.top.contains_rect(info),
-                "{appearance:?}：图标必须在顶栏内"
-            );
-            let input = egui::RawInput {
-                screen_rect: Some(stage_rect()),
-                max_texture_side: Some(2048),
-                ..Default::default()
-            };
-            let out = ctx.run_ui(input, |ui| {
-                let _ = show(ui, &mut v, &rows, &theme, true, &[]);
-            });
-            out.drop_without_applying_deltas();
-            let mut action = None;
-            let pos = info.center();
-            for pressed in [true, false] {
-                let mut input = egui::RawInput {
-                    screen_rect: Some(stage_rect()),
-                    max_texture_side: Some(2048),
-                    ..Default::default()
-                };
-                input.events.push(egui::Event::PointerMoved(pos));
-                input.events.push(egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed,
-                    modifiers: Default::default(),
-                });
-                let out = ctx.run_ui(input, |ui| {
-                    action = show(ui, &mut v, &rows, &theme, true, &[]);
-                });
-                out.drop_without_applying_deltas();
-            }
-            assert_eq!(
-                action,
-                Some(ViewerAction::ToggleInfo),
-                "{appearance:?}：点图标应开关信息栏"
-            );
-        }
-    }
-
-    /// 缩放簇：− 与 + 之间夹一个只读读数（原型 `.zoom-readout`），
-    /// 三者在轨道内互不重叠，读数能表达「适合」与百分比两种状态。
-    #[test]
-    fn zoom_pill_has_fit_minus_readout_plus() {
-        let lay = layout(stage_rect(), true, false, false);
-        let pill = zoom_pill_rect(&lay);
-        let c = zoom_pill_cells(pill);
-        assert!(lay.stage.contains_rect(pill), "胶囊应浮在舞台内：{pill:?}");
-        assert!(pill.width() > 130.0, "胶囊四格宽度：{}", pill.width());
-        assert!((c.fit.left() - pill.left()).abs() < 0.01);
-        assert!((c.plus.right() - pill.right()).abs() < 0.01);
-        assert!(
-            c.fit.right() <= c.minus.left()
-                && c.minus.right() <= c.read.left()
-                && c.read.right() <= c.plus.left(),
-            "四格顺序应为 适合 → − → 读数 → +"
-        );
-        // 默认「适合」；手动缩放后胶囊读数写百分比，且不再有 100% 格。
-        let rows = photos(2);
-        let mut v = Viewer::new(0);
-        let (_a, texts) = run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let all = texts.join("\n");
-        assert!(all.contains("适合"), "默认应显示「适合」：{all}");
-        assert!(!all.contains("100%"), "100% 格已随原型删除：{all}");
-        v.zoom_actual();
-        v.zoom_in();
-        let (_a2, t2) = run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let all2 = t2.join("\n");
-        assert!(all2.contains("125%"), "手动缩放后应显示百分比：{all2}");
-    }
-
-
-    /// 顶栏「显示位置」按原型是**纯图标**（locate 图钉），不再是一条带文字的宽按钮。
-    #[test]
-    fn reveal_button_is_icon_only_and_compact() {
-        let lay = layout(stage_rect(), true, false, false);
-        let [_, heart, reveal, ..] = topbar_left_rects(lay.top);
-        assert!(
-            (reveal.width() - heart.width()).abs() < 0.01,
-            "四个图标钮应等宽：reveal={reveal:?} heart={heart:?}"
-        );
-        assert!(reveal.width() <= 30.0, "原型 `.vtbtn` 图标钮 26 宽");
-        let rows = photos(2);
-        let mut v = Viewer::new(0);
-        let (_a, texts) = run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let all = texts.join("\n");
-        assert!(
-            !all.contains("在 Finder 中显示") && !all.contains("在文件管理器中显示"),
-            "显示位置应是纯图标：{all}"
-        );
-    }
-
-
-    /// 信息栏缩略图是**正方形 cover + 圆角**，不是按比例内缩的变形图。
-    #[test]
-    fn info_thumb_uses_cover_crop_not_fit() {
-        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(64.0, 64.0));
-        // 横图 3:2：左右裁掉，UV 高度满、宽度收窄。
-        let uv = cover_uv(rect, vec2(3000.0, 2000.0));
-        assert!((uv.height() - 1.0).abs() < 1e-6, "横图不该上下裁");
-        assert!(uv.width() < 1.0 && uv.width() > 0.6, "应左右裁：{uv:?}");
-        assert!((uv.center().x - 0.5).abs() < 1e-6, "居中裁切");
-        // 竖图反过来：上下裁、宽度满。
-        let uv2 = cover_uv(rect, vec2(2000.0, 3000.0));
-        assert!((uv2.width() - 1.0).abs() < 1e-6, "竖图不该左右裁");
-        assert!(uv2.height() < 1.0);
-        // 边长相同（正方形）不裁。
-        let uv3 = cover_uv(rect, vec2(800.0, 800.0));
-        assert!((uv3.width() - 1.0).abs() < 1e-6 && (uv3.height() - 1.0).abs() < 1e-6);
-        // 退化输入不 panic
-        assert_eq!(cover_uv(rect, vec2(0.0, 0.0)).width(), 1.0);
-    }
-
-    /// 底栏按原型只有「文件名 / 尺寸 / 第 i-n 张 / 缩放」四段：
-    /// 不再画星标与「收藏」字样（收藏在说明条上只读可见）。
-    /// 标签 chips 仍必须保留（说明书 §4.5、VW-14）。
-    #[test]
-    fn statusbar_shows_no_star_but_keeps_readonly_tags() {
-        let rows = photos(3);
-        let mut v = Viewer::new(1); // 第 2 张 starred = true
-        v.tags = vec!["旅行".into()];
-        let (_a, texts) = run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let all = texts.join("\n");
-        assert!(all.contains("第 2 / 3 张"), "哨兵：四段信息仍在：{all}");
-        // 底栏没有「收藏」两字（说明条那边是「收藏 · 旅行」一行，只出现一次）
-        assert_eq!(
-            texts.iter().filter(|t| t.as_str() == "收藏").count(),
-            1,
-            "「收藏」只该出现在说明条：{all}"
-        );
-        assert!(all.contains("旅行"), "标签 chips 必须保留：{all}");
-        // 四段信息仍在
-        assert!(all.contains("IMG_0002"));
-        assert!(all.contains("4000 × 3000"));
-    }
-
-    /// 工具条仍有缩放 −/+，且两者都在顶栏内、不互相重叠。
-    #[test]
-    fn toolbar_keeps_zoom_minus_and_plus() {
-        let lay = layout(stage_rect(), true, false, false);
-        let pill = zoom_pill_rect(&lay);
-        let c = zoom_pill_cells(pill);
-        assert!(c.minus.width() > 10.0 && c.plus.width() > 10.0);
-        assert!(!c.minus.intersects(c.plus));
-        assert!(lay.stage.contains_rect(pill), "缩放胶囊在舞台右下");
-        assert!(!pill.intersects(lay.top), "缩放胶囊不占顶栏");
-        let info = info_toggle_rect(lay.top);
-        assert!(!c.plus.intersects(info));
-        let rows = photos(2);
-        let mut v = Viewer::new(0);
-        let (_a, all) = run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let all = all.join("\n");
-        assert!(all.contains('−') && all.contains('+'), "{all}");
-        assert!(all.contains("适合"), "{all}");
-        assert!(!all.contains("100%"), "100% 格已删除：{all}");
-    }
-
-
-    /// 窄窗：文件名槽位先收窄，信息胶囊仍然完整落在顶栏内（控件常驻不裁切）。
-    #[test]
-    fn topbar_chip_stays_inside_on_a_narrow_window() {
-        for w in [1280.0_f32, 900.0, 760.0] {
-            let top = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, TOP_H));
-            let info = info_toggle_rect(top);
-            let name = filename_slot_rect(top);
-            assert!(top.contains_rect(info), "w={w} 信息图标越界：{info:?}");
-            assert!(name.right() <= info.left(), "w={w} 文件名与信息图标重叠");
-            assert!((info.width() - TB_INFO_W).abs() < 0.01, "信息图标宽度固定");
-        }
-    }
-
-
-    /// 用户要求：「照片信息」胶囊锚定在查看器 topbar 最右侧（内缩 8px），
-    /// 不随窗口变宽而回到缩放控件旁。多档宽度都钉住右对齐，且始终在顶栏内。
-    #[test]
-    fn info_chip_is_pinned_to_the_right_edge_of_the_topbar() {
-        for w in [1800.0_f32, 1280.0, 900.0, 760.0] {
-            let top = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, TOP_H));
-            let bg = stage_button_rect(top);
-            assert!(
-                (top.right() - bg.right() - TB_EDGE).abs() < 0.01,
-                "w={w} 宽按钮应贴顶栏右端（内缩 {TB_EDGE}px）：bg={bg:?}"
-            );
-            let info = info_toggle_rect(top);
-            assert!(
-                (info.right() - (bg.left() - TB_BG_GAP)).abs() < 0.01,
-                "w={w} 信息图标在宽按钮左侧"
-            );
-            assert!(top.contains_rect(info), "w={w} 信息图标越界");
-            let name = filename_slot_rect(top);
-            assert!(name.right() <= info.left(), "w={w} 文件名与信息图标重叠");
-        }
-    }
-
-
-    /// 窄窗长文件名：顶栏按原型 `.vfile` 的 `text-overflow:ellipsis` 截断补 `…`，
-    /// 不再靠 clip_rect 把右端（含扩展名）硬切掉。
-    #[test]
-    fn long_filename_is_ellipsized_not_hard_clipped_in_a_narrow_window() {
-        let long = "a-very-long-photo-file-name-that-needs-ellipsis.jpg";
-        let mut row = photo(1, 1_600_000_000);
-        row.name = long.to_string();
-        // 文件名槽位上限 340 px，远小于这段 54 字符的文件名。
-        let rect = Rect::from_min_size(Pos2::ZERO, vec2(760.0, 820.0));
-        let mut v = Viewer::new(0);
-        let (_, texts) = run_stage_in(&mut v, &[row], Appearance::Light, rect);
-        // m9：顶栏不再放文件名，长文件名在右侧检查器标题里按可用宽度换行（原型行为），
-        // 不再截断成省略号——完整文件名必须留在文本里，不能硬裁掉尾部。
-        let shown = texts
-            .iter()
-            .find(|t| t.starts_with("a-very-long"))
-            .expect("检查器标题应画出文件名");
-        assert_eq!(shown, long, "长名应换行完整显示而不是被裁掉：{shown}");
-        assert!(
-            !texts.iter().any(|t| t.starts_with("a-ver") && t.ends_with('…')),
-            "m9 不再用省略号截断标题：{texts:?}"
-        );
-    }
-
-    /// 宽窗（文件名槽位够宽）不应出现省略号，完整文件名照常显示。
-    #[test]
-    fn short_filename_is_not_ellipsized_on_a_wide_window() {
-        let name = "IMG_0001.jpg";
-        let mut row = photo(1, 1_600_000_000);
-        row.name = name.to_string();
-        let mut v = Viewer::new(0);
-        let (_, texts) = run_stage_in(&mut v, &[row], Appearance::Light, stage_rect());
-        assert!(
-            texts.iter().any(|t| t == name),
-            "宽窗应完整显示文件名：{texts:?}"
-        );
-    }
-
-    /// 窄窗底栏：文件名先被截断，保证「第 i/n 张」与右侧提示仍完整、不重叠。
-    #[test]
-    fn long_filename_in_statusbar_keeps_tail_and_hint_visible() {
-        let mut row = photo(1, 1_600_000_000);
-        row.name = "an-extremely-long-file-name-for-the-status-bar-test.jpg".to_string();
-        let rect = Rect::from_min_size(Pos2::ZERO, vec2(760.0, 820.0));
-        let mut v = Viewer::new(0);
-        v.info_open = false;
-        let (_, texts) = run_stage_in(&mut v, &[row], Appearance::Light, rect);
-        let all = texts.join("\n");
-        assert!(all.contains("第 1 / 1 张"), "尾段应保留：{all}");
-        assert!(all.contains("4000 × 3000"), "尺寸段应保留：{all}");
-        assert!(all.contains("缩放 "), "右侧应有真实缩放读数：{all}");
-        assert!(!all.contains("纵向看图占比"), "硬编码假指标必须删除：{all}");
-        assert!(texts.iter().any(|t| t.contains('…')), "长文件名应补省略号：{all}");
-    }
-
-    /// V6：展厅控件常驻——空闲很久后顶栏 / 说明条 / 胶片条 / 信息栏 / 底栏仍在。
-    ///
-    /// 老实现按鼠标静止 3 秒藏 chrome，Linux 截图里只剩照片；这里把帧时间
-    /// 拨到 600 秒（远超旧的 3 秒阈值）仍要求所有控件文字出现。
-    #[test]
-    fn v6_viewer_chrome_never_auto_hides_when_idle() {
-        let rows = photos(4);
-        for appearance in [Appearance::Light, Appearance::Dark] {
-            let mut v = Viewer::new(0);
-            let (_, texts) = run_stage_at(&mut v, &rows, appearance, &[], 600.0);
-            let all = texts.join("\n");
-            assert!(all.contains("返回图库"), "{appearance:?}：顶栏常驻：{all}");
-            assert!(
-                all.contains("尺寸"),
-                "{appearance:?}：信息栏常驻：{all}"
-            );
-            assert!(
-                all.contains("第 1 / 4 张"),
-                "{appearance:?}：底栏常驻：{all}"
-            );
-            assert!(all.contains("适合"), "{appearance:?}：缩放簇常驻：{all}");
-        }
-    }
-
-    /// 亮 / 暗两套主题画出同一套展厅结构（§5.5 不得行为分叉）。
-    #[test]
-    fn both_themes_render_same_stage_structure() {
-        let rows = photos(3);
-        for appearance in [Appearance::Light, Appearance::Dark] {
-            let mut v = Viewer::new(0);
-            let lay = layout(stage_rect(), true, false, false);
-            assert!(lay.info_panel.is_some(), "{appearance:?} 也必须有信息栏");
-            let (_a, texts) = run_stage(&mut v, &rows, appearance, &[]);
-            let all = texts.join("\n");
-            assert!(all.contains("尺寸"), "{appearance:?}: {all}");
-            assert!(all.contains("第 1 / 3 张"), "{appearance:?}: {all}");
-            assert!(all.contains("返回图库"), "{appearance:?}: {all}");
-        }
-    }
-
-    // ---- 胶片条 -------------------------------------------------------------
-
-    /// 当前项必然落在可见槽位里，且槽位下标从当前项附近开窗。
-    #[test]
-    fn filmstrip_keeps_current_item_visible() {
-        let rect = layout(stage_rect(), true, false, false).filmstrip;
-        for current in [0usize, 1, 7, 40, 41] {
-            let slots = filmstrip_slots(rect, 42, current);
-            assert!(!slots.is_empty());
-            assert!(
-                slots.iter().any(|s| s.index == current),
-                "current={current} 必须可见：{:?}",
-                slots.iter().map(|s| s.index).collect::<Vec<_>>()
-            );
-            // 槽位按顺序、不越界
-            for w in slots.windows(2) {
-                assert_eq!(w[1].index, w[0].index + 1);
-            }
-            assert!(slots.iter().all(|s| s.index < 42));
-            assert!(slots.iter().all(|s| s.rect.right() <= rect.right() + 0.5));
-        }
-    }
-
-    /// 点击跳转程序接口：点在槽位里返回该下标，点空白返回 None。
-    #[test]
-    fn filmstrip_hit_maps_click_to_photo_index() {
-        let rect = layout(stage_rect(), true, false, false).filmstrip;
-        let slots = filmstrip_slots(rect, 5, 2);
-        let target = slots[0];
-        assert_eq!(
-            filmstrip_hit(rect, 5, 2, target.rect.center()),
-            Some(target.index)
-        );
-        // 每个槽位中心都能命中自己
-        for slot in &slots {
-            assert_eq!(
-                filmstrip_hit(rect, 5, 2, slot.rect.center()),
-                Some(slot.index)
-            );
-        }
-        // 空白处不命中
-        assert_eq!(
-            filmstrip_hit(rect, 5, 2, rect.left_top() + vec2(1.0, 1.0)),
-            None
-        );
-        assert_eq!(filmstrip_hit(rect, 0, 0, rect.center()), None);
-    }
-
-    /// 点击槽位真的产生 `JumpTo` 动作（用真实指针事件驱动一帧）。
-    #[test]
-    fn clicking_filmstrip_cell_emits_jump() {
-        let rows = photos(6);
-        let mut v = Viewer::new(0);
+    fn run_stage_in(
+        viewer: &mut Viewer,
+        rows: &[PhotoRow],
+        appearance: Appearance,
+        rect: Rect,
+    ) -> (Option<ViewerAction>, Vec<String>) {
         let ctx = egui::Context::default();
-        crate::theme::apply(&ctx, Appearance::Light);
-        let theme = Theme::for_appearance(Appearance::Light);
-        let rect = stage_rect();
-        // v.info_open 默认 true —— 必须用与 show() 一致的布局算槽位。
-        let lay = layout(rect, true, false, false);
-        let slots = filmstrip_slots(lay.filmstrip, rows.len(), v.index);
-        let target = slots[2];
-        let pos = target.rect.center();
-
-        // 第 1 帧：建立交互层（无点击）
-        let first = egui::RawInput {
+        crate::theme::apply(&ctx, appearance);
+        let theme = Theme::for_appearance(appearance);
+        let input = egui::RawInput {
             screen_rect: Some(rect),
             max_texture_side: Some(2048),
             ..Default::default()
         };
-        let frame1 = ctx.run_ui(first, |ui| {
-            let _ = show(ui, &mut v, &rows, &theme, true, &[]);
-        });
-        frame1.drop_without_applying_deltas();
-        // 第 2 帧：按下
-        let mut press = egui::RawInput {
-            screen_rect: Some(rect),
-            max_texture_side: Some(2048),
-            ..Default::default()
-        };
-        press.events.push(egui::Event::PointerMoved(pos));
-        press.events.push(egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: Default::default(),
-        });
-        let frame2 = ctx.run_ui(press, |ui| {
-            let _ = show(ui, &mut v, &rows, &theme, true, &[]);
-        });
-        frame2.drop_without_applying_deltas();
-        // 第 3 帧：松开 → click
-        let mut release = egui::RawInput {
-            screen_rect: Some(rect),
-            max_texture_side: Some(2048),
-            ..Default::default()
-        };
-        release.events.push(egui::Event::PointerMoved(pos));
-        release.events.push(egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: Default::default(),
-        });
         let mut action = None;
-        let out = ctx.run_ui(release, |ui| {
-            action = show(ui, &mut v, &rows, &theme, true, &[]);
+        let out = ctx.run_ui(input, |ui| {
+            action = show(ui, viewer, rows, &theme, true, &[]);
         });
+        let ts = texts(&out);
         out.drop_without_applying_deltas();
-        assert_eq!(
-            action,
-            Some(ViewerAction::JumpTo(target.index)),
-            "点胶片条应跳到第 {} 张",
-            target.index
-        );
+        (action, ts)
     }
 
-    /// 实况播放按钮必须真的能点：画布（`click_and_drag`）注册在前、翻页热区在后，
-    /// 命中测试里谁在上面取决于注册顺序。这条盯着「点『停止』应停止播放、且不顺带翻页」——
-    /// 两种失效方式都会让用户觉得按钮不好用。
-    #[test]
-    fn live_play_pill_click_stops_playback_and_does_not_turn_page() {
-        let rows = photos(3);
-        let mut v = Viewer::new(0);
-        v.live_checked_for = Some(rows[0].id);
-        v.live_movie = Some(std::path::PathBuf::from("/tmp/live-fixture.mov"));
-        v.live_playing = true;
+    fn click_at(
+        viewer: &mut Viewer,
+        rows: &[PhotoRow],
+        appearance: Appearance,
+        pos: Pos2,
+    ) -> Option<ViewerAction> {
         let ctx = egui::Context::default();
-        crate::theme::apply(&ctx, Appearance::Light);
-        let theme = Theme::for_appearance(Appearance::Light);
+        crate::theme::apply(&ctx, appearance);
+        let theme = Theme::for_appearance(appearance);
         let rect = stage_rect();
-        // `show` 默认信息栏是开的：窗格被推窄到 316 宽的信息栏左边，测试必须同一套布局。
-        let pane = layout_ex(rect, true, false, false, false, true, false).main_pane;
-        // 和 `show` 用同一套几何：照片 4000×3000 → 适合缩放 → 控件锚在照片左下角。
-        let fit = fit_zoom(pane, 4000.0, 3000.0, &theme);
-        let img = Rect::from_center_size(
-            fit_pane(pane, &theme).center(),
-            vec2(4000.0 * fit, 3000.0 * fit),
-        );
-        let pos = live_chip_rect(pane, img).center();
         let raw = |events: Vec<egui::Event>| egui::RawInput {
             screen_rect: Some(rect),
             max_texture_side: Some(2048),
             events,
             ..Default::default()
         };
-        // 第 1 帧：建立交互层，无点击。
-        let first = ctx.run_ui(raw(vec![]), |ui| {
-            let _ = show(ui, &mut v, &rows, &theme, true, &[]);
+        let f1 = ctx.run_ui(raw(vec![]), |ui| {
+            let _ = show(ui, viewer, rows, &theme, true, &[]);
         });
-        first.drop_without_applying_deltas();
-        // 第 2 帧：在药丸上按下。
-        let press = ctx.run_ui(
+        f1.drop_without_applying_deltas();
+        let f2 = ctx.run_ui(
             raw(vec![
                 egui::Event::PointerMoved(pos),
                 egui::Event::PointerButton {
@@ -4032,13 +2685,12 @@ mod tests {
                 },
             ]),
             |ui| {
-                let _ = show(ui, &mut v, &rows, &theme, true, &[]);
+                let _ = show(ui, viewer, rows, &theme, true, &[]);
             },
         );
-        press.drop_without_applying_deltas();
-        // 第 3 帧：松开 → click。
+        f2.drop_without_applying_deltas();
         let mut action = None;
-        let release = ctx.run_ui(
+        let f3 = ctx.run_ui(
             raw(vec![
                 egui::Event::PointerMoved(pos),
                 egui::Event::PointerButton {
@@ -4049,621 +2701,527 @@ mod tests {
                 },
             ]),
             |ui| {
-                action = show(ui, &mut v, &rows, &theme, true, &[]);
+                action = show(ui, viewer, rows, &theme, true, &[]);
             },
         );
-        release.drop_without_applying_deltas();
-        assert!(!v.live_playing, "点『停止』应停止播放");
-        assert_eq!(action, None, "点实况按钮不应顺带翻页");
+        f3.drop_without_applying_deltas();
+        action
     }
 
-    /// 胶片条跳转后的当前项高亮由 `is_current` 判定（同一份下标事实）。
-    #[test]
-    fn filmstrip_current_slot_is_highlighted_by_index() {
-        let rect = layout(stage_rect(), false, false, false).filmstrip;
-        let slots = filmstrip_slots(rect, 9, 4);
-        let current: Vec<usize> = slots
-            .iter()
-            .filter(|s| s.index == 4)
-            .map(|s| s.index)
-            .collect();
-        assert_eq!(current, vec![4], "当前项在胶片条里恰好一个高亮槽位");
+    fn has_text(ts: &[String], needle: &str) -> bool {
+        ts.iter().any(|t| t.contains(needle))
     }
 
-    // ---- AC-VW-ZOOM ---------------------------------------------------------
+    // ---- 全屏 Lightbox 几何 1:1 -------------------------------------------
 
-    /// 缩放连续变化且落在 5%–800%；PageDown = 适合；1 = 100% 且不打分。
     #[test]
-    fn zoom_range_fit_and_actual() {
+    fn layout_matches_fullscreen_lightbox_prototype() {
+        let lay = layout(stage_rect(), true, false, false);
+        assert_eq!(TOP_H, 50.0);
+        assert_eq!(lay.top.height(), 50.0);
+        assert_eq!(lay.top.width(), 1280.0);
+        let panel = lay.info_panel.expect("默认检查器打开");
+        assert_eq!(panel.width(), 284.0);
+        assert_eq!(panel.top(), lay.top.bottom());
+        assert_eq!(panel.bottom(), 820.0);
+        assert_eq!(panel.right(), 1280.0);
+        assert_eq!(lay.stage.right(), panel.left());
+        assert_eq!(lay.stage.top(), lay.top.bottom());
+        assert_eq!(lay.stage.bottom(), 820.0);
+        // 无底栏 / 独立说明条 / 胶片条：高度都收成 0。
+        assert_eq!(lay.status.height(), 0.0);
+        assert_eq!(lay.caption.height(), 0.0);
+        assert_eq!(lay.filmstrip.height(), 0.0);
+        // .viewer-stage padding: 28px 68px。
+        assert!((lay.canvas.left() - (lay.stage.left() + 68.0)).abs() < 1e-4);
+        assert!((lay.canvas.right() - (lay.stage.right() - 68.0)).abs() < 1e-4);
+        assert!((lay.canvas.top() - (lay.stage.top() + 28.0)).abs() < 1e-4);
+        assert!((lay.canvas.bottom() - (lay.stage.bottom() - 28.0)).abs() < 1e-4);
+        assert_eq!(lay.main_pane, lay.canvas);
+        assert!(lay.compare_pane.is_none());
+    }
+
+    #[test]
+    fn info_panel_width_is_fixed_284_like_prototype() {
+        for w in [760.0_f32, 1024.0, 1280.0, 1920.0, 3840.0] {
+            assert_eq!(info_panel_width(w, false), INFO_W);
+            assert_eq!(info_panel_width(w, true), INFO_DARK_W);
+            assert_eq!(info_panel_width(w, false), 284.0);
+        }
+        assert_eq!(info_panel_width(200.0, false), 200.0);
+        assert_eq!(info_panel_width(0.0, false), 0.0);
+        assert_eq!(info_panel_width(-1.0, true), 0.0);
+    }
+
+    #[test]
+    fn inspector_pushes_stage_instead_of_overlaying() {
+        let open = layout(stage_rect(), true, false, false);
+        let closed = layout(stage_rect(), false, false, false);
+        let panel = open.info_panel.unwrap();
+        let x_overlap = panel.left().max(open.stage.left()) < panel.right().min(open.stage.right());
+        let y_overlap = panel.top().max(open.stage.top()) < panel.bottom().min(open.stage.bottom());
+        assert!(!(x_overlap && y_overlap), "检查器与舞台不得重叠");
+        assert_eq!(closed.stage.width() - open.stage.width(), 284.0);
+        assert!(closed.info_panel.is_none());
+    }
+
+    #[test]
+    fn photo_box_defaults_to_680_and_fits_stage() {
+        let lay = layout(stage_rect(), true, false, false);
+        let theme = Theme::for_appearance(Appearance::Light);
+        let fit = fit_zoom(lay.main_pane, 4000.0, 3000.0, &theme);
+        assert!((4000.0 * fit - 680.0).abs() < 0.01, "默认照片盒宽 680：{}", 4000.0 * fit);
+        assert!((3000.0 * fit - 510.0).abs() < 0.01);
+        assert!(3000.0 * fit <= lay.main_pane.height());
+        // 小图按 CSS width:680 同样拉到 680 宽（不被 min(1.0) 卡住）。
+        let small = fit_zoom(lay.main_pane, 400.0, 300.0, &theme);
+        assert!((400.0 * small - 680.0).abs() < 0.01);
+        // 高图受 max-height:100% 限制。
+        let tall = fit_zoom(lay.main_pane, 3000.0, 6000.0, &theme);
+        assert!((6000.0 * tall - lay.main_pane.height()).abs() < 0.01);
+        assert!(3000.0 * tall <= 680.0);
+    }
+
+    #[test]
+    fn photo_radius_and_shadow_follow_lightbox_css() {
+        for a in [Appearance::Light, Appearance::Dark] {
+            let t = Theme::for_appearance(a);
+            assert_eq!(photo_radius(&t), 10.0);
+            let sh = photo_shadow(&t);
+            assert!(sh.offset[1] > 0);
+            assert!(sh.blur >= 30);
+            assert!(sh.color.a() >= 100);
+        }
+    }
+
+    // ---- 背景三态（原型 dark / black / light）------------------------------
+
+    #[test]
+    fn background_cycle_matches_prototype_dark_black_light() {
+        let mut v = Viewer::new(0);
+        assert_eq!(v.bg, Bg::Black);
+        assert_eq!(Bg::Black.label(), "背景：深灰");
+        assert_eq!(Bg::Black.color(&Theme::light()), Color32::from_rgb(0x12, 0x13, 0x16));
+        assert!(!Bg::Black.is_light());
+        v.toggle_bg();
+        assert_eq!(v.bg, Bg::Grey);
+        assert_eq!(Bg::Grey.label(), "背景：纯黑");
+        assert_eq!(Bg::Grey.color(&Theme::dark()), Color32::BLACK);
+        v.toggle_bg();
+        assert_eq!(v.bg, Bg::White);
+        assert_eq!(Bg::White.label(), "背景：浅灰");
+        assert_eq!(Bg::White.color(&Theme::dark()), Color32::from_rgb(0xEE, 0xED, 0xE8));
+        assert!(Bg::White.is_light());
+        v.toggle_bg();
+        assert_eq!(v.bg, Bg::Black);
+        // 旧持久化编号不变。
+        assert_eq!(Bg::Black.code(), 0);
+        assert_eq!(Bg::White.code(), 1);
+        assert_eq!(Bg::Grey.code(), 2);
+        assert_eq!(Bg::from_code(0), Bg::Black);
+        assert_eq!(Bg::from_code(1), Bg::White);
+        assert_eq!(Bg::from_code(2), Bg::Grey);
+    }
+
+    // ---- 顶栏文案与交互 -----------------------------------------------------
+
+    #[test]
+    fn topbar_renders_prototype_labels() {
         let rows = photos(3);
         let mut v = Viewer::new(0);
-        run_stage(&mut v, &rows, Appearance::Light, &[]);
+        let (_a, ts) = run_stage(&mut v, &rows, Appearance::Light);
+        let all = ts.join("\n");
+        for needle in [
+            "← 返回图库",
+            "IMG_0001.jpg",
+            "1 / 3",
+            "☆ 星标",
+            "1:1 放大",
+            "背景：深灰",
+            "隐藏信息",
+        ] {
+            assert!(has_text(&ts, needle), "顶栏缺「{needle}」：{all}");
+        }
+        assert!(!all.contains("第 1 / 3 张"), "旧底栏文案不应再出现：{all}");
+        assert!(!all.contains("RGB 直方图"), "旧直方图标题不应再出现：{all}");
+        assert!(!all.contains("胶片条"), "原型 Lightbox 无胶片条开关：{all}");
 
-        // 连续放大直到上限
+        // 已星标照片显示「★ 已星标」。
+        let mut v1 = Viewer::new(1);
+        let (_a, ts1) = run_stage(&mut v1, &rows, Appearance::Dark);
+        assert!(has_text(&ts1, "★ 已星标"));
+        assert!(has_text(&ts1, "2 / 3"));
+
+        // 关闭检查器、切背景、手动缩放后的按钮文案。
+        v.toggle_info();
+        v.toggle_bg();
+        v.zoom_actual();
+        let (_a, ts2) = run_stage(&mut v, &rows, Appearance::Dark);
+        let all2 = ts2.join("\n");
+        for needle in ["显示信息", "背景：纯黑", "适应窗口"] {
+            assert!(has_text(&ts2, needle), "缺「{needle}」：{all2}");
+        }
+    }
+
+    #[test]
+    fn long_filename_is_ellipsized_only_when_topbar_is_narrow() {
+        let mut row = photo(1, 1_600_000_000);
+        let long = "a-very-long-photo-file-name-that-needs-ellipsis.jpg";
+        row.name = long.into();
+        let mut v = Viewer::new(0);
+        // 宽窗完整保留文件名。
+        let (_a, wide) = run_stage_in(&mut v, &[row.clone()], Appearance::Light, stage_rect());
+        assert!(wide.iter().any(|t| t == long), "宽窗应完整显示文件名：{wide:?}");
+        // 窄窗（620）文件名让位，补省略号。
+        let narrow_rect = Rect::from_min_size(Pos2::ZERO, vec2(620.0, 820.0));
+        let (_a, narrow) = run_stage_in(&mut v, &[row], Appearance::Light, narrow_rect);
+        assert!(
+            narrow.iter().any(|t| t.starts_with("a-very-long") && t.ends_with('…')),
+            "窄窗应补省略号：{narrow:?}"
+        );
+    }
+
+    // ---- 右侧检查器 ---------------------------------------------------------
+
+    #[test]
+    fn inspector_renders_four_prototype_cards_and_real_data() {
+        let rows = photos(3);
+        let mut v = Viewer::new(0);
+        v.tags = vec!["旅行".into(), "京都".into()];
+        v.caption_text = "日落时分的山谷".into();
+        v.exif = picasa_imaging::ExifSummary {
+            make: Some("SONY".into()),
+            model: Some("ILCE-7M3".into()),
+            lens: Some("FE 35mm F1.8".into()),
+            exposure_time: Some("1/250 s".into()),
+            f_number: Some("f/1.8".into()),
+            iso: Some("100".into()),
+            ..Default::default()
+        };
+        v.histogram = Some(picasa_imaging::Histogram {
+            r: [0.5; 256],
+            g: [0.25; 256],
+            b: [0.75; 256],
+            pixels: 100,
+        });
+        let (_a, ts) = run_stage(&mut v, &rows, Appearance::Light);
+        let all = ts.join("\n");
+        for needle in [
+            "直方图",
+            "拍摄信息",
+            "时间",
+            "设备",
+            "参数",
+            "格式",
+            "SONY ILCE-7M3 · FE 35mm F1.8",
+            "1/250 s · f/1.8 · ISO 100",
+            "JPEG / HEIC",
+            "标签",
+            "# 旅行",
+            "# 京都",
+            "说明",
+            "日落时分的山谷",
+        ] {
+            assert!(has_text(&ts, needle), "检查器缺「{needle}」：{all}");
+        }
+        // 有真实直方图时不显示空态。
+        assert!(!all.contains("原图载入后显示"), "{all}");
+    }
+
+    #[test]
+    fn inspector_empty_states_match_prototype_copy() {
+        let rows = photos(1);
+        let mut v = Viewer::new(0);
+        let (_a, ts) = run_stage(&mut v, &rows, Appearance::Light);
+        let all = ts.join("\n");
+        assert!(has_text(&ts, "暂无标签"), "{all}");
+        assert!(has_text(&ts, "点击图库工具栏「信息」添加说明"), "{all}");
+        assert!(has_text(&ts, "无设备信息"), "{all}");
+        assert!(has_text(&ts, "缺失 EXIF"), "{all}");
+        assert!(has_text(&ts, "原图载入后显示"), "{all}");
+    }
+
+    #[test]
+    fn inspector_light_mode_renders_same_cards() {
+        let rows = photos(2);
+        let mut v = Viewer::new(0);
+        v.bg = Bg::White;
+        v.tags = vec!["胶片".into()];
+        let (_a, ts) = run_stage(&mut v, &rows, Appearance::Dark);
+        let all = ts.join("\n");
+        for needle in ["直方图", "拍摄信息", "标签", "# 胶片", "说明", "背景：浅灰"] {
+            assert!(has_text(&ts, needle), "浅灰 Lightbox 缺「{needle}」：{all}");
+        }
+    }
+
+    #[test]
+    fn histogram_is_drawn_as_lightbox_bars_not_legacy_mesh() {
+        let src = include_str!("viewer.rs");
+        let start = src.find("fn draw_vi_histogram(").expect("直方图函数");
+        let end = src[start..].find("fn draw_lightbox_inspector(").expect("检查器函数") + start;
+        let body = &src[start..end];
+        assert!(body.contains("rect_filled(bar, 1.5"), "应为圆角柱条");
+        assert!(!body.contains("Mesh"), "不再使用旧折线网格");
+        assert!(body.contains("opacity"), "柱条透明度应随高度变化");
+    }
+
+    // ---- 舞台翻页圆钮 -------------------------------------------------------
+
+    #[test]
+    fn nav_buttons_are_40px_circles_at_stage_edges() {
+        let lay = layout(stage_rect(), true, false, false);
+        let [prev, next] = lightbox_nav_rects(lay.stage);
+        assert_eq!(prev.size(), vec2(40.0, 40.0));
+        assert_eq!(next.size(), vec2(40.0, 40.0));
+        assert_eq!(prev.left(), lay.stage.left() + 16.0);
+        assert_eq!(next.right(), lay.stage.right() - 16.0);
+        assert_eq!(prev.center().y, lay.stage.center().y);
+        assert_eq!(next.center().y, lay.stage.center().y);
+        assert!(lay.stage.contains_rect(prev));
+        assert!(lay.stage.contains_rect(next));
+    }
+
+    #[test]
+    fn nav_click_emits_wrapping_jump() {
+        let rows = photos(3);
+        let lay = layout(stage_rect(), true, false, false);
+        let [prev, next] = lightbox_nav_rects(lay.stage);
+        let mut v = Viewer::new(0);
+        assert_eq!(
+            click_at(&mut v, &rows, Appearance::Light, next.center()),
+            Some(ViewerAction::JumpTo(1))
+        );
+        let mut v = Viewer::new(2);
+        assert_eq!(
+            click_at(&mut v, &rows, Appearance::Light, next.center()),
+            Some(ViewerAction::JumpTo(0)),
+            "最后一张的下一张回到第一张（原型取模循环）"
+        );
+        let mut v = Viewer::new(0);
+        assert_eq!(
+            click_at(&mut v, &rows, Appearance::Light, prev.center()),
+            Some(ViewerAction::JumpTo(2)),
+            "第一张的上一张回到最后一张"
+        );
+    }
+
+    // ---- 保留的行为 ---------------------------------------------------------
+
+    #[test]
+    fn zoom_bounds_fit_and_actual_are_preserved() {
+        let rows = photos(3);
+        let mut v = Viewer::new(0);
         for _ in 0..100 {
             v.zoom_in();
         }
-        assert!((v.zoom - ZOOM_MAX).abs() < 1e-4, "上限 800%：{}", v.zoom);
-        // 连续缩小直到下限
+        assert!((v.zoom - ZOOM_MAX).abs() < 1e-4);
         for _ in 0..100 {
             v.zoom_out();
         }
-        assert!((v.zoom - ZOOM_MIN).abs() < 1e-4, "下限 5%：{}", v.zoom);
-
-        // PageDown = 适合：下一帧按可用宽度重算，且不超过 100%（空说明条自动收起）
+        assert!((v.zoom - ZOOM_MIN).abs() < 1e-4);
         v.request_fit();
-        run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let lay = layout_ex(stage_rect(), true, false, false, false, true, false);
+        run_stage(&mut v, &rows, Appearance::Light);
+        let lay = layout(stage_rect(), true, false, false);
         let fit = fit_zoom(
             lay.main_pane,
             4000.0,
             3000.0,
             &Theme::for_appearance(Appearance::Light),
         );
-        assert!(
-            (v.zoom - fit).abs() < 1e-4,
-            "PageDown 应回到适合：{} vs {}",
-            v.zoom,
-            fit
-        );
-        assert!(fit <= 1.0);
-
-        // 数字 1 = 100%，且不打分（starred 不变）
-        let before: Vec<bool> = rows.iter().map(|p| p.starred).collect();
+        assert!((v.zoom - fit).abs() < 1e-4);
+        assert!((v.zoom * 4000.0 - 680.0).abs() < 0.1);
         v.zoom_actual();
         assert!((v.zoom - 1.0).abs() < 1e-6);
-        run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let after: Vec<bool> = rows.iter().map(|p| p.starred).collect();
-        assert_eq!(before, after, "数字 1 不能给照片打分");
     }
 
-    /// 信息栏开合改变「适合」基准：关闭后主图恢复宽度，适合比例也随之变化。
     #[test]
-    fn fit_scale_uses_pushed_pane_width() {
-        let closed = layout(stage_rect(), false, false, false);
-        let open = layout(stage_rect(), true, false, false);
-        // 用长条图（宽度受限），这样「适合」直接由推窄后的可用宽度决定
-        let fit_closed = fit_zoom(
-            closed.main_pane,
-            4000.0,
-            400.0,
-            &Theme::for_appearance(Appearance::Light),
-        );
-        let fit_open = fit_zoom(
-            open.main_pane,
-            4000.0,
-            400.0,
-            &Theme::for_appearance(Appearance::Light),
-        );
-        assert!(
-            fit_open < fit_closed,
-            "推窄后适合比例应更小：{fit_open} vs {fit_closed}"
-        );
-    }
-
-    /// 活的一帧也必须跟着窗格走：关信息栏 / 开并排都会改变主窗格宽度，
-    /// 用户没手动缩放过时「适合」要按**当前**窗格重算，不能停在旧比例上。
-    ///
-    /// 上一条只验证 `fit_scale` 的算术；这里验证 `show()` 真的把新比例落到
-    /// `viewer.zoom`（否则图会溢出主图区被裁掉）。
-    #[test]
-    fn fit_zoom_follows_pane_on_live_frame() {
-        let rows = photos(3);
+    fn info_toggle_is_reversible_and_refits_when_pane_changes() {
         let mut v = Viewer::new(0);
-
-        // 帧 1：默认信息栏打开 → 按推窄后的窗格适合（空说明条自动收起）
-        run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let open = layout_ex(stage_rect(), true, false, false, false, true, false);
-        let fit_open = fit_zoom(
-            open.main_pane,
-            4000.0,
-            3000.0,
-            &Theme::for_appearance(Appearance::Light),
-        );
-        assert!(
-            (v.zoom - fit_open).abs() < 1e-4,
-            "首帧适合：{} vs {}",
-            v.zoom,
-            fit_open
-        );
-
-        // 帧 2：关掉信息栏，窗格变宽 → 仍应「适合」新的更宽窗格
+        assert!(v.info_open);
         v.toggle_info();
-        run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let closed = layout_ex(stage_rect(), false, false, false, false, true, false);
-        let fit_closed = fit_zoom(
-            closed.main_pane,
-            4000.0,
-            3000.0,
-            &Theme::for_appearance(Appearance::Light),
-        );
-        assert!(
-            (v.zoom - fit_closed).abs() < 1e-4,
-            "关掉信息栏后仍应「适合」：zoom={} fit={}",
-            v.zoom,
-            fit_closed
-        );
+        assert!(!v.info_open);
+        v.toggle_info();
+        assert!(v.info_open);
 
-        // 帧 3：并排比较 → 主窗格减半，仍应适合
-        v.compare = true;
-        run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let cmp = layout(stage_rect(), false, true, false);
-        let fit_cmp = fit_zoom(
-            cmp.main_pane,
-            4000.0,
-            3000.0,
-            &Theme::for_appearance(Appearance::Light),
-        );
-        assert!(
-            (v.zoom - fit_cmp).abs() < 1e-4,
-            "并排后主窗格减半仍应「适合」：zoom={} fit_cmp={}",
-            v.zoom,
-            fit_cmp
-        );
-        // 主图不能宽过自己的窗格（溢出就会被裁）
-        assert!(4000.0 * v.zoom <= cmp.main_pane.width() + 0.5);
-    }
-
-    /// 打开信息栏把主图推窄后，宽度受限的图也要重新适合（长条图）。
-    #[test]
-    fn opening_info_panel_refits_width_limited_photo() {
-        use picasa_db::PhotoRow;
-        let rows: Vec<PhotoRow> = (1..=3i64)
+        // 窄窗 760：检查器 284 占掉后主窗格变窄，适合比例必须跟着变小。
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(760.0, 820.0));
+        let rows: Vec<PhotoRow> = (1..=2)
             .map(|i| {
-                let mut p = photo(i, 1_600_000_000 + i * 86_400);
+                let mut p = photo(i, 1_600_000_000 + i);
                 p.width = Some(4000);
-                p.height = Some(400);
+                p.height = Some(1000);
                 p
             })
             .collect();
-        let mut v = Viewer::new(0);
-        v.info_open = false;
-        run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let closed = layout(stage_rect(), false, false, false);
-        let fit_closed = fit_zoom(
-            closed.main_pane,
-            4000.0,
-            400.0,
-            &Theme::for_appearance(Appearance::Light),
-        );
-        assert!((v.zoom - fit_closed).abs() < 1e-4);
+        let open = layout(rect, true, false, false);
+        let closed = layout(rect, false, false, false);
+        let theme = Theme::for_appearance(Appearance::Light);
+        let fo = fit_zoom(open.main_pane, 4000.0, 1000.0, &theme);
+        let fc = fit_zoom(closed.main_pane, 4000.0, 1000.0, &theme);
+        assert!(fo < fc, "窄窗打开检查器后适合比例应变小：{fo} vs {fc}");
+        let mut v2 = Viewer::new(0);
+        v2.info_open = false;
+        run_stage_in(&mut v2, &rows, Appearance::Light, rect);
+        assert!((v2.zoom - fc).abs() < 1e-4);
+        v2.toggle_info();
+        run_stage_in(&mut v2, &rows, Appearance::Light, rect);
+        assert!((v2.zoom - fo).abs() < 1e-4);
+    }
 
-        // 打开信息栏：窗格推窄，用户未手动缩放 → 应重新适合
-        v.toggle_info();
-        run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let open = layout(stage_rect(), true, false, false);
-        let fit_open = fit_zoom(
-            open.main_pane,
-            4000.0,
-            400.0,
-            &Theme::for_appearance(Appearance::Light),
-        );
-        // 1% 容差：窗格几何按像素取整，宽幅图（4000×400）上 1px 误差会被
-        // 4000 放大，严格相等在 M7 单主题布局下不再成立。
+    #[test]
+    fn compare_splits_panes_and_single_or_last_draws_no_fake_pane() {
+        let rows = photos(3);
+        let mut v = Viewer::new(0);
+        v.compare = true;
+        assert!(v.compare_active(rows.len()));
+        let lay = layout(stage_rect(), true, true, false);
+        let right = lay.compare_pane.expect("有下一张才有右窗格");
+        assert!(!lay.main_pane.intersects(right));
+        assert!(lay.canvas.contains_rect(lay.main_pane));
+        assert!(lay.canvas.contains_rect(right));
+        assert!((lay.main_pane.width() - right.width()).abs() < 1.0);
+        let (_a, ts) = run_stage(&mut v, &rows, Appearance::Light);
+        assert!(has_text(&ts, "正在载入比较图…"));
+
+        // 只有一张 / 序列末尾：不画假窗格。
+        let one = photos(1);
+        let mut v = Viewer::new(0);
+        v.compare = true;
+        assert!(!v.compare_active(one.len()));
+        let (_a, ts) = run_stage(&mut v, &one, Appearance::Light);
+        assert!(!has_text(&ts, "正在载入比较图…"));
+
+        let two = photos(2);
+        let mut last = Viewer::new(1);
+        last.compare = true;
+        assert!(!last.compare_active(two.len()));
         assert!(
-            (v.zoom - fit_open).abs() / fit_open < 0.01,
-            "打开信息栏推窄后仍应「适合」：zoom={} fit={}",
-            v.zoom,
-            fit_open
+            layout(stage_rect(), true, last.compare_active(two.len()), false)
+                .compare_pane
+                .is_none()
         );
-        assert!(fit_open < fit_closed, "推窄后适合比例应更小");
     }
 
-    /// 滚轮缩放走同一上下限（不叠加 ⌘+滚轮由快捷键层保证）。
     #[test]
-    fn wheel_zoom_is_clamped() {
-        let mut v = Viewer::new(0);
-        v.zoom = 0.06;
-        v.zoom = (v.zoom * (1.0 + 100_000.0 * 0.0015)).clamp(ZOOM_MIN, ZOOM_MAX);
-        assert!((v.zoom - ZOOM_MAX).abs() < 1e-4);
-    }
-
-    // ---- AC-VW-COMPARE ------------------------------------------------------
-
-    /// M6 P1 S14：幻灯片默认不在播放；暂停时 HUD 常显；播放中计时会走完。
-    #[test]
-    fn slideshow_defaults_and_hud_visibility() {
-        let mut v = Viewer::new(0);
-        assert!(!v.slideshow, "打开查看器不等于开始播放");
-        assert!(!v.slideshow_paused);
-        assert_eq!(v.slideshow_secs, 5.0, "默认 5 秒/张");
-        // 不在幻灯片里时不画 HUD
-        assert!(!v.slideshow_hud_visible());
-
-        v.slideshow = true;
-        v.slideshow_wake_hud();
-        assert!(v.slideshow_hud_visible(), "刚动过鼠标，HUD 应可见");
-        // 连跑若干帧后淡出（2 秒 = 120 帧）
-        for _ in 0..130 {
-            v.slideshow_hud_visible();
-        }
-        assert!(!v.slideshow_hud_visible(), "静止 2 秒后 HUD 应淡出");
-
-        // 暂停时恒显，且不再递减
-        v.slideshow_paused = true;
-        for _ in 0..300 {
-            assert!(v.slideshow_hud_visible(), "暂停时 HUD 常显");
-        }
-        // 退出幻灯片后不再画 HUD
-        v.slideshow = false;
-        assert!(!v.slideshow_hud_visible());
-    }
-
-    /// M6 P1 S8：默认上锁；上锁时右图跟着主图的「相对倍数 + 平移」。
-    #[test]
-    fn compare_sync_follows_main_zoom() {
-        let right = Rect::from_min_size(pos2(100.0, 100.0), vec2(600.0, 450.0));
-        let csize = vec2(1200.0, 900.0); // 4:3，与窗格同比例
-
-        let fit = compare_rect(1.0, Vec2::ZERO, right, csize);
-        // 主图 zoom=2 fit=2 → rel=1 → 与适屏同样大小。
-        let synced_fit = compare_rect(2.0 / 2.0, Vec2::ZERO, right, csize);
-        assert!((fit.width() - synced_fit.width()).abs() < 0.01);
-
-        // 主图放大到 2× 相对适屏 → 右图尺寸翻倍。
-        let synced_2x = compare_rect(4.0 / 2.0, Vec2::ZERO, right, csize);
-        assert!(
-            (synced_2x.width() - fit.width() * 2.0).abs() < 0.5,
-            "同步放大应为适屏的 2 倍：{} vs {}",
-            synced_2x.width(),
-            fit.width() * 2.0
-        );
-
-        // 平移按像素跟随。
-        let panned = compare_rect(4.0 / 2.0, vec2(30.0, 0.0), right, csize);
-        assert!((panned.center().x - synced_2x.center().x - 30.0).abs() < 0.01);
-    }
-
-    /// 解锁后右图用**自己**的倍数与平移（滚轮/拖动互不影响）。
-    #[test]
-    fn compare_unlocked_has_its_own_zoom_and_pan() {
+    fn compare_sync_and_unlock_state_are_preserved() {
+        assert!(Viewer::new(0).compare_sync);
         let right = Rect::from_min_size(pos2(100.0, 100.0), vec2(600.0, 450.0));
         let csize = vec2(1200.0, 900.0);
         let fit = compare_rect(1.0, Vec2::ZERO, right, csize);
-        let own_3x = compare_rect(3.0, Vec2::ZERO, right, csize);
-        assert!(
-            (own_3x.width() - fit.width() * 3.0).abs() < 1.0,
-            "右图自己的 3 倍：{} vs {}",
-            own_3x.width(),
-            fit.width() * 3.0
-        );
-        // 自己平移 40px，中心跟着走。
-        let moved = compare_rect(3.0, vec2(40.0, 0.0), right, csize);
-        assert!((moved.center().x - own_3x.center().x - 40.0).abs() < 0.01);
-    }
+        let two = compare_rect(2.0, Vec2::ZERO, right, csize);
+        assert!((two.width() - fit.width() * 2.0).abs() < 0.5);
+        let panned = compare_rect(2.0, vec2(30.0, 0.0), right, csize);
+        assert!((panned.center().x - two.center().x - 30.0).abs() < 0.01);
 
-    /// 解锁继承当前主图视野，避免一按就跳回适屏。
-    #[test]
-    fn unlock_compare_inherits_main_view() {
         let mut v = Viewer::new(0);
         v.zoom = 3.0;
         v.pan = vec2(12.0, -8.0);
-        v.unlock_compare(1.5); // 主图适屏倍数 1.5 → 相对 2×
-        assert!((v.compare_rel - 2.0).abs() < 1e-5, "{}", v.compare_rel);
+        v.unlock_compare(1.5);
+        assert!((v.compare_rel - 2.0).abs() < 1e-5);
         assert_eq!(v.compare_pan, vec2(12.0, -8.0));
-    }
-
-    /// 换页要把右图自己的缩放/平移清掉，别把上一张的放大带过去。
-    #[test]
-    fn jump_to_resets_compare_view() {
-        let mut v = Viewer::new(0);
-        v.compare_rel = 4.0;
-        v.compare_pan = vec2(50.0, 20.0);
         v.jump_to(1);
         assert_eq!(v.compare_rel, 1.0);
         assert_eq!(v.compare_pan, Vec2::ZERO);
     }
 
     #[test]
-    fn compare_sync_is_on_by_default() {
-        assert!(Viewer::new(0).compare_sync, "用户裁决：并排比较默认上锁");
-    }
-
-    /// 至少两张：按 C 左右并排（当前 + 下一张），两窗格不重叠且都在画布里。
-    #[test]
-    fn compare_with_next_splits_panes() {
+    fn slideshow_hides_chrome_and_defaults_are_preserved() {
+        let mut v = Viewer::new(0);
+        assert!(!v.slideshow);
+        assert!(!v.slideshow_paused);
+        assert_eq!(v.slideshow_secs, 5.0);
+        assert!(!v.slideshow_hud_visible());
+        v.slideshow = true;
+        v.slideshow_wake_hud();
+        assert!(v.slideshow_hud_visible());
+        for _ in 0..130 {
+            v.slideshow_hud_visible();
+        }
+        assert!(!v.slideshow_hud_visible(), "静止 2 秒 HUD 淡出");
+        v.slideshow_paused = true;
+        for _ in 0..300 {
+            assert!(v.slideshow_hud_visible(), "暂停恒显 HUD");
+        }
         let rows = photos(3);
         let mut v = Viewer::new(0);
-        v.compare = true;
-        assert!(v.compare_active(rows.len()));
-        let lay = layout(stage_rect(), true, true, false);
-        let right = lay.compare_pane.expect("有下一张就应有右窗格");
-        assert!(!lay.main_pane.intersects(right));
-        assert!(lay.canvas.contains_rect(lay.main_pane));
-        assert!(lay.canvas.contains_rect(right));
-        assert!((lay.main_pane.width() - right.width()).abs() < 1.0);
-        // 载入中可出现「正在载入比较图…」
-        let (_a, texts) = run_stage(&mut v, &rows, Appearance::Light, &[]);
-        assert!(
-            has_text(&texts, "正在载入比较图…"),
-            "比较图未就绪时应有载入句"
-        );
+        v.slideshow = true;
+        let (_a, ts) = run_stage(&mut v, &rows, Appearance::Dark);
+        assert!(!has_text(&ts, "← 返回图库"), "幻灯片中不画顶栏：{ts:?}");
+        assert!(!has_text(&ts, "拍摄信息"), "幻灯片中不画检查器：{ts:?}");
     }
 
-    /// 只有一张：按 C 不进入比较，也不画假比较图。
     #[test]
-    fn compare_with_single_photo_draws_no_fake_pane() {
-        let rows = photos(1);
+    fn live_chip_click_stops_playback_without_turning_page() {
+        let rows = photos(3);
         let mut v = Viewer::new(0);
-        assert!(!v.compare_available(rows.len()));
-        // 即使开关被强行置 true，也不应画右窗格
-        v.compare = true;
-        assert!(!v.compare_active(rows.len()));
-        let lay = layout(stage_rect(), false, v.compare_active(rows.len()), false);
-        assert!(lay.compare_pane.is_none());
-        let (_a, texts) = run_stage(&mut v, &rows, Appearance::Light, &[]);
-        assert!(!has_text(&texts, "正在载入比较图…"), "单张不得画假比较图");
+        v.live_checked_for = Some(rows[0].id);
+        v.live_movie = Some(std::path::PathBuf::from("/tmp/live-fixture.mov"));
+        v.live_playing = true;
+        let theme = Theme::for_appearance(Appearance::Light);
+        let rect = stage_rect();
+        let lay = layout(rect, true, false, false);
+        let pane = lay.main_pane;
+        // show() 默认无说明 → layout_ex 与 layout 一致；fit 与 show 同源。
+        let fit = fit_zoom(pane, 4000.0, 3000.0, &theme);
+        let img = Rect::from_center_size(
+            fit_pane(pane, &theme).center(),
+            vec2(4000.0 * fit, 3000.0 * fit),
+        );
+        let pos = live_chip_rect(pane, img).center();
+        let action = click_at(&mut v, &rows, Appearance::Light, pos);
+        assert!(!v.live_playing, "点停止应停播");
+        assert_eq!(action, None, "不应顺带翻页");
     }
 
-    /// 序列末尾同样没有第二张：按 C 开关保持关闭。
     #[test]
-    fn compare_at_last_photo_is_unavailable() {
+    fn clean_mode_hides_all_lightbox_chrome() {
         let rows = photos(2);
-        let v = Viewer::new(1);
-        assert!(!v.compare_available(rows.len()));
-        let lay = layout(stage_rect(), true, v.compare_active(rows.len()), false);
-        assert!(lay.compare_pane.is_none());
-    }
-
-    // ---- AC-VW-01 保留项 ----------------------------------------------------
-
-    /// 返回文案、底栏四段、端点箭头语义、无 EXIF 文案。
-    #[test]
-    fn retained_chrome_strings_and_fields() {
-        let rows = photos(3);
         let mut v = Viewer::new(0);
-        v.taken_src = "EXIF 拍摄时间".into();
-        v.exif_status = "该文件没有 EXIF 信息".into();
-        let (_a, all) = run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let all = all.join("\n");
-        assert!(all.contains("返回图库"), "顶栏常驻：{all}");
-        assert!(
-            all.contains("4 000 × 3 000") || all.contains("4000 × 3000"),
-            "{all}"
-        );
-        assert!(all.contains("第 1 / 3 张"));
-        assert!(all.contains("RGB 直方图"));
-        // 端点：第一张有下一张 → 右箭头提示；没有上一张 → 不画左箭头
-        assert!(rows.len() > v.index + 1);
-        assert_eq!(v.index, 0);
+        v.clean_mode = true;
+        let (_a, ts) = run_stage(&mut v, &rows, Appearance::Dark);
+        assert!(!has_text(&ts, "← 返回图库"));
+        assert!(!has_text(&ts, "拍摄信息"));
+        let lay = layout_ex(stage_rect(), true, false, false, true, true, true);
+        assert_eq!(lay.top.height(), 0.0);
+        assert!(lay.info_panel.is_none());
+        assert_eq!(lay.stage, stage_rect());
     }
 
-    /// 背景档位仍是产品既有的三态循环，并写回 `viewer_bg` 编号。
     #[test]
-    fn background_cycle_is_unchanged_and_persistable() {
-        let mut v = Viewer::new(0);
-        assert_eq!(v.bg, Bg::Black);
-        v.toggle_bg();
-        assert_eq!(v.bg, Bg::White);
-        v.toggle_bg();
-        assert_eq!(v.bg, Bg::Grey);
-        v.toggle_bg();
-        assert_eq!(v.bg, Bg::Black, "三态循环，不扩展档位");
-        assert_eq!(Bg::Black.code(), 0);
-        assert_eq!(Bg::White.code(), 1);
-        assert_eq!(Bg::Grey.code(), 2);
-        assert_eq!(Bg::from_code(1), Bg::White);
-        assert_eq!(Bg::from_code(2), Bg::Grey);
-        assert_eq!(Bg::from_code(0), Bg::Black);
+    fn show_uses_lightbox_chrome_not_old_hig_viewer() {
+        let src = include_str!("viewer.rs");
+        let start = src.find("pub fn show(").expect("show");
+        let end = src[start..].find("fn fade(").unwrap_or(src.len() - start) + start;
+        let body = &src[start..end];
+        assert!(body.contains("draw_lightbox_bar("));
+        assert!(body.contains("draw_lightbox_nav("));
+        assert!(body.contains("draw_lightbox_inspector("));
+        assert!(!body.contains("crate::hig_viewer::topbar("), "旧顶栏不应再调用");
+        assert!(!body.contains("crate::hig_viewer::info_panel("), "旧信息栏不应再调用");
     }
 
-    /// 说明条标题取文件名去扩展名；日期用本机时区格式化（有值才显示）。
     #[test]
-    fn caption_title_and_date_helpers() {
+    fn retained_helpers_and_cover_uv_still_work() {
         let row = photo(1, 1_600_000_000);
         assert_eq!(display_title(&row), "IMG_0001");
         assert!(format_taken_date(row.eff_taken_at).is_some());
-        assert!(format_taken_date(0).is_none());
-        assert_eq!(display_title(&photos(1)[0]), "IMG_0001");
+        assert_eq!(format_taken_datetime(0), "—");
+        assert!(format_taken_datetime(row.eff_taken_at).contains(' '));
+        assert_eq!(human_bytes(1024), "1 KB");
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(64.0, 64.0));
+        let uv = cover_uv(rect, vec2(3000.0, 2000.0));
+        assert!((uv.height() - 1.0).abs() < 1e-6);
+        assert!(uv.width() < 1.0 && uv.width() > 0.6);
+        let p = live_aspect_rect(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0)), 1600, 900);
+        assert!((p.width() / p.height() - 16.0 / 9.0).abs() < 1e-3);
     }
 
-    /// 用户要求：查看器跟随系统/应用主题——亮色下是浅色展厅（浅灰底 + 白卡），
-    /// 暗色下保持暗房。此前 M7-UI-05 的「恒暗房」已撤销。
     #[test]
-    fn viewer_follows_theme_light_and_dark() {
-        let light = Theme::light();
-        assert!(is_bright(light.viewer_chrome_bg), "亮色查看器顶栏/底栏应是浅色");
-        assert!(is_bright(light.viewer_card), "亮色查看器卡片应是白色");
-        assert!(is_bright(Bg::Black.color(&light)), "亮色舞台默认应是浅灰底");
-        let dark = Theme::dark();
-        assert!(!is_bright(dark.viewer_chrome_bg), "暗色查看器顶栏/底栏应是深色");
-        assert!(!is_bright(dark.viewer_card), "暗色查看器卡片应是深色");
-        assert!(!is_bright(Bg::Black.color(&dark)), "暗色舞台默认应是暗的");
-    }
-
-    /// 回归：`show()` 不能再把传入的主题换成 `Theme::dark()`（那会让亮色系统
-    /// 下的查看器变成黑房）；chrome 必须用调用方传进来的主题。
-    #[test]
-    fn viewer_show_uses_caller_theme_instead_of_forcing_dark() {
-        let src = include_str!("viewer.rs");
-        let start = src.find("pub fn show(").expect("show");
-        let head = &src[start..start + 500];
-        assert!(head.contains("theme: &Theme"), "show 必须接收应用当前主题");
-        assert!(
-            !head.contains("Theme::dark()"),
-            "show 开头不能再强制 Theme::dark()"
-        );
-        let body = &src[start..(start + 4000).min(src.len())];
-        assert!(body.contains("theme.dark"), "暗色/亮色由传入主题的 dark 决定");
-    }
-
-    /// V2：「照片信息」要有缩略图 + 标题 + 文件名、曝光四宫格，
-    /// 以及文件 / 尺寸 / 大小 / 日期 / 相机 / 镜头 / 路径等逐行信息。
-    #[test]
-    fn info_panel_has_thumbnail_title_and_exposure_grid() {
-        let rows = photos(3);
-        for appearance in [Appearance::Light, Appearance::Dark] {
-            let mut v = Viewer::new(0);
-            let (_a, texts) = run_stage(&mut v, &rows, appearance, &[]);
-            let all = texts.join("\n");
-            // m9 检查器：标题、日期、格式徽章、键值组与直方图。
-            for needle in ["IMG_0001", "尺寸", "大小", "相机", "所在文件夹"] {
-                assert!(
-                    all.contains(needle),
-                    "{appearance:?} 信息栏缺少「{needle}」：{all}"
-                );
-            }
-            // 没有相机 / 曝光信息时折叠成一行提示（不再画四张「—」空卡）。
-            assert!(
-                all.contains("无相机 / 曝光信息"),
-                "{appearance:?} 缺 EXIF 应给一行说明：{all}"
-            );
-            assert!(!all.contains("ISO"), "{appearance:?} 全空时不应画曝光格：{all}");
-            // 真实直方图入口仍在
-            assert!(all.contains("RGB 直方图"), "{appearance:?}: {all}");
-            // 不复制原型的示例 / 只读演示文案
-            assert!(
-                !all.contains("示例"),
-                "{appearance:?} 不得复制演示文案：{all}"
-            );
-            assert!(!all.contains("只读演示"), "{appearance:?}: {all}");
-            assert!(!all.contains("不会移动真实照片"), "{appearance:?}: {all}");
-        }
-    }
-
-    /// m9：有 EXIF 时检查器画 2×2 曝光格（ISO / 焦距 / 光圈 / 快门）。
-    #[test]
-    fn info_panel_exposure_grid_shows_when_exif_present() {
-        let rows = photos(3);
-        let mut v = Viewer::new(0);
-        v.exif = picasa_imaging::ExifSummary {
-            iso: Some("100".into()),
-            focal_length: Some("35 mm".into()),
-            f_number: Some("f/4.0".into()),
-            exposure_time: Some("1/250 s".into()),
-            ..Default::default()
-        };
-        let (_a, texts) = run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let all = texts.join("\n");
-        for needle in ["ISO", "焦距", "光圈", "快门", "100", "35 mm", "f/4.0", "1/250 s"] {
-            assert!(all.contains(needle), "曝光格缺少「{needle}」：{all}");
-        }
-        assert!(!all.contains("无相机 / 曝光信息"), "{all}");
-    }
-
-    /// M5-V1 r7：亮 / 暗两套信息栏是**两套结构**，不是同一张表格换配色。
-    ///
-    /// 亮色：白色圆角面板 + 图标字段行在曝光**之前**（日期 / 文件 / 尺寸 / 路径），
-    /// 曝光四小卡并排（`ISO` / `焦距` / `光圈` / `快门` 四张卡），相机在曝光之后。
-    /// 暗色：标题卡下先 2x2 曝光格（ISO 左上、焦距右上、光圈左下、快门右下），
-    /// 再往下才是「文件 / 尺寸 / 大小 / 格式 / 日期 / 相机 / 镜头 / 路径 / 说明」
-    /// 的密集数据行，且没有亮色那套圆形图标字段行。
-    #[test]
-    fn info_panel_has_one_structure_in_both_appearances() {
-        // M7 1:1：亮/暗同为 `dl.fields`（标签 52 + 值）+ 曝光 2×2 + 位置 + 元数据。
-        let rows = photos(3);
-        for appearance in [Appearance::Light, Appearance::Dark] {
-            let mut v = Viewer::new(0);
-            let (_a, texts) = run_stage(&mut v, &rows, appearance, &[]);
-            let all = texts.join("\n");
-            for label in ["尺寸", "大小", "相机", "所在文件夹"] {
-                assert!(
-                    all.contains(label),
-                    "{appearance:?} 缺字段「{label}」：{all}"
-                );
-            }
-            // 无 EXIF 时两套外观都给同一行空态说明（m9 检查器结构一致）。
-            assert!(
-                all.contains("无相机 / 曝光信息"),
-                "{appearance:?} 缺空态说明：{all}"
-            );
-        }
-    }
-
-    /// M8：照片正下方的说明条显示说明文字与标签。
-    #[test]
-    fn caption_shows_caption_and_tags() {
-        let rows = photos(3);
-        let mut v = Viewer::new(0);
-        v.tags = vec!["旅行".into()];
-        v.caption_text = "日落时分的山谷".into();
-        let (_a, texts) = run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let all = texts.join("\n");
-        assert!(all.contains("日落时分的山谷"), "{all}");
-        assert!(all.contains("旅行"), "标签行应显示标签：{all}");
-        // 有标签但没有说明文字 → 显示「（无说明）」占位
-        let mut v2 = Viewer::new(0);
-        v2.tags = vec!["旅行".into()];
-        let (_a2, texts2) = run_stage(&mut v2, &rows, Appearance::Light, &[]);
-        let all2 = texts2.join("\n");
-        assert!(all2.contains("（无说明）"), "{all2}");
-    }
-
-    /// V1.4：顶栏**只有一个**返回胶囊（左端），右侧不再重复返回。
-    ///
-    /// 这条取代了旧的「两端各一枚返回」要求：原型 `shots-v1.4` 的
-    /// light/dark viewer 顶栏都只有左侧一枚返回，右侧是文件名 + 信息胶囊。
-    #[test]
-    fn topbar_has_a_single_back_pill_on_the_left() {
-        let lay = layout(stage_rect(), true, false, false);
-        let rows = photos(3);
-        let mut v = Viewer::new(0);
-        let (_a, texts) = run_stage(&mut v, &rows, Appearance::Light, &[]);
-        assert_eq!(
-            texts.iter().filter(|t| t.as_str() == "返回").count(),
-            0,
-            "返回已是纯图标，不应再画「返回」文字：{texts:?}"
-        );
-        let [back, ..] = topbar_left_rects(lay.top);
-        assert!(lay.top.contains_rect(back));
-        assert!(back.left() < lay.top.center().x, "返回应在左端");
-        let info = info_toggle_rect(lay.top);
-        assert!(!back.intersects(info));
-        let pill = zoom_pill_rect(&lay);
-        assert!(!back.intersects(pill), "返回与舞台缩放胶囊不相交");
-    }
-
-
-    /// 查看器顶栏左端必须给 macOS 红绿灯留出水平空间（用户实测反馈：
-    /// 返回胶囊压在系统关闭/最小化/最大化按钮上）。
-    ///
-    /// 原型 v1.4（Playwright 实测 1280 逻辑宽 `.traffic` 占 x=16..68，
-    /// `[data-act="back"]` 从 x=94 起）——红绿灯最右 68，返回最左 94，
-    /// 中间还留 26 px。这里钉住「返回左端 ≥ 红绿灯右端」这个不重叠关系，
-    /// 并且不把它跟首页的标题带常量混在一起。
-    #[test]
-    fn viewer_back_pill_clears_the_macos_traffic_lights() {
-        const TRAFFIC_RIGHT: f32 = 70.0;
-        let lay = layout(stage_rect(), true, false, false);
-        let [back, heart, ..] = topbar_left_rects(lay.top);
-        assert!(
-            back.left() >= TRAFFIC_RIGHT,
-            "返回按钮应避开红绿灯（TB_PAD={TB_PAD}）：back.left={}",
-            back.left()
-        );
-        assert!(
-            heart.left() >= back.right() && heart.left() > TRAFFIC_RIGHT,
-            "收藏应从返回右侧继续"
-        );
-    }
-
-
-    /// 工具栏是一条左→右的流：返回 → 收藏 → 显示位置 → 比较 → 背景
-    /// → 缩放簇 → 文件名 → 照片信息胶囊；其中信息胶囊右对齐到顶栏最右端。
-    ///
-    /// M8 顶栏：原型 .viewer-top 的五个左端按钮与右侧开关（文案与原型一致）。
-    #[test]
-    fn topbar_has_hig_controls() {
-        let rows = photos(3);
-        let mut v = Viewer::new(0);
-        let (_a, texts) = run_stage(&mut v, &rows, Appearance::Light, &[]);
-        let all = texts.join("\n");
-        for label in ["返回图库", "收藏", "在访达中显示", "比较", "编辑", "说明", "胶片条", "纯净"] {
-            assert!(all.contains(label), "顶栏缺「{label}」：{all}");
-        }
-        assert!(all.contains("适合"), "{all}");
-    }
-
-    /// 换页重置缩放与适合标记（翻到下一张应回「适合」，不残留上一张的 400%）。
-    #[test]
-    fn jump_resets_zoom_and_fit() {
-        let mut v = Viewer::new(0);
-        v.zoom_actual();
-        v.zoom_in();
-        assert!(v.zoom > 1.0);
-        v.jump_to(1);
-        assert!(v.fit_pending);
-        assert!(!v.user_zoomed);
-        assert_eq!(v.index, 1);
+    fn filmstrip_slot_api_remains_compatible() {
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(500.0, 68.0));
+        let slots = filmstrip_slots(rect, 12, 5);
+        assert!(!slots.is_empty());
+        assert!(slots.iter().any(|s| s.index == 5));
+        assert_eq!(filmstrip_hit(rect, 12, 5, slots[0].rect.center()), Some(slots[0].index));
     }
 }

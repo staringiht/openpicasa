@@ -3888,7 +3888,8 @@ mod tests {
     /// 两处都不在任何可调用函数的返回值上，只能锁源码。
     #[test]
     fn hover_draws_no_stroke_only_zoom() {
-        let src = include_str!("grid.rs");
+        let src_storage = include_str!("grid.rs").replace("\r\n", "\n");
+        let src = src_storage.as_str();
         let body_start = src.find("fn interact_cell(").expect("interact_cell 应存在");
         let tail = &src[body_start..];
         let body_end = tail.find("\n}\n").expect("interact_cell 应有函数体");

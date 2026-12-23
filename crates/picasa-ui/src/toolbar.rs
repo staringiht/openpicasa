@@ -93,6 +93,8 @@ pub fn more_menu(
 #[derive(Clone, Debug)]
 pub enum FilterPanelAction {
     Apply(Box<picasa_db::PhotoFilter>),
+    Update(Box<picasa_db::PhotoFilter>),
+    Close,
     Clear,
 }
 
@@ -119,66 +121,200 @@ pub fn parse_size_bounds(lo_text: &str, hi_text: &str) -> Option<(i64, i64)> {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn fp_chip(ui: &mut Ui, pal: &crate::hig::Pal, label: &str, active: bool) -> bool {
+    let f = crate::hig::medium(11.0);
+    let tw = crate::hig::text_width(ui.painter(), label, f.clone());
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(tw + 16.0, 23.0), egui::Sense::click());
+    let painter = ui.painter();
+    let hovered = resp.hovered();
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if active {
+        painter.rect_filled(r, 6.5, pal.solid_bg());
+    } else {
+        painter.rect_filled(r, 6.5, pal.p_track());
+        painter.rect_stroke(
+            r,
+            6.5,
+            egui::Stroke::new(1.0, if hovered { pal.cta_border_hover() } else { pal.p_btn_border() }),
+            egui::StrokeKind::Inside,
+        );
+    }
+    painter.text(
+        r.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        f,
+        if active { pal.solid_text() } else if hovered { pal.p_text() } else { pal.p_text2() },
+    );
+    resp.clicked()
+}
+
+fn fp_btn(ui: &mut Ui, pal: &crate::hig::Pal, label: &str) -> bool {
+    let f = crate::hig::medium(11.0);
+    let tw = crate::hig::text_width(ui.painter(), label, f.clone());
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(tw + 16.0, 26.0), egui::Sense::click());
+    let p = ui.painter();
+    let hovered = resp.hovered();
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    p.rect_filled(r, 8.0, if hovered { pal.p_hover() } else { pal.p_btn_bg() });
+    p.rect_stroke(
+        r,
+        8.0,
+        egui::Stroke::new(1.0, if hovered { pal.cta_border_hover() } else { pal.p_btn_border() }),
+        egui::StrokeKind::Inside,
+    );
+    p.text(r.center(), egui::Align2::CENTER_CENTER, label, f, if hovered { pal.p_text() } else { pal.p_icon() });
+    resp.clicked()
+}
+
+fn fp_check(ui: &mut Ui, pal: &crate::hig::Pal, label: &str, on: bool) -> bool {
+    let f = crate::hig::regular(11.8);
+    let tw = crate::hig::text_width(ui.painter(), label, f.clone());
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(tw + 19.0, 20.0), egui::Sense::click());
+    let p = ui.painter();
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let boxr = egui::Rect::from_center_size(egui::pos2(r.left() + 6.5, r.center().y), egui::vec2(13.0, 13.0));
+    if on {
+        p.rect_filled(boxr, 3.5, pal.p_progress());
+        crate::icons::draw(
+            p,
+            crate::icons::Icon::Check,
+            boxr.shrink(2.2),
+            egui::Color32::WHITE,
+            2.0,
+        );
+    } else {
+        p.rect_filled(boxr, 3.5, pal.p_track());
+        p.rect_stroke(boxr, 3.5, egui::Stroke::new(1.0, pal.p_line()), egui::StrokeKind::Inside);
+    }
+    p.text(
+        egui::pos2(r.left() + 19.0, r.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        f,
+        pal.p_text(),
+    );
+    resp.clicked()
+}
+
+fn fp_input(ui: &mut Ui, pal: &crate::hig::Pal, value: &mut String, hint: &str, width: f32) -> bool {
+    let resp = egui::Frame::new()
+        .fill(pal.p_track())
+        .stroke(egui::Stroke::new(1.0, pal.p_line()))
+        .corner_radius(7.0)
+        .inner_margin(egui::Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            ui.add(
+                egui::TextEdit::singleline(value)
+                    .frame(egui::Frame::NONE)
+                    .margin(egui::Margin::ZERO)
+                    .font(crate::hig::regular(11.5))
+                    .text_color(pal.p_text())
+                    .hint_text(egui::RichText::new(hint).color(pal.p_text3()))
+                    .desired_width(width)
+                    .min_size(egui::vec2(width, 18.0)),
+            )
+        });
+    resp.inner.changed()
+}
+
+fn fp_label(ui: &mut Ui, pal: &crate::hig::Pal, text: &str) {
+    ui.add_space(2.0);
+    ui.label(
+        egui::RichText::new(text)
+            .size(10.5)
+            .strong()
+            .color(pal.p_text2()),
+    );
+}
+
+fn fp_sep(ui: &mut Ui, pal: &crate::hig::Pal) {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter().rect_filled(r, 0.0, pal.p_line());
+    ui.add_space(4.0);
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn filter_menu(
     ui: &mut Ui,
     at: Pos2,
     theme: &crate::theme::Theme,
     current: &picasa_db::PhotoFilter,
     draft_tag: &mut String,
-    // `M5-SF-08` / `M5-SF-10`：相机 / 镜头 / 文件大小必须点「应用」，
-    // 所以草稿要跨帧存在 App 里；每帧从 `current` 重建输入框会让用户一个字都打不进去。
     draft_camera: &mut String,
     draft_lens: &mut String,
     draft_size_lo: &mut String,
     draft_size_hi: &mut String,
 ) -> (Option<FilterPanelAction>, String) {
-    let mut action = None;
+    let pal = crate::hig::Pal::new(theme);
+    let mut action: Option<FilterPanelAction> = None;
     let mut tag_out = draft_tag.clone();
     let mut draft = current.clone();
-
-    egui::Area::new(ui.scope_id().with("filter-menu"))
+    egui::Area::new(egui::Id::new("p8-filter-menu"))
         .fixed_pos(at)
         .order(egui::Order::Foreground)
         .show(ui.ctx(), |ui| {
             egui::Frame::new()
-                .fill(theme.menu_bg)
-                .corner_radius(theme.radius_btn + 2.0)
-                .stroke(egui::Stroke::new(1.0, theme.hairline))
-                .shadow(egui::epaint::Shadow {
-                    offset: [0, 6],
-                    blur: 20,
-                    spread: 0,
-                    color: Color32::from_black_alpha(if theme.dark { 150 } else { 40 }),
-                })
-                .inner_margin(egui::Margin::same(10))
+                .fill(pal.p_pop_bg())
+                .stroke(egui::Stroke::new(1.0, pal.p_pop_border()))
+                .corner_radius(12.0)
+                .shadow(pal.shadow())
+                .inner_margin(egui::Margin::symmetric(13, 12))
                 .show(ui, |ui| {
-                    ui.set_min_width(230.0);
-                    ui.add_space(2.0);
-                    ui.label(
-                        egui::RichText::new("筛选")
-                            .size(13.0)
-                            .strong()
-                            .color(theme.text_primary),
+                    ui.set_width(304.0 - 26.0);
+                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                    // 标题行
+                    let (tr, _) = ui.allocate_exact_size(egui::vec2(278.0, 24.0), egui::Sense::hover());
+                    ui.painter().text(
+                        egui::pos2(tr.left(), tr.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        "筛选",
+                        crate::hig::semibold(13.0),
+                        pal.p_text(),
                     );
-                    ui.add_space(4.0);
-                    ui.separator();
-
-                    // ---- 收藏 ----
-                    if ui
-                        .checkbox(&mut draft.starred_only, "只看收藏（星标）")
-                        .changed()
-                    {
-                        action = Some(FilterPanelAction::Apply(Box::new(draft.clone())));
+                    let close_r = egui::Rect::from_center_size(
+                        egui::pos2(tr.right() - 10.0, tr.center().y),
+                        egui::vec2(20.0, 20.0),
+                    );
+                    let close_resp = ui.interact(close_r, egui::Id::new("p8-filter-close"), egui::Sense::click());
+                    if close_resp.hovered() {
+                        ui.painter().rect_filled(close_r, 5.0, pal.p_hover());
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
+                    crate::icons::draw(
+                        ui.painter(),
+                        crate::icons::Icon::Close,
+                        egui::Rect::from_center_size(close_r.center(), egui::vec2(10.0, 10.0)),
+                        pal.p_text3(),
+                        1.6,
+                    );
+                    if close_resp.clicked() {
+                        action = Some(FilterPanelAction::Close);
+                    }
+                    ui.add_space(5.0);
+                    fp_sep(ui, &pal);
+                    ui.add_space(5.0);
 
-                    // ---- 类型 ----
-                    // M4.1 `M41-UI-07`：首位「全部」只清空类型维度，不动其他维度。
-                    ui.label("类型");
+                    // 收藏
+                    if fp_check(ui, &pal, "只看收藏（星标）", draft.starred_only) {
+                        draft.starred_only = !draft.starred_only;
+                        action = Some(FilterPanelAction::Update(Box::new(draft.clone())));
+                    }
+                    ui.add_space(8.0);
+
+                    // 类型
+                    fp_label(ui, &pal, "类型");
+                    ui.spacing_mut().item_spacing = egui::vec2(4.5, 4.5);
                     ui.horizontal_wrapped(|ui| {
-                        let mut all = draft.formats.is_empty();
-                        if ui.toggle_value(&mut all, "全部").clicked() && all {
+                        if fp_chip(ui, &pal, "全部", draft.formats.is_empty()) {
                             draft.formats.clear();
-                            action = Some(FilterPanelAction::Apply(Box::new(draft.clone())));
+                            action = Some(FilterPanelAction::Update(Box::new(draft.clone())));
                         }
                         for (slug, label) in [
                             ("jpeg", "JPEG"),
@@ -190,120 +326,125 @@ pub fn filter_menu(
                             ("heic", "HEIC"),
                             ("avif", "AVIF"),
                         ] {
-                            let mut on = draft.formats.iter().any(|f| f == slug);
-                            if ui.toggle_value(&mut on, label).clicked() {
+                            let on = draft.formats.iter().any(|f| f == slug);
+                            if fp_chip(ui, &pal, label, on) {
                                 if on {
-                                    draft.formats.push(slug.into());
-                                } else {
                                     draft.formats.retain(|f| f != slug);
+                                } else {
+                                    draft.formats.push(slug.into());
                                 }
-                                action = Some(FilterPanelAction::Apply(Box::new(draft.clone())));
+                                action = Some(FilterPanelAction::Update(Box::new(draft.clone())));
                             }
                         }
-                        // RAW 家族一个选项覆盖全部
-                        let mut raw_on = draft
+                        let raw_on = draft
                             .formats
                             .iter()
                             .any(|f| matches!(f.as_str(), "cr2" | "cr3" | "nef" | "arw" | "dng"));
-                        if ui.toggle_value(&mut raw_on, "RAW").clicked() {
+                        if fp_chip(ui, &pal, "RAW", raw_on) {
                             for slug in ["cr2", "cr3", "nef", "arw", "dng"] {
                                 if raw_on {
-                                    draft.formats.push(slug.into());
-                                } else {
                                     draft.formats.retain(|f| f != slug);
+                                } else {
+                                    draft.formats.push(slug.into());
                                 }
                             }
-                            action = Some(FilterPanelAction::Apply(Box::new(draft.clone())));
+                            action = Some(FilterPanelAction::Update(Box::new(draft.clone())));
                         }
                     });
+                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                    ui.add_space(8.0);
 
-                    // ---- 尺寸 ----
-                    ui.label("尺寸");
-                    ui.horizontal(|ui| {
-                        let mut none = draft.size_class.is_none();
-                        if ui.toggle_value(&mut none, "全部").clicked() {
+                    // 尺寸
+                    fp_label(ui, &pal, "尺寸");
+                    ui.spacing_mut().item_spacing = egui::vec2(4.5, 4.5);
+                    ui.horizontal_wrapped(|ui| {
+                        if fp_chip(ui, &pal, "全部", draft.size_class.is_none()) {
                             draft.size_class = None;
-                            action = Some(FilterPanelAction::Apply(Box::new(draft.clone())));
+                            action = Some(FilterPanelAction::Update(Box::new(draft.clone())));
                         }
-                        for sc in [
-                            picasa_db::SizeClass::Small,
-                            picasa_db::SizeClass::Medium,
-                            picasa_db::SizeClass::Large,
+                        for (sc, label) in [
+                            (picasa_db::SizeClass::Small, "小图≤640"),
+                            (picasa_db::SizeClass::Medium, "中图640-1920"),
+                            (picasa_db::SizeClass::Large, "大图>1920"),
                         ] {
-                            let mut on = draft.size_class == Some(sc);
-                            if ui.toggle_value(&mut on, sc.label()).clicked() {
+                            if fp_chip(ui, &pal, label, draft.size_class == Some(sc)) {
                                 draft.size_class = Some(sc);
-                                action = Some(FilterPanelAction::Apply(Box::new(draft.clone())));
+                                action = Some(FilterPanelAction::Update(Box::new(draft.clone())));
                             }
                         }
                     });
+                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                    ui.add_space(8.0);
 
-                    // ---- 标签 ----
-                    ui.label("标签");
+                    // 标签
+                    fp_label(ui, &pal, "标签");
+                    ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        if ui.text_edit_singleline(draft_tag).changed() {
+                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 0.0);
+                        if fp_input(ui, &pal, draft_tag, "输入标签名…", 140.0) {
                             tag_out = draft_tag.clone();
                         }
-                        if ui.button("按此标签筛").clicked() {
+                        if fp_btn(ui, &pal, "按此标签筛") {
                             let t = draft_tag.trim().to_string();
                             draft.tag = (!t.is_empty()).then_some(t);
-                            action = Some(FilterPanelAction::Apply(Box::new(draft.clone())));
+                            action = Some(FilterPanelAction::Update(Box::new(draft.clone())));
                         }
                     });
+                    ui.add_space(8.0);
+                    fp_sep(ui, &pal);
+                    ui.add_space(4.0);
 
-                    // ---- M4 组合筛选新增维度（docs/11 §4.1）----
-                    ui.separator();
-                    ui.label("相机 / 镜头");
+                    // 相机 / 镜头
+                    fp_label(ui, &pal, "相机 / 镜头");
+                    ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        // M5-SF-08：输入只改草稿，**点「应用」才生效**。
-                        ui.add(
-                            egui::TextEdit::singleline(draft_camera)
-                                .hint_text("相机型号")
-                                .desired_width(90.0),
-                        );
-                        ui.add(
-                            egui::TextEdit::singleline(draft_lens)
-                                .hint_text("镜头")
-                                .desired_width(80.0),
-                        );
-                        if ui.button("应用").clicked() {
+                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 0.0);
+                        fp_input(ui, &pal, draft_camera, "相机型号", 68.0);
+                        fp_input(ui, &pal, draft_lens, "镜头", 72.0);
+                        if fp_btn(ui, &pal, "应用") {
                             let cam = draft_camera.trim();
                             draft.camera = (!cam.is_empty()).then(|| cam.to_string());
                             let lens = draft_lens.trim();
                             draft.lens = (!lens.is_empty()).then(|| lens.to_string());
-                            action = Some(FilterPanelAction::Apply(Box::new(draft.clone())));
+                            action = Some(FilterPanelAction::Update(Box::new(draft.clone())));
                         }
                     });
-                    ui.horizontal(|ui| {
-                        let mut miss_date = draft.missing_date;
-                        if ui.checkbox(&mut miss_date, "缺拍摄时间").changed() {
-                            draft.missing_date = miss_date;
-                            action = Some(FilterPanelAction::Apply(Box::new(draft.clone())));
-                        }
-                        let mut miss_exif = draft.missing_exif;
-                        if ui.checkbox(&mut miss_exif, "缺元数据").changed() {
-                            draft.missing_exif = miss_exif;
-                            action = Some(FilterPanelAction::Apply(Box::new(draft.clone())));
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("文件大小 (KB)");
-                        ui.add(egui::TextEdit::singleline(draft_size_lo).desired_width(48.0));
-                        ui.label("～");
-                        ui.add(egui::TextEdit::singleline(draft_size_hi).desired_width(48.0));
-                        if ui.button("应用").clicked() {
-                            draft.size_bytes = parse_size_bounds(draft_size_lo, draft_size_hi);
-                            action = Some(FilterPanelAction::Apply(Box::new(draft.clone())));
-                        }
-                    });
+                    ui.add_space(8.0);
 
-                    // M4.1 `M41-UI-08`：批量收藏 / 批量打标签已移到工具栏 ♥ / ⌗ 按钮，
-                    // 筛选面板只保留「清除全部筛选」（清所有维度）。
-                    ui.separator();
                     ui.horizontal(|ui| {
-                        if ui.button("清除全部筛选").clicked() {
-                            action = Some(FilterPanelAction::Clear);
+                        ui.spacing_mut().item_spacing = egui::vec2(14.0, 0.0);
+                        if fp_check(ui, &pal, "缺拍摄时间", draft.missing_date) {
+                            draft.missing_date = !draft.missing_date;
+                            action = Some(FilterPanelAction::Update(Box::new(draft.clone())));
                         }
+                        if fp_check(ui, &pal, "缺元数据", draft.missing_exif) {
+                            draft.missing_exif = !draft.missing_exif;
+                            action = Some(FilterPanelAction::Update(Box::new(draft.clone())));
+                        }
+                    });
+                    ui.add_space(8.0);
+
+                    fp_label(ui, &pal, "文件大小 (KB)");
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 0.0);
+                        fp_input(ui, &pal, draft_size_lo, "最小", 54.0);
+                        ui.label(egui::RichText::new("～").size(11.0).color(pal.p_text3()));
+                        fp_input(ui, &pal, draft_size_hi, "最大", 54.0);
+                        if fp_btn(ui, &pal, "应用") {
+                            draft.size_bytes = parse_size_bounds(draft_size_lo, draft_size_hi);
+                            action = Some(FilterPanelAction::Update(Box::new(draft.clone())));
+                        }
+                    });
+                    ui.add_space(8.0);
+                    fp_sep(ui, &pal);
+                    ui.add_space(5.0);
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if fp_btn(ui, &pal, "清除全部筛选") {
+                                action = Some(FilterPanelAction::Clear);
+                            }
+                        });
                     });
                 });
         });

@@ -80,8 +80,8 @@ fn viewer_bg_for_open(theme_dark: bool, saved_bg: u8) -> crate::viewer::Bg {
 }
 
 /// 当前页面自绘顶栏的高度，也就是 macOS 红绿灯应当居中的栏高。
-/// 图库 HIG 顶栏 52、查看器 48、编辑台 52——各自控件都在整个栏内居中，
-/// 红绿灯不能再按旧版两行顶栏的标题带（36/34）摆放，否则会偏高地贴着左侧按钮。
+/// 图库双行顶栏 82、查看器 48、编辑台 52——各自控件都在整个栏内居中。
+/// 红绿灯不能再沿用旧版单行顶栏的 52，否则会在双行顶栏里偏上。
 fn traffic_lights_band_height(editor: bool, viewer: bool) -> f32 {
     if editor {
         crate::editor::TOPBAR_H
@@ -442,6 +442,10 @@ pub struct OpenPicasaApp {
     add_folder_direct: bool,
     /// 左栏是否显示（顶栏侧栏开关；不进偏好——会话级）
     sidebar_visible: bool,
+    /// 0.8：侧栏模式页签 0 全部 / 1 文件夹 / 2 整理（会话级）
+    ui_sidebar_tab: u8,
+    /// 0.8：搜索范围示意（全库 / 当前，会话级；仅顶栏开关状态）
+    ui_search_scope_current: bool,
     /// M8：右侧检查器是否显示（会话级）
     inspector_open: bool,
     /// M8：筛选条是否显示（会话级）
@@ -648,6 +652,11 @@ pub struct OpenPicasaApp {
     /// M8：缓存侧栏「时间」年份与「已收藏」计数，消除每帧全表 DB 扫描。
     sidebar_timeline_years: Vec<(i32, i64)>,
     sidebar_fav_count: u64,
+    /// 0.8：侧栏「最近更改」实心角标计数（刷新缓存时取，最多统计 500）。
+    sidebar_recent_count: u64,
+    /// 0.8.1：遥测卡热力图使用的每日照片数（本地零点秒，降序）。
+    /// 侧栏月度热力图：`(年, 月, 张数)`，按拍摄日期所在自然月汇总。
+    sidebar_heatmap_days: Vec<(i64, u64)>,
     /// M8：方格/瀑布流视图布局缓存与增量尾部追加状态。
     hig_layout: hig_library::HigTileLayoutCache,
     /// M8：检查器选中照片元数据缓存（按 `(photo_id, inspector_rev)` 命中）。
@@ -835,7 +844,9 @@ impl OpenPicasaApp {
             filter_draft_size_hi: String::new(),
             sort_menu_frame: u64::MAX,
             sidebar_visible: true,
-            inspector_open: true,
+            ui_sidebar_tab: 0,
+            ui_search_scope_current: false,
+            inspector_open: false,
             filter_bar_open: true,
             grid_show_filename: true,
             view_header_title: String::new(),
@@ -929,6 +940,8 @@ impl OpenPicasaApp {
             direct_roots_dirty: true,
             sidebar_timeline_years: Vec::new(),
             sidebar_fav_count: 0,
+            sidebar_recent_count: 0,
+            sidebar_heatmap_days: Vec::new(),
             hig_layout: hig_library::HigTileLayoutCache::default(),
             inspector_cache: None,
             inspector_rev: 0,
@@ -1036,6 +1049,8 @@ impl OpenPicasaApp {
                 6.0,
             ));
             tracing::info!("启动扫描已按环境变量跳过");
+        } else if !app.lib.prefs.auto_scan_on_start {
+            tracing::info!("启动扫描已在偏好设置中关闭");
         } else {
             // M4.3 阶段 1 / M5-SH-01：在 start_index() **之前**数出上次进程遗留的
             // 未完成任务（scanner 会在本次启动把它们自动续跑）。放在前面
@@ -2235,6 +2250,8 @@ impl OpenPicasaApp {
             self.sidebar_import_groups = groups;
             self.index_mgr.io.hidden_sources = hidden;
             self.sidebar_timeline_years = db.timeline_years().unwrap_or_default();
+            self.sidebar_recent_count = db.recently_changed(500).map(|v| v.len() as u64).unwrap_or(0);
+            self.sidebar_heatmap_days = db.date_group_counts(None).unwrap_or_default();
             self.sidebar_fav_count = db
                 .count_photos_filtered(
                     None,
@@ -3224,12 +3241,16 @@ impl OpenPicasaApp {
         let Ok(db) = self.lib.db.try_lock() else {
             return;
         };
-        let configs = match picasa_core::watch_mgr::load_configs(&db) {
-            Ok(c) => c,
-            Err(e) => {
-                tracing::warn!(error = %e, "读监视配置失败，本轮不装监视");
-                return;
+        let configs = if self.lib.prefs.watch_fs_changes {
+            match picasa_core::watch_mgr::load_configs(&db) {
+                Ok(c) => c,
+                Err(e) => {
+                    tracing::warn!(error = %e, "读监视配置失败，本轮不装监视");
+                    return;
+                }
             }
+        } else {
+            Vec::new()
         };
         let changed = self.watch.sync_async(&db, &configs).unwrap_or_else(|e| {
             tracing::warn!(error = %e, "同步监视器失败");
@@ -5962,7 +5983,11 @@ impl OpenPicasaApp {
                 &ctx,
                 &theme,
                 self.lib.prefs.appearance,
-                self.lib.prefs.viewer_scroll_page,
+                self.grid_show_filename,
+                self.lib.recurse,
+                self.lib.thumbs_first,
+                self.lib.prefs.auto_scan_on_start,
+                self.lib.prefs.watch_fs_changes,
                 &mut self.settings_open,
             ) {
                 match action {
@@ -5971,16 +5996,7 @@ impl OpenPicasaApp {
                         self.refresh_mgmt();
                         self.index_mgr
                             .open_at(&self.mgmt);
-                        // 设置壳是「启动器」：跳进索引管理后收起，避免两个窗口叠着
-                        // 互相遮（索引管理是独立窗口，关它不影响后台任务）。
                         self.settings_open = false;
-                    }
-                    crate::settings::SettingsAction::AddFolder => {
-                        // 与顶栏「导入」同一函数：系统选目录 + 同一套 intake 规则。
-                        self.add_folder();
-                    }
-                    crate::settings::SettingsAction::OpenShortcuts => {
-                        self.shortcuts_help_open = true;
                     }
                     crate::settings::SettingsAction::SetViewerScrollPage(page) => {
                         self.lib.prefs.viewer_scroll_page = page;
@@ -5990,12 +6006,36 @@ impl OpenPicasaApp {
                         }
                     }
                     crate::settings::SettingsAction::SetAppearance(appearance) => {
-                        // 正式主题设置：写既有 preferences，重启保持。
-                        // 「跟随系统」在 `sync_theme` 里按 OS 深浅色解析。
                         self.lib.prefs.appearance = appearance;
                         self.lib.mark_prefs_dirty();
                         self.sync_theme(&ctx);
                         ctx.request_repaint();
+                    }
+                    crate::settings::SettingsAction::SetShowFilename(on) => {
+                        self.grid_show_filename = on;
+                    }
+                    crate::settings::SettingsAction::SetRecurse(on) => {
+                        if self.lib.recurse != on {
+                            self.toggle_recurse();
+                        }
+                    }
+                    crate::settings::SettingsAction::SetThumbsFirst(on) => {
+                        if self.lib.thumbs_first != on {
+                            if let Err(e) = self.lib.set_thumbs_first(on) {
+                                self.lib.toast =
+                                    Some((format!("切换排序失败：{e}"), 4.0));
+                            }
+                            self.restore_scroll = Some(0.0);
+                        }
+                    }
+                    crate::settings::SettingsAction::SetAutoScanOnStart(on) => {
+                        self.lib.prefs.auto_scan_on_start = on;
+                        self.lib.mark_prefs_dirty();
+                    }
+                    crate::settings::SettingsAction::SetWatchFsChanges(on) => {
+                        self.lib.prefs.watch_fs_changes = on;
+                        self.lib.mark_prefs_dirty();
+                        self.sync_watchers();
                     }
                 }
                 ctx.request_repaint();
@@ -6192,57 +6232,66 @@ impl OpenPicasaApp {
             }
         }
 
-        // M4.1 `M41-UI-01`：说明窗口（多选版）。`caption_editor = Some(-1)` 表示
-        // 作用于整个 `lib.selection`；`Some(id)` 保留单张语义（兼容既有调用）。
+        // 照片说明弹窗（原型 .modal-mask + .modal-card，380 宽）
         if let Some(target) = self.caption_editor {
             let multi = target == -1;
             let n = if multi { self.lib.selection.len() } else { 1 };
-            let title = if multi {
-                format!("照片说明（{n} 张）")
-            } else {
-                "照片说明".to_string()
-            };
-            let mut open = true;
-            egui::Window::new(&title)
-                .open(&mut open)
-                .collapsible(false)
-                .resizable(false)
-                .order(egui::Order::Foreground)
-                .show(ui, |ui| {
-                    ui.text_edit_multiline(&mut self.caption_buf);
-                    if multi {
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "将保存到选中的 {n} 张照片（只写应用索引）"
-                            ))
-                            .size(11.0)
-                            .color(egui::Color32::GRAY),
-                        );
-                    }
-                    ui.horizontal(|ui| {
-                        if ui.button("保存").clicked() {
-                            let ids: Vec<i64> = if multi {
-                                self.lib.selection.iter().copied().collect()
-                            } else {
-                                vec![target]
-                            };
-                            let mut ok = 0usize;
-                            for id in &ids {
-                                if self.lib.set_caption(*id, &self.caption_buf).is_ok() {
-                                    ok += 1;
-                                }
-                            }
-                            if ok > 0 {
-                                self.inspector_rev = self.inspector_rev.wrapping_add(1);
-                            }
-                            self.lib.toast = Some((format!("已保存 {ok} 张说明"), 2.0));
-                            self.caption_editor = None; // 直接关闭，绕开 open 的借用
-                        }
+            let pal = crate::hig::Pal::new(&theme);
+            let screen = ctx.content_rect();
+            let mut cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            let mut save = false;
+            egui::Area::new(egui::Id::unique("caption-modal-scrim")).order(egui::Order::Middle)
+                .fixed_pos(screen.min).show(&ctx, |ui| {
+                    let (rect, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+                    ui.painter().rect_filled(rect, 0.0, egui::Color32::from_black_alpha(92));
+                });
+            let card_w = (screen.width() - 28.0).clamp(300.0, 380.0);
+            let frame = egui::Frame::new().fill(pal.p_pop_bg())
+                .stroke(egui::Stroke::new(1.0, pal.p_pop_border()))
+                .shadow(egui::epaint::Shadow { offset: [0, 18], blur: 46, spread: 0,
+                    color: egui::Color32::from_black_alpha(if theme.dark { 150 } else { 55 }) })
+                .corner_radius(15.0).inner_margin(egui::Margin::same(16));
+            egui::Area::new(egui::Id::unique("caption-modal")).order(egui::Order::Foreground)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(&ctx, |ui| {
+                    frame.show(ui, |ui| {
+                        let w = card_w - 32.0;
+                        ui.set_width(w); ui.set_max_width(w);
+                        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                        ui.label(egui::RichText::new("照片说明").size(14.0).strong().color(pal.p_text()));
+                        ui.add_space(11.0);
+                        let meta = if multi { format!("已选择 {n} 张照片 · 保存到选中的照片（只写应用索引）") }
+                            else { "仅保存在本地图库数据库，不修改原文件".to_string() };
+                        ui.label(egui::RichText::new(meta).size(11.5).color(pal.p_text2()));
+                        ui.add_space(11.0);
+                        let te_id = egui::Id::new("caption-modal-text");
+                        let focused = ctx.memory(|m| m.has_focus(te_id));
+                        egui::Frame::new().fill(if focused { pal.p_btn_bg() } else { pal.p_track() })
+                            .stroke(egui::Stroke::new(1.0, if focused { pal.p_progress() } else { pal.p_line() }))
+                            .corner_radius(9.0).inner_margin(egui::Margin { left: 10, right: 10, top: 9, bottom: 9 })
+                            .show(ui, |ui| {
+                                ui.set_width(w - 22.0);
+                                let te = egui::TextEdit::multiline(&mut self.caption_buf)
+                                    .id(te_id).frame(egui::Frame::NONE).desired_width(f32::INFINITY).desired_rows(4)
+                                    .hint_text(egui::RichText::new("输入照片说明（仅保存在本地图库数据库，不修改原文件）…").size(12.2).color(pal.p_text3()))
+                                    .font(egui::FontId::proportional(12.2)).text_color(pal.p_text());
+                                ui.add_sized(egui::vec2((w - 22.0).max(60.0), 86.0), te);
+                            });
+                        ui.add_space(11.0);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(7.0, 0.0);
+                            if proto_modal_btn(ui, &pal, "保存说明", true) { save = true; }
+                            if proto_modal_btn(ui, &pal, "取消", false) { cancel = true; }
+                        });
                     });
                 });
-            if !open {
+            if save {
+                let ids: Vec<i64> = if multi { self.lib.selection.iter().copied().collect() } else { vec![target] };
+                let mut ok = 0usize;
+                for id in &ids { if self.lib.set_caption(*id, &self.caption_buf).is_ok() { ok += 1; } }
+                if ok > 0 { self.inspector_rev = self.inspector_rev.wrapping_add(1); }
+                self.lib.toast = Some((format!("已保存 {ok} 张说明"), 2.0));
                 self.caption_editor = None;
-            }
+            } else if cancel { self.caption_editor = None; }
         }
 
         // M4.1 `M41-UI-01/08`：批量标签浮层（多选集）。`tag_editor = Some(-1)`。
@@ -6372,6 +6421,17 @@ impl OpenPicasaApp {
                         self.filter_menu_open = false;
                         self.restore_scroll = Some(0.0);
                     }
+                    FilterPanelAction::Update(f) => {
+                        let f = *f;
+                        let has = f.is_active();
+                        if let Err(e) = self.lib.set_filter(has.then_some(f)) {
+                            tracing::warn!(error = %e, "更新筛选失败");
+                        }
+                        self.restore_scroll = Some(0.0);
+                    }
+                    FilterPanelAction::Close => {
+                        self.filter_menu_open = false;
+                    }
                     FilterPanelAction::Clear => {
                         if let Err(e) = self.lib.set_filter(None) {
                             tracing::warn!(error = %e, "清除筛选失败");
@@ -6393,7 +6453,7 @@ impl OpenPicasaApp {
             {
                 let pos = ctx.input(|i| i.pointer.interact_pos());
                 if let Some(p) = pos
-                    && !Rect::from_min_size(self.filter_menu_pos, vec2(260.0, 420.0)).contains(p)
+                    && !Rect::from_min_size(self.filter_menu_pos, vec2(310.0, 560.0)).contains(p)
                 {
                     self.filter_menu_open = false;
                 }
@@ -8776,6 +8836,24 @@ impl OpenPicasaApp {
 /// 只读 `PhotoRow::effective_taken_at()`，不查库；没有有效拍摄时间时返回 `None`，
 /// 副标题退化为纯张数。同一时刻会先归一化成「YYYY年M月」再比较，避免跨度两端
 /// 落在同一个月却显示成「5月 – 5月」。
+/// 原型弹窗操作按钮（.tb-btn）：29 高、8 圆角。
+fn proto_modal_btn(ui: &mut egui::Ui, pal: &crate::hig::Pal, label: &str, primary: bool) -> bool {
+    let font = crate::hig::medium(12.0);
+    let tw = crate::hig::text_width(ui.painter(), label, font.clone());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(tw + 24.0, 29.0), egui::Sense::click());
+    let h = resp.hovered();
+    let (bg, fg, stroke) = if primary {
+        (pal.p_progress(), egui::Color32::WHITE, egui::Stroke::new(1.0, pal.p_progress()))
+    } else {
+        (if h { pal.p_hover() } else { pal.p_btn_bg() }, if h { pal.p_text() } else { pal.p_text2() },
+         egui::Stroke::new(1.0, if h { pal.p_line() } else { pal.p_btn_border() }))
+    };
+    if h { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+    ui.painter().rect(rect, 8.0, bg, stroke, egui::StrokeKind::Inside);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font, fg);
+    resp.clicked()
+}
+
 fn short_dir_name(path: &str) -> String {
     std::path::Path::new(path)
         .file_name()
@@ -9092,6 +9170,19 @@ impl eframe::App for OpenPicasaApp {
             self.settings_open = true;
         }
         if let Some(cap) = &mut self.capture
+            && cap.take_filter_request()
+        {
+            self.filter_menu_open = true;
+        }
+        if let Some(cap) = &mut self.capture
+            && cap.take_caption_request()
+        {
+            if self.lib.selection.is_empty() && !self.lib.photos.is_empty() {
+                self.lib.click_select(0, false, false);
+            }
+            self.caption_editor = Some(-1);
+        }
+        if let Some(cap) = &mut self.capture
             && cap.take_index_mgr_request()
         {
             self.index_mgr.open = true;
@@ -9334,7 +9425,7 @@ mod m6_direct_nav_tests {
     /// 下级文件夹只有点箭头才懒加载展开。
     #[test]
     fn sidebar_folder_click_is_direct_only_and_does_not_expand_tree() {
-        let src = include_str!("app.rs");
+        let src = include_str!("app.rs").replace("\r\n", "\n");
         let prod = &src[..src.find("#[cfg(test)]").unwrap()];
 
         // 直读扫描深度 = 0（不递归子目录），流式只出当前目录直接图片。
@@ -9943,12 +10034,12 @@ mod m4_tests {
 mod traffic_light_tests {
     use super::traffic_lights_band_height;
 
-    /// macOS 红绿灯应与单行自绘顶栏的垂直中线对齐：
-    /// 图库 HIG 52、查看器 48、编辑台 52；不能再沿用旧版标题带 36/34 的高度。
+    /// macOS 红绿灯应与自绘顶栏的垂直中线对齐：
+    /// 图库双行顶栏 82、查看器 48、编辑台 52。
     #[test]
     fn traffic_lights_are_centered_in_the_active_single_row_titlebar() {
-        assert_eq!(traffic_lights_band_height(false, false), 52.0);
-        assert_eq!(traffic_lights_band_height(false, true), 48.0);
+        assert_eq!(traffic_lights_band_height(false, false), 82.0);
+        assert_eq!(traffic_lights_band_height(false, true), 50.0);
         assert_eq!(traffic_lights_band_height(true, false), 52.0);
         assert_eq!(traffic_lights_band_height(true, true), 52.0);
     }

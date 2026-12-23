@@ -42,6 +42,8 @@ const INTER_SEMIBOLD_TTF: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold
 pub const FAMILY_MEDIUM: &str = "op-medium";
 /// 半粗字重族名（原型 `font-weight: 600`，如侧栏组头）。
 pub const FAMILY_SEMIBOLD: &str = "op-semibold";
+/// 0.8 重设计：衬线族（wordmark / 视图大标题，对齐原型 --font-serif）。
+pub const FAMILY_SERIF: &str = "op-serif";
 
 /// Inter 500：侧栏行名、计数、需要「略重一点」的标签。
 pub fn medium(size: f32) -> FontId {
@@ -51,6 +53,11 @@ pub fn medium(size: f32) -> FontId {
 /// Inter 600：侧栏组头、顶栏应用名（原型 560，取更近的 600）。
 pub fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(FAMILY_SEMIBOLD.into()))
+}
+
+/// 0.8 衬线字：OpenPicasa 字标与视图头 h1（原型 --font-serif）。
+pub fn serif(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(FAMILY_SERIF.into()))
 }
 
 /// 两套主题共用的设计 token（按主题取值不同）。
@@ -1140,6 +1147,43 @@ fn build_font_definitions_impl(
         .or_default()
         .extend(["op_ui_semibold".to_owned(), "op_ui_medium".to_owned()]);
 
+    // 0.8 重设计：衬线族（Georgia / New York 优先，中文回退宋体）。找不到时退回
+    // 内嵌 Inter，再挂 CJK 回退，绝不出现方框。
+    {
+        let serif_latin: &'static [&'static str] = &[
+            "C:/Windows/Fonts/georgia.ttf",
+            "/System/Library/Fonts/Supplemental/Georgia.ttf",
+            "/usr/share/fonts/truetype/msttcorefonts/Georgia.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+        ];
+        let serif_cjk: &'static [&'static str] = &[
+            "/System/Library/Fonts/Supplemental/Songti.ttc",
+            "C:/Windows/Fonts/simsun.ttc",
+        ];
+        let mut family: Vec<String> = Vec::new();
+        if let Some((path, bytes)) = read_first(serif_latin) {
+            tracing::info!(path, "已加载衬线主字体");
+            fonts
+                .font_data
+                .insert("op_serif".to_owned(), Arc::new(FontData::from_owned(bytes)));
+            family.push("op_serif".to_owned());
+        } else {
+            family.push("op_ui_regular".to_owned());
+        }
+        if let Some((path, bytes)) = read_first(serif_cjk) {
+            tracing::info!(path, "已加载衬线 CJK 回退");
+            fonts
+                .font_data
+                .insert("op_serif_cjk".to_owned(), Arc::new(FontData::from_owned(bytes)));
+            family.push("op_serif_cjk".to_owned());
+        }
+        fonts
+            .families
+            .entry(FontFamily::Name(FAMILY_SERIF.into()))
+            .or_default()
+            .extend(family);
+    }
+
     if let Some((path, bytes)) = read_first(primary_candidates) {
         tracing::info!(path, "已加载主题主字体");
         fonts
@@ -1214,6 +1258,11 @@ fn build_font_definitions_impl(
             .entry(FontFamily::Name(FAMILY_SEMIBOLD.into()))
             .or_default()
             .push(if has_w6 { "cjk_w6" } else { "cjk_fallback" }.to_owned());
+        fonts
+            .families
+            .entry(FontFamily::Name(FAMILY_SERIF.into()))
+            .or_default()
+            .push("cjk_fallback".to_owned());
     } else {
         tracing::warn!("未找到可用的 CJK 回退字体，中文可能显示为方框");
     }
