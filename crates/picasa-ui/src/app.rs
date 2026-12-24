@@ -736,11 +736,9 @@ impl OpenPicasaApp {
         let (tx, rx) = channel();
         let service = ThumbService::new(tx.clone());
         let search_buf = lib.search.clone();
-        let restore_scroll = if lib.prefs.grid_scroll > 0.5 {
-            Some(lib.prefs.grid_scroll)
-        } else {
-            None
-        };
+        // 首帧也显式回写一次（含 0）：视图头已移入滚动内容，必须保证
+        // 启动时滚动位置从偏好值（默认 0）开始，而不是沿用任何残留状态。
+        let restore_scroll = Some(lib.prefs.grid_scroll);
 
         let board = Arc::new(IndexBoard::new());
         let index = IndexService::new(lib.db.clone(), board.clone(), tx.clone());
@@ -846,7 +844,7 @@ impl OpenPicasaApp {
             sidebar_visible: true,
             ui_sidebar_tab: 0,
             ui_search_scope_current: false,
-            inspector_open: false,
+            inspector_open: true,
             filter_bar_open: true,
             grid_show_filename: true,
             view_header_title: String::new(),
@@ -9132,8 +9130,15 @@ impl eframe::App for OpenPicasaApp {
             .and_then(|cap| cap.take_select_request())
             && idx < self.lib.photos.len()
         {
-            self.lib.click_select(idx, false, false);
-            self.lib.current = Some(idx);
+            let extra = std::env::var("OPENPICASA_SCREENSHOT_SELECT_COUNT")
+                .ok()
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(1)
+                .clamp(1, self.lib.photos.len() - idx);
+            for j in 0..extra {
+                self.lib.click_select(idx + j, j > 0, false);
+                self.lib.current = Some(idx + j);
+            }
         }
         // 调试：`OPENPICASA_SCREENSHOT_LIVE=1` 直接开播实况（M7-EXT-08 对拍）；
         // `=idle` 只开到实况照片，看静态控件的样子。

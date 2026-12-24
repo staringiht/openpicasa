@@ -24,6 +24,7 @@ use eframe::egui::{
     self, Align2, Color32, CursorIcon, FontId, Painter, Pos2, Rect, Response, RichText, Sense,
     Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
+use chrono::{Datelike, Duration, NaiveDate, TimeZone};
 use picasa_core::{ListDensity, View, ViewMode};
 use picasa_db::{PhotoFilter, PhotoRow, SortKey};
 
@@ -290,6 +291,124 @@ enum SbGlyph {
     Icon(Icon),
     Hash,
     Dot(Color32),
+}
+
+/// 侧栏热力图的时间粒度：按现有照片日期跨度自动在日 / 旬 / 月 / 季度间选择。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeatBucketKind {
+    Day,
+    Xun,
+    Month,
+    Quarter,
+}
+
+impl HeatBucketKind {
+    fn noun(self) -> &'static str {
+        match self {
+            Self::Day => "日",
+            Self::Xun => "旬",
+            Self::Month => "月",
+            Self::Quarter => "季度",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Day => "按日",
+            Self::Xun => "按旬",
+            Self::Month => "按月",
+            Self::Quarter => "按季度",
+        }
+    }
+}
+
+fn heat_month_index(d: NaiveDate) -> i64 {
+    d.year() as i64 * 12 + d.month0() as i64
+}
+
+fn heat_xun_index(d: NaiveDate) -> i64 {
+    heat_month_index(d) * 3 + ((d.day() - 1) / 10) as i64
+}
+
+fn heat_quarter_index(d: NaiveDate) -> i64 {
+    d.year() as i64 * 4 + (d.month0() / 3) as i64
+}
+
+fn heat_bucket_ordinal(d: NaiveDate, kind: HeatBucketKind) -> i64 {
+    match kind {
+        HeatBucketKind::Day => d.num_days_from_ce() as i64,
+        HeatBucketKind::Xun => heat_xun_index(d),
+        HeatBucketKind::Month => heat_month_index(d),
+        HeatBucketKind::Quarter => heat_quarter_index(d),
+    }
+}
+
+fn heat_date_from_month_index(idx: i64) -> Option<NaiveDate> {
+    let year = idx.div_euclid(12) as i32;
+    let month = (idx.rem_euclid(12) + 1) as u32;
+    NaiveDate::from_ymd_opt(year, month, 1)
+}
+
+fn heat_date_from_ordinal(ord: i64, kind: HeatBucketKind) -> Option<NaiveDate> {
+    match kind {
+        HeatBucketKind::Day => NaiveDate::from_num_days_from_ce_opt(ord as i32),
+        HeatBucketKind::Xun => {
+            let month_idx = ord.div_euclid(3);
+            let xun = ord.rem_euclid(3) as u32;
+            heat_date_from_month_index(month_idx)?.with_day(1 + xun * 10)
+        }
+        HeatBucketKind::Month => heat_date_from_month_index(ord),
+        HeatBucketKind::Quarter => {
+            let year = ord.div_euclid(4) as i32;
+            let month = (ord.rem_euclid(4) * 3 + 1) as u32;
+            NaiveDate::from_ymd_opt(year, month, 1)
+        }
+    }
+}
+
+/// 某个日期所在桶的 [开始日期, 下一桶开始日期)（日期均为本地日历日）。
+fn heat_bucket_range(d: NaiveDate, kind: HeatBucketKind) -> (NaiveDate, NaiveDate) {
+    let start = heat_date_from_ordinal(heat_bucket_ordinal(d, kind), kind).unwrap_or(d);
+    let next = heat_date_from_ordinal(heat_bucket_ordinal(d, kind) + 1, kind)
+        .or_else(|| start.succ_opt())
+        .unwrap_or(start);
+    (start, next)
+}
+
+/// 覆盖 [min_date, max_date] 所需的桶数。
+fn heat_bucket_span(min_date: NaiveDate, max_date: NaiveDate, kind: HeatBucketKind) -> i64 {
+    let a = heat_bucket_ordinal(heat_bucket_range(min_date, kind).0, kind);
+    let b = heat_bucket_ordinal(heat_bucket_range(max_date, kind).0, kind);
+    (b - a + 1).max(1)
+}
+
+/// 选能装下全部照片日期的最细粒度；均超过 98 格时退回季度。
+fn heat_pick_kind(min_date: NaiveDate, max_date: NaiveDate) -> HeatBucketKind {
+    for kind in [
+        HeatBucketKind::Day,
+        HeatBucketKind::Xun,
+        HeatBucketKind::Month,
+    ] {
+        if heat_bucket_span(min_date, max_date, kind) <= 98 {
+            return kind;
+        }
+    }
+    HeatBucketKind::Quarter
+}
+
+fn heat_bucket_tooltip(start: NaiveDate, end_excl: NaiveDate, kind: HeatBucketKind, count: u64) -> String {
+    let last = end_excl.pred_opt().unwrap_or(start);
+    let label = match kind {
+        HeatBucketKind::Day => start.format("%Y-%m-%d").to_string(),
+        HeatBucketKind::Xun => format!(
+            "{} ～ {}",
+            start.format("%Y-%m-%d"),
+            last.format("%Y-%m-%d")
+        ),
+        HeatBucketKind::Month => start.format("%Y-%m").to_string(),
+        HeatBucketKind::Quarter => format!("{} Q{}", start.year(), (start.month() - 1) / 3 + 1),
+    };
+    format!("{label} · {count} 张（点击按此{}筛选）", kind.noun())
 }
 
 fn compact_count(n: u64) -> String {
@@ -1056,18 +1175,9 @@ fn sidebar(
                                         hig::regular(11.0),
                                         pal.p_text2(),
                                     );
-                                    p.text(
-                                        pos2(rx, metric_cy),
-                                        Align2::RIGHT_CENTER,
-                                        "近 14 周",
-                                        hig::semibold(9.8),
-                                        pal.p_text3(),
-                                    );
-                                    // 真实数据热力图：最近 14 周（98 天），每格一天；点格子按该日筛选。
-                                    use chrono::{Duration, NaiveDate, TimeZone};
+                                    // 动态粒度热力图：按全部照片日期自动选日/旬/月/季度，固定 98 格。
                                     let hy = metric_cy + 11.5 + 7.0;
                                     heat_zone = Some(Rect::from_min_size(pos2(lx, hy), vec2(inner_w, heat_h)));
-                                    let today = chrono::Local::now().date_naive();
                                     let day_counts: std::collections::HashMap<NaiveDate, u64> = app
                                         .sidebar_heatmap_days
                                         .iter()
@@ -1078,37 +1188,56 @@ fn sidebar(
                                                 .map(|dt| (dt.date_naive(), n))
                                         })
                                         .collect();
+                                    let mut earliest: Option<NaiveDate> = None;
+                                    let mut latest: Option<NaiveDate> = None;
+                                    for (d, n) in &day_counts {
+                                        if *n == 0 {
+                                            continue;
+                                        }
+                                        earliest = Some(earliest.map_or(*d, |e| e.min(*d)));
+                                        latest = Some(latest.map_or(*d, |l| l.max(*d)));
+                                    }
+                                    let today = chrono::Local::now().date_naive();
+                                    let earliest = earliest.unwrap_or(today - Duration::days(97));
+                                    let latest = latest.unwrap_or(today);
+                                    let heat_kind = heat_pick_kind(earliest, latest);
+                                    p.text(
+                                        pos2(rx, metric_cy),
+                                        Align2::RIGHT_CENTER,
+                                        heat_kind.label(),
+                                        hig::semibold(9.8),
+                                        pal.p_text3(),
+                                    );
+                                    let first_ord = heat_bucket_ordinal(
+                                        heat_bucket_range(earliest, heat_kind).0,
+                                        heat_kind,
+                                    );
+                                    let last_ord = heat_bucket_ordinal(
+                                        heat_bucket_range(latest, heat_kind).0,
+                                        heat_kind,
+                                    );
+                                    let total_buckets = (last_ord - first_ord + 1).max(1);
+                                    let (visible_start_ord, offset) = if total_buckets > 98 {
+                                        (last_ord - 97, 0usize)
+                                    } else {
+                                        (first_ord, (98 - total_buckets) as usize)
+                                    };
+                                    let mut bucket_counts: std::collections::HashMap<NaiveDate, u64> =
+                                        std::collections::HashMap::new();
+                                    for (&d, &n) in &day_counts {
+                                        if n > 0 {
+                                            let b = heat_bucket_range(d, heat_kind).0;
+                                            *bucket_counts.entry(b).or_insert(0) += n;
+                                        }
+                                    }
+                                    let max_bucket_count = bucket_counts.values().copied().max().unwrap_or(0).max(1);
                                     let local_midnight = |d: NaiveDate| -> Option<i64> {
                                         d.and_hms_opt(0, 0, 0)
                                             .and_then(|dt| chrono::Local.from_local_datetime(&dt).single())
                                             .map(|dt| dt.timestamp())
                                     };
-                                    let selected_range = app
-                                        .lib
-                                        .filter
-                                        .as_ref()
-                                        .and_then(|flt| flt.taken_range);
-                                    let start_date = today - Duration::days(97);
+                                    let selected_range = app.lib.filter.as_ref().and_then(|flt| flt.taken_range);
                                     for idx in 0..heat_cols * heat_rows {
-                                        let Some(date) = start_date.checked_add_signed(Duration::days(idx as i64)) else {
-                                            continue;
-                                        };
-                                        let Some(next_date) = date.succ_opt() else {
-                                            continue;
-                                        };
-                                        let (Some(day_start), Some(next_start)) =
-                                            (local_midnight(date), local_midnight(next_date))
-                                        else {
-                                            continue;
-                                        };
-                                        let count = day_counts.get(&date).copied().unwrap_or(0);
-                                        let level = match count {
-                                            0 => 0,
-                                            1..=2 => 1,
-                                            3..=5 => 2,
-                                            6..=9 => 3,
-                                            _ => 4,
-                                        };
                                         let col = idx % heat_cols;
                                         let row = idx / heat_cols;
                                         let hr = Rect::from_min_size(
@@ -1118,6 +1247,38 @@ fn sidebar(
                                             ),
                                             vec2(cell, cell),
                                         );
+                                        if idx < offset {
+                                            p.rect_filled(hr, 2.0, pal.p_heat(0));
+                                            continue;
+                                        }
+                                        let Some(bucket_date) =
+                                            heat_date_from_ordinal(visible_start_ord + (idx - offset) as i64, heat_kind)
+                                        else {
+                                            p.rect_filled(hr, 2.0, pal.p_heat(0));
+                                            continue;
+                                        };
+                                        let (start_date, end_date) = heat_bucket_range(bucket_date, heat_kind);
+                                        let (Some(day_start), Some(next_start)) =
+                                            (local_midnight(start_date), local_midnight(end_date))
+                                        else {
+                                            p.rect_filled(hr, 2.0, pal.p_heat(0));
+                                            continue;
+                                        };
+                                        let count = bucket_counts.get(&start_date).copied().unwrap_or(0);
+                                        let level = if count == 0 {
+                                            0
+                                        } else {
+                                            let ratio = count as f32 / max_bucket_count as f32;
+                                            if ratio <= 0.25 {
+                                                1
+                                            } else if ratio <= 0.5 {
+                                                2
+                                            } else if ratio <= 0.75 {
+                                                3
+                                            } else {
+                                                4
+                                            }
+                                        };
                                         p.rect_filled(hr, 2.0, pal.p_heat(level));
                                         let cr = ui.interact(
                                             hr,
@@ -1143,10 +1304,7 @@ fn sidebar(
                                         }
                                         let cell_clicked = cr.clicked();
                                         if cr.hovered() {
-                                            let label = format!(
-                                                "{} · {count} 张（点击按此日筛选）",
-                                                date.format("%Y-%m-%d")
-                                            );
+                                            let label = heat_bucket_tooltip(start_date, end_date, heat_kind, count);
                                             let _ = cr.on_hover_text(label);
                                         }
                                         if cell_clicked {
@@ -2097,13 +2255,14 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
             let filter_active = filter_is_active(app);
             let filter_label = if filter_active { "筛选 · 开" } else { "筛选" };
             let w_filter = hig::text_width(&painter, filter_label, f_btn.clone()) + 16.0 + 15.0 + 5.0;
+            let w_inspector = hig::text_width(&painter, "检查器", f_btn.clone()) + 16.0 + 15.0 + 5.0;
             let g = 5.0_f32;
             let sep_w = 7.0_f32;
             let icon_btn_w = 29.0_f32;
             let left_items_w = icon_btn_w + g + w_slide + g + w_edit + g + sep_w + g
                 + icon_btn_w * 4.0 + g * 3.0
                 + if !app.sidebar_visible { 0.0 } else { 0.0 };
-            let right_items_w = w_sort + g + w_filter + g + icon_btn_w;
+            let right_items_w = w_sort + g + w_filter + g + w_inspector + g + icon_btn_w;
             let seg_items = [
                 (Icon::LayoutGrid, "方格"),
                 (Icon::LayoutMasonryV, "纵瀑"),
@@ -2225,6 +2384,21 @@ fn toolbar_panel(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, narrow: bool, 
                 } else {
                     open_filter_panel(app, ctx, sr_filter.left_bottom() + vec2(-120.0, 4.0));
                 }
+            }
+            let sr_inspector = rslot(w_inspector, &mut rx);
+            let resp = hig::toolbar_button(
+                ui,
+                pal,
+                sr_inspector,
+                "检查器",
+                Icon::Info,
+                app.inspector_open,
+                true,
+                true,
+            );
+            let resp = hig::hover_tip(&resp, if app.inspector_open { "隐藏检查器" } else { "显示检查器" });
+            if resp.clicked() {
+                app.inspector_open = !app.inspector_open;
             }
             let mr = rslot(icon_btn_w, &mut rx);
             let more_open = popup_get(ctx).is_some_and(|p| p.which == Popup::More);
@@ -3030,6 +3204,147 @@ fn header_chips(app: &OpenPicasaApp) -> Vec<HeaderChip> {
     out
 }
 
+#[derive(Clone)]
+enum HeaderScope {
+    Toggle { direct: usize, subtree: usize, recurse: bool },
+    Pill(String),
+}
+
+/// 0.7.12 画布顶部范围说明：非文件夹视图显示「全部关注文件夹 · N 张」，
+/// 有子目录的文件夹视图给「仅本文件夹 / 含子文件夹」切换（F21）。
+fn header_scope(app: &OpenPicasaApp) -> HeaderScope {
+    let folder_scope = app.view_is_folder && !app.view_folder_offline;
+    if folder_scope && app.view_scope_subtree > app.view_scope_direct {
+        HeaderScope::Toggle {
+            direct: app.view_scope_direct,
+            subtree: app.view_scope_subtree,
+            recurse: app.lib.recurse,
+        }
+    } else {
+        let text = if !app.view_is_folder {
+            format!(
+                "全部关注文件夹 · {} 张",
+                thousands(app.lib.total_in_db)
+            )
+        } else if app.view_folder_offline {
+            "离线 · 未建立索引".to_string()
+        } else {
+            format!(
+                "仅本文件夹 · {} 张（无子文件夹）",
+                thousands(app.view_scope_direct as u64)
+            )
+        };
+        HeaderScope::Pill(text)
+    }
+}
+
+fn header_scope_width(painter: &Painter, scope: &HeaderScope) -> f32 {
+    match scope {
+        HeaderScope::Pill(text) => {
+            hig::text_width(painter, text, hig::regular(11.5)) + 20.0
+        }
+        HeaderScope::Toggle { direct, subtree, .. } => {
+            let f_lab = hig::medium(11.5);
+            let f_num = hig::semibold(11.5);
+            let mut inner = 0.0;
+            for (i, n) in [*direct, *subtree].iter().enumerate() {
+                let num = thousands(*n as u64);
+                inner += 10.0
+                    + hig::text_width(painter, if i == 0 { "仅本文件夹" } else { "含子文件夹" }, f_lab.clone())
+                    + 4.0
+                    + hig::text_width(painter, &num, f_num.clone())
+                    + 10.0;
+            }
+            inner + 2.0 + 4.0
+        }
+    }
+}
+
+fn paint_header_scope(
+    ui: &mut Ui,
+    painter: &Painter,
+    pal: &Pal,
+    scope: &HeaderScope,
+    right: f32,
+    top: f32,
+) -> Option<bool> {
+    let pill_top = top + 14.0;
+    let pill_h = 28.0;
+    match scope {
+        HeaderScope::Pill(text) => {
+            let f = hig::regular(11.5);
+            let tw = hig::text_width(painter, text, f.clone());
+            let pill = Rect::from_min_size(
+                pos2(right - tw - 20.0, pill_top),
+                vec2(tw + 20.0, pill_h),
+            );
+            painter.rect_filled(pill, 14.0, pal.p_track());
+            painter.text(
+                pill.center(),
+                Align2::CENTER_CENTER,
+                text,
+                f,
+                pal.p_text2(),
+            );
+            None
+        }
+        HeaderScope::Toggle { direct, subtree, recurse } => {
+            let items = [
+                ("仅本文件夹", *direct, !*recurse),
+                ("含子文件夹", *subtree, *recurse),
+            ];
+            let f_lab = hig::medium(11.5);
+            let f_num = hig::semibold(11.5);
+            let mut widths = [0.0_f32; 2];
+            for (i, (lab, n, _)) in items.iter().enumerate() {
+                let num = thousands(*n as u64);
+                widths[i] = 10.0
+                    + hig::text_width(painter, lab, f_lab.clone())
+                    + 4.0
+                    + hig::text_width(painter, &num, f_num.clone())
+                    + 10.0;
+            }
+            let inner_w = widths[0] + 2.0 + widths[1];
+            let cont = Rect::from_min_size(
+                pos2(right - inner_w - 4.0, pill_top),
+                vec2(inner_w + 4.0, pill_h),
+            );
+            painter.rect_filled(cont, 10.0, pal.p_track());
+            let cy = cont.center().y;
+            let mut ix = cont.left() + 2.0;
+            let mut new_recurse = None;
+            for (i, (lab, n, active)) in items.iter().enumerate() {
+                let r = Rect::from_min_size(pos2(ix, cy - 13.0), vec2(widths[i], 26.0));
+                let resp = ui.interact(r, egui::Id::new(("hig-scope", i)), Sense::click());
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                }
+                if *active {
+                    painter.rect_filled(r, 8.0, pal.p_seg_active());
+                }
+                let num = thousands(*n as u64);
+                let nw = hig::text_width(painter, &num, f_num.clone());
+                let lab_w = hig::text_width(painter, lab, f_lab.clone());
+                let tx = r.center().x - (lab_w + 4.0 + nw) * 0.5;
+                let fg = if *active { pal.p_text() } else { pal.p_text2() };
+                painter.text(pos2(tx, cy), Align2::LEFT_CENTER, *lab, f_lab.clone(), fg);
+                painter.text(
+                    pos2(tx + lab_w + 4.0, cy),
+                    Align2::LEFT_CENTER,
+                    num,
+                    f_num.clone(),
+                    fg,
+                );
+                if resp.clicked() && !*active {
+                    new_recurse = Some(i == 1);
+                }
+                ix += widths[i] + 2.0;
+            }
+            new_recurse
+        }
+    }
+}
+
 fn paint_view_header(
     ui: &mut Ui,
     pal: &Pal,
@@ -3039,10 +3354,15 @@ fn paint_view_header(
     title: &str,
     meta: &str,
     chips: &[HeaderChip],
-) -> Option<usize> {
+    scope: &HeaderScope,
+) -> (Option<usize>, Option<bool>) {
     let painter = ui.painter().clone();
     let title_f = crate::theme::serif(24.0);
     let title_y = top + 18.0;
+    let scope_w = header_scope_width(&painter, scope);
+    let title_max = (content_w
+        - if scope_w > 0.0 { scope_w + 12.0 } else { 0.0 })
+        .max(40.0);
     draw_ellipsized(
         &painter,
         pos2(left, title_y),
@@ -3050,7 +3370,7 @@ fn paint_view_header(
         title,
         title_f,
         pal.p_text(),
-        content_w,
+        title_max,
     );
     painter.text(
         pos2(left, title_y + 27.5 + 3.0),
@@ -3059,68 +3379,67 @@ fn paint_view_header(
         hig::regular(12.0),
         pal.p_text2(),
     );
-    if chips.is_empty() {
-        return None;
-    }
-    let chip_f = hig::medium(11.0);
-    let mut widths: Vec<f32> = chips
-        .iter()
-        .map(|c| {
-            let label = match c {
+    let mut clicked = None;
+    if !chips.is_empty() {
+        let chip_f = hig::medium(11.0);
+        let mut widths: Vec<f32> = chips
+            .iter()
+            .map(|c| {
+                let label = match c {
+                    HeaderChip::Filter(l, _) => l.as_str(),
+                    HeaderChip::Search(l) => l,
+                };
+                8.0 + hig::text_width(&painter, label, chip_f.clone()) + 5.0 + 12.0 + 8.0
+            })
+            .collect();
+        let gap = 6.0_f32;
+        let mut total: f32 = widths.iter().sum::<f32>() + gap * (chips.len().saturating_sub(1)) as f32;
+        while total > content_w && widths.len() > 1 {
+            let last = widths.pop().unwrap_or(0.0);
+            total -= last + gap;
+        }
+        let mut x = left + (content_w - total).max(0.0);
+        let y = top + VIEW_HEADER_H - 12.0 - 23.0;
+        for (i, chip) in chips.iter().take(widths.len()).enumerate() {
+            let w = widths[i];
+            let r = Rect::from_min_size(pos2(x, y), vec2(w, 23.0));
+            let label = match chip {
                 HeaderChip::Filter(l, _) => l.as_str(),
                 HeaderChip::Search(l) => l,
             };
-            8.0 + hig::text_width(&painter, label, chip_f.clone()) + 5.0 + 12.0 + 8.0
-        })
-        .collect();
-    let gap = 6.0_f32;
-    let mut total: f32 = widths.iter().sum::<f32>() + gap * (chips.len().saturating_sub(1)) as f32;
-    // 放不下时从右侧收窄（省略最后几枚）
-    while total > content_w && widths.len() > 1 {
-        let last = widths.pop().unwrap_or(0.0);
-        total -= last + gap;
-    }
-    let mut x = left + (content_w - total).max(0.0);
-    let y = top + VIEW_HEADER_H - 12.0 - 23.0;
-    let mut clicked = None;
-    for (i, chip) in chips.iter().take(widths.len()).enumerate() {
-        let w = widths[i];
-        let r = Rect::from_min_size(pos2(x, y), vec2(w, 23.0));
-        let label = match chip {
-            HeaderChip::Filter(l, _) => l.as_str(),
-            HeaderChip::Search(l) => l,
-        };
-        painter.rect_filled(r, 11.5, pal.p_track());
-        painter.rect_stroke(r, 11.5, Stroke::new(1.0, pal.p_line()), StrokeKind::Inside);
-        let label_right = r.right() - 8.0 - 12.0 - 5.0;
-        hig::text_clipped(
-            &painter,
-            Rect::from_min_max(pos2(r.left() + 8.0, r.top()), pos2(label_right + 2.0, r.bottom())),
-            pos2(r.left() + 8.0, r.center().y),
-            Align2::LEFT_CENTER,
-            label,
-            chip_f.clone(),
-            pal.p_text(),
-        );
-        let xr = Rect::from_center_size(pos2(r.right() - 8.0 - 5.5, r.center().y), vec2(18.0, 23.0));
-        let resp = ui.interact(xr, egui::Id::new(("p8-chip-x", i)), Sense::click());
-        if resp.hovered() {
-            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-            painter.circle_filled(xr.center(), 7.0, pal.p_hover());
+            painter.rect_filled(r, 11.5, pal.p_track());
+            painter.rect_stroke(r, 11.5, Stroke::new(1.0, pal.p_line()), StrokeKind::Inside);
+            let label_right = r.right() - 8.0 - 12.0 - 5.0;
+            hig::text_clipped(
+                &painter,
+                Rect::from_min_max(pos2(r.left() + 8.0, r.top()), pos2(label_right + 2.0, r.bottom())),
+                pos2(r.left() + 8.0, r.center().y),
+                Align2::LEFT_CENTER,
+                label,
+                chip_f.clone(),
+                pal.p_text(),
+            );
+            let xr = Rect::from_center_size(pos2(r.right() - 8.0 - 5.5, r.center().y), vec2(18.0, 23.0));
+            let resp = ui.interact(xr, egui::Id::new(("p8-chip-x", i)), Sense::click());
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                painter.circle_filled(xr.center(), 7.0, pal.p_hover());
+            }
+            icons::draw(
+                &painter,
+                Icon::Close,
+                Rect::from_center_size(xr.center(), vec2(8.0, 8.0)),
+                if resp.hovered() { pal.p_text() } else { pal.p_text3() },
+                1.6,
+            );
+            if resp.clicked() {
+                clicked = Some(i);
+            }
+            x += w + gap;
         }
-        icons::draw(
-            &painter,
-            Icon::Close,
-            Rect::from_center_size(xr.center(), vec2(8.0, 8.0)),
-            if resp.hovered() { pal.p_text() } else { pal.p_text3() },
-            1.6,
-        );
-        if resp.clicked() {
-            clicked = Some(i);
-        }
-        x += w + gap;
     }
-    clicked
+    let scope_click = paint_header_scope(ui, &painter, pal, scope, left + content_w, top);
+    (clicked, scope_click)
 }
 
 fn canvas(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) {
@@ -3147,18 +3466,65 @@ fn canvas(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) 
         thousands(total)
     );
     let chips_now = header_chips(app);
+    let scope_now = header_scope(app);
 
     if app.lib.photos.is_empty() {
         let top = rect.top();
-        if let Some(i) = paint_view_header(ui, pal, rect.left() + CANVAS_PAD, top, content_w, &title, &meta, &chips_now) {
+        let (chip, scope_click) = paint_view_header(
+            ui,
+            pal,
+            rect.left() + CANVAS_PAD,
+            top,
+            content_w,
+            &title,
+            &meta,
+            &chips_now,
+            &scope_now,
+        );
+        if let Some(i) = chip {
             apply_header_chip_action(app, &chips_now, i);
+        }
+        if let Some(next) = scope_click
+            && next != app.lib.recurse
+        {
+            app.toggle_recurse();
         }
         let body = Rect::from_min_max(pos2(rect.left(), top + VIEW_HEADER_H), rect.max);
         empty_state(app, ui, pal, body);
         return;
     }
     if app.lib.view_mode == ViewMode::List {
-        canvas_list(app, ui, pal, ctx, rect);
+        let top = rect.top();
+        let (chip, scope_click) = paint_view_header(
+            ui,
+            pal,
+            rect.left() + CANVAS_PAD,
+            top,
+            content_w,
+            &title,
+            &meta,
+            &chips_now,
+            &scope_now,
+        );
+        if let Some(i) = chip {
+            apply_header_chip_action(app, &chips_now, i);
+        }
+        if let Some(next) = scope_click
+            && next != app.lib.recurse
+        {
+            app.toggle_recurse();
+        }
+        // 列表视图沿用顶部标题 + 范围切换条，下面再进表头与滚动行。
+        ui.allocate_rect(
+            Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), VIEW_HEADER_H)),
+            Sense::hover(),
+        );
+        let body = Rect::from_min_max(pos2(rect.left(), top + VIEW_HEADER_H), rect.max);
+        if app.lib.photos.is_empty() {
+            empty_state(app, ui, pal, body);
+            return;
+        }
+        canvas_list(app, ui, pal, ctx, body);
         return;
     }
     let mode: u8 = match app.lib.view_mode {
@@ -3203,7 +3569,7 @@ fn canvas(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) 
     }
     let total_h = app.hig_layout.total_h;
 
-    let mut scroll_off: Option<f32> = app.restore_scroll.take().map(|v| v + VIEW_HEADER_H);
+    let mut scroll_off: Option<f32> = app.restore_scroll.take();
     if let Some(id) = app.pending_anchor.take() {
         scroll_off = Some(
             app.lib
@@ -3214,7 +3580,15 @@ fn canvas(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) 
                     app.hig_layout
                         .y_of_index(idx, mode == 1, cols, frame_h)
                 })
-                .map(|y| (y + VIEW_HEADER_H - 80.0).max(0.0))
+                // 视图头现在也在滚动内容里（78px）：靠近列表顶部时保持 0，
+                // 否则刷新后的锚点会把标题和范围胶囊滚出视口。
+                .map(|y| {
+                    if y <= VIEW_HEADER_H + 110.0 {
+                        0.0
+                    } else {
+                        (y - 70.0).max(0.0)
+                    }
+                })
                 .unwrap_or(0.0),
         );
     }
@@ -3223,6 +3597,7 @@ fn canvas(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) 
     let mut need_dims: Vec<i64> = Vec::new();
     let mut top_index: usize = 0;
     let mut visible: usize = 0;
+    let mut scope_click: Option<bool> = None;
     let scroll_y: f32;
     {
         let db_arc = app.lib.db.clone();
@@ -3266,7 +3641,7 @@ fn canvas(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) 
                 actions.push(CanvasAction::ClearSelection);
             }
             // 视图头（随滚动移动）
-            if let Some(ci) = paint_view_header(
+            let (chip_i, scope_clicked) = paint_view_header(
                 ui,
                 pal,
                 origin.x + CANVAS_PAD,
@@ -3275,9 +3650,12 @@ fn canvas(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) 
                 &title,
                 &meta,
                 &chips_now,
-            ) {
+                &scope_now,
+            );
+            if let Some(ci) = chip_i {
                 actions.push(CanvasAction::HeaderChip(ci));
             }
+            scope_click = scope_clicked;
 
             let mut first_seen = usize::MAX;
             let mut draw_tile = |idx: usize, frame: Rect| {
@@ -3504,6 +3882,11 @@ fn canvas(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) 
             ui.allocate_space(vec2(content_w + 2.0 * CANVAS_PAD, VIEW_HEADER_H + total_h));
         });
         scroll_y = out.state.offset().y;
+    }
+    if let Some(next) = scope_click
+        && next != app.lib.recurse
+    {
+        app.toggle_recurse();
     }
 
     // ---- 滚动状态 / 预算 ----
@@ -4542,6 +4925,28 @@ fn status_bar(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Conte
         pos2(rect.right() - 14.0 - btn_w, cy - 12.0),
         vec2(btn_w, 24.0),
     );
+    // 0.7.12 列表视图底栏右区：标准 / 紧凑密度切换（放在索引管理按钮左侧）。
+    if app.lib.view_mode == ViewMode::List {
+        let items = [(None, "标准"), (None, "紧凑")];
+        let sw = hig::segmented_width(&painter, &items, 11.0);
+        let srect = Rect::from_min_size(
+            pos2(btn_rect.left() - 10.0 - sw, rect.top()),
+            vec2(sw, rect.height()),
+        );
+        let sel = match app.lib.prefs.list_density {
+            ListDensity::Std => 0,
+            ListDensity::Compact => 1,
+        };
+        if let Some(i) = hig::segmented(ui, pal, srect, &items, Some(sel), 11.0) {
+            let d = if i == 0 { ListDensity::Std } else { ListDensity::Compact };
+            if app.lib.prefs.list_density != d {
+                app.lib.set_list_density(d);
+                app.lib.mark_prefs_dirty();
+                app.restore_scroll = Some(0.0);
+                ctx.request_repaint();
+            }
+        }
+    }
     let resp = ui.interact(btn_rect, egui::Id::new("p8-status-index-btn"), Sense::click());
     if resp.hovered() {
         ctx.set_cursor_icon(CursorIcon::PointingHand);
@@ -4865,6 +5270,7 @@ fn menus(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) {
                 MenuRow::new("包含子文件夹")
                     .shortcut("⇧⌘R")
                     .checked(app.lib.recurse),
+                MenuRow::new(if app.inspector_open { "隐藏检查器" } else { "显示检查器" }),
                 MenuRow::new("开始幻灯片"),
                 MenuRow::new("添加关注文件夹…"),
                 MenuRow::new("索引管理").sep(),
@@ -4913,15 +5319,16 @@ fn menus(app: &mut OpenPicasaApp, ui: &mut Ui, pal: &Pal, ctx: &egui::Context) {
             },
             Popup::More => match i {
                 0 => app.toggle_recurse(),
-                1 => app.start_slideshow(),
-                2 => app.add_folder(),
-                3 => {
+                1 => app.inspector_open = !app.inspector_open,
+                2 => app.start_slideshow(),
+                3 => app.add_folder(),
+                4 => {
                     app.refresh_mgmt();
                     app.index_mgr.open_at(&app.mgmt);
                 }
-                4 => app.settings_open = true,
-                5 => app.shortcuts_help_open = true,
-                6 => {
+                5 => app.settings_open = true,
+                6 => app.shortcuts_help_open = true,
+                7 => {
                     let ids: Vec<i64> = app.lib.selection.iter().copied().collect();
                     if ids.is_empty() {
                         app.lib.toast = Some(("请先选择一张照片".into(), 2.0));
@@ -5081,7 +5488,7 @@ mod m8_library_fix_tests {
             assert!(sb.contains(needle), "侧栏缺少原型元素：{needle}");
         }
         let tb = &code[code.find("fn toolbar_panel(").unwrap()..code.find("fn chip_count(").unwrap()];
-        for needle in ["排序", "筛选", "p8_view_seg", "幻灯片", "编辑", "搜索文件名、说明、标签"] {
+        for needle in ["排序", "筛选", "检查器", "p8_view_seg", "幻灯片", "编辑", "搜索文件名、说明、标签"] {
             assert!(tb.contains(needle), "顶栏缺少原型元素：{needle}");
         }
         let st = &code[code.find("fn status_bar(").unwrap()..code.find("fn bulk_pill(").unwrap()];
