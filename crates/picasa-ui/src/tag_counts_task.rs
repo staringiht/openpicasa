@@ -17,7 +17,7 @@
 //!
 //! 这里**只读**索引库，绝不碰照片目录（R-M43-01）。
 
-use picasa_db::Db;
+use picasa_core::Db;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
@@ -124,7 +124,7 @@ fn compute(db_path: &std::path::Path, view_folder_ids: Option<&[i64]>) -> TagCou
 #[cfg(test)]
 mod tests {
     use super::*;
-    use picasa_db::PhotoInput;
+    use picasa_core::PhotoInput;
     use std::time::{Duration, Instant};
 
     fn photo(name: &str, taken: i64) -> PhotoInput {
@@ -155,7 +155,7 @@ mod tests {
         )
         .unwrap();
         let ids: Vec<i64> = db
-            .photos(None, picasa_db::SortSpec::default(), 10)
+            .photos(None, picasa_core::SortSpec::default(), 10)
             .unwrap()
             .iter()
             .map(|p| p.id)

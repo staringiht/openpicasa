@@ -29,7 +29,7 @@ pub fn show(
     _cell_px: f32,
     breadcrumb: &[(String, Option<i64>)],
     meta: &str,
-    sort: picasa_db::SortSpec,
+    sort: picasa_core::SortSpec,
     _has_selection: bool,
     search: &mut String,
     _sort_menu_open: bool,
@@ -68,7 +68,7 @@ pub fn sort_menu(
     ui: &mut Ui,
     at: Pos2,
     theme: &crate::theme::Theme,
-    current: picasa_db::SortSpec,
+    current: picasa_core::SortSpec,
     thumbs_first: bool,
 ) -> Option<TopbarAction> {
     crate::topbar::sort_menu(ui, at, theme, current, thumbs_first)
@@ -92,8 +92,8 @@ pub fn more_menu(
 /// 「对选中集做什么」全部收进工具栏 ♥ / ⌗ 按钮。
 #[derive(Clone, Debug)]
 pub enum FilterPanelAction {
-    Apply(Box<picasa_db::PhotoFilter>),
-    Update(Box<picasa_db::PhotoFilter>),
+    Apply(Box<picasa_core::PhotoFilter>),
+    Update(Box<picasa_core::PhotoFilter>),
     Close,
     Clear,
 }
@@ -245,7 +245,7 @@ pub fn filter_menu(
     ui: &mut Ui,
     at: Pos2,
     theme: &crate::theme::Theme,
-    current: &picasa_db::PhotoFilter,
+    current: &picasa_core::PhotoFilter,
     draft_tag: &mut String,
     draft_camera: &mut String,
     draft_lens: &mut String,
@@ -363,9 +363,9 @@ pub fn filter_menu(
                             action = Some(FilterPanelAction::Update(Box::new(draft.clone())));
                         }
                         for (sc, label) in [
-                            (picasa_db::SizeClass::Small, "小图≤640"),
-                            (picasa_db::SizeClass::Medium, "中图640-1920"),
-                            (picasa_db::SizeClass::Large, "大图>1920"),
+                            (picasa_core::SizeClass::Small, "小图≤640"),
+                            (picasa_core::SizeClass::Medium, "中图640-1920"),
+                            (picasa_core::SizeClass::Large, "大图>1920"),
                         ] {
                             if fp_chip(ui, &pal, label, draft.size_class == Some(sc)) {
                                 draft.size_class = Some(sc);
@@ -506,7 +506,7 @@ mod m5r5_filter_tests {
                     ui,
                     egui::pos2(500.0, 100.0),
                     &theme,
-                    &picasa_db::PhotoFilter::default(),
+                    &picasa_core::PhotoFilter::default(),
                     &mut tag,
                     &mut cam,
                     &mut lens,
@@ -566,7 +566,7 @@ mod m5r5_filter_tests {
     /// 防止有人把空白字符串当成「筛空白相机」写进 `PhotoFilter`。
     #[test]
     fn m5_camera_lens_drafts_only_become_filters_on_apply() {
-        let mut draft = picasa_db::PhotoFilter::default();
+        let mut draft = picasa_core::PhotoFilter::default();
         for raw in ["  ", "\t", ""] {
             let t = raw.trim();
             draft.camera = (!t.is_empty()).then(|| t.to_string());

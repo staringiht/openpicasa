@@ -27,7 +27,7 @@ use eframe::egui::{
     self, Align2, Color32, FontId, Pos2, Rect, Response, Sense, Ui, Vec2, pos2, vec2,
 };
 use picasa_core::ViewMode;
-use picasa_db::SortKey;
+use picasa_core::SortKey;
 
 use crate::icons::{self, Icon};
 use crate::theme::{Metrics, Theme};
@@ -228,7 +228,7 @@ pub fn show(
     // 排布当前值
     view_mode: ViewMode,
     // 排序（按钮上要显示当前排序的语义）
-    sort: picasa_db::SortSpec,
+    sort: picasa_core::SortSpec,
     // 筛选是否有激活条件（按钮高亮）
     filter_active: bool,
     // 搜索
@@ -1345,7 +1345,7 @@ pub fn sort_menu(
     ui: &mut Ui,
     at: Pos2,
     theme: &Theme,
-    current: picasa_db::SortSpec,
+    current: picasa_core::SortSpec,
     thumbs_first: bool,
 ) -> Option<TopbarAction> {
     let mut action = None;
@@ -1535,7 +1535,7 @@ mod m41_tests {
     ///
     /// 用无窗口后端跑真实 `sort_menu`，把本帧所有文本收集起来判定——
     /// 比另写一份「菜单应该有什么」的常量更能防止实现漂移。
-    fn sort_menu_texts(current: picasa_db::SortSpec, thumbs_first: bool) -> Vec<String> {
+    fn sort_menu_texts(current: picasa_core::SortSpec, thumbs_first: bool) -> Vec<String> {
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx, picasa_core::Appearance::Light);
         let mut last = Vec::new();
@@ -1578,7 +1578,7 @@ mod m41_tests {
                     &[("图库".to_string(), None)],
                     "",
                     ViewMode::Grid,
-                    picasa_db::SortSpec::default(),
+                    picasa_core::SortSpec::default(),
                     false,
                     &mut String::new(),
                     false,
@@ -1611,7 +1611,7 @@ mod m41_tests {
     #[test]
     fn m5_sort_menu_lists_the_spec_keys_checks_current_and_never_offers_rating() {
         let texts = sort_menu_texts(
-            picasa_db::SortSpec {
+            picasa_core::SortSpec {
                 key: SortKey::TakenAt,
                 descending: true,
             },
@@ -1648,7 +1648,7 @@ mod m41_tests {
 
         // 升序时应改为「改为降序」，且当前键不再带 ↓
         let texts = sort_menu_texts(
-            picasa_db::SortSpec {
+            picasa_core::SortSpec {
                 key: SortKey::Name,
                 descending: false,
             },

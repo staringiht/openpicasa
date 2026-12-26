@@ -1299,11 +1299,7 @@ mod tests {
             !panel.contains("PauseTask"),
             "面板不该发逐任务暂停：{panel}"
         );
-        let mgr = include_str!("index_mgr.rs");
-        let mgr_prod = match mgr.find("#[cfg(test)]") {
-            Some(i) => &mgr[..i],
-            None => mgr,
-        };
+        let mgr_prod = include_str!("index_mgr/view_tasks.rs");
         assert!(mgr_prod.contains("MgrAction::PauseTask(t.task_id)"));
         assert!(mgr_prod.contains("MgrAction::ResumeTask(t.task_id)"));
         assert!(

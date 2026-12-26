@@ -30,7 +30,7 @@ use eframe::egui::{
 };
 use picasa_core::thumbs::JobKind;
 use picasa_core::{IndexSnapshot, ThumbJob, ThumbService, ViewMode, library};
-use picasa_db::{Db, PhotoRow, ThumbState};
+use picasa_core::{Db, PhotoRow, ThumbState};
 
 use crate::icons::{self, Icon};
 use crate::index_progress;
@@ -2392,10 +2392,10 @@ pub enum EmptyReason {
 
 /// 当前列表是不是被搜索或筛选收窄过。
 ///
-/// 默认的 [`picasa_db::PhotoFilter`]（全空）不算筛选——那只是「没设条件」。
-pub fn empty_reason(search: &str, filter: Option<&picasa_db::PhotoFilter>) -> EmptyReason {
+/// 默认的 [`picasa_core::PhotoFilter`]（全空）不算筛选——那只是「没设条件」。
+pub fn empty_reason(search: &str, filter: Option<&picasa_core::PhotoFilter>) -> EmptyReason {
     let searching = !search.trim().is_empty();
-    let filtering = filter.is_some_and(|f| f != &picasa_db::PhotoFilter::default());
+    let filtering = filter.is_some_and(|f| f != &picasa_core::PhotoFilter::default());
     if searching || filtering {
         EmptyReason::NoMatches
     } else {
@@ -2871,7 +2871,7 @@ mod tests {
     }
 
     use super::*;
-    use picasa_db::PhotoRow;
+    use picasa_core::PhotoRow;
 
     /// 用户 2026-11-24「每个图片上方的留白减少三分之二」：收紧方格的图片格高度
     /// （不是挪动格内图片），图片与文件名一起上移。钉三件事：
@@ -3163,7 +3163,7 @@ mod tests {
     /// - 云端未下载但**有 BLOB**（导入的索引包）：照常出图，不退化成占位
     #[test]
     fn m5_cell_placeholders_keep_three_distinct_states() {
-        use picasa_db::ThumbState;
+        use picasa_core::ThumbState;
         // 待生成
         assert_eq!(
             placeholder_for(0, true, false),
@@ -3213,9 +3213,9 @@ mod tests {
     fn m5_only_no_match_empty_state_offers_clearing_filters() {
         assert_eq!(empty_reason("", None), EmptyReason::Library);
         assert_eq!(empty_reason("cat", None), EmptyReason::NoMatches);
-        let starred = picasa_db::PhotoFilter {
+        let starred = picasa_core::PhotoFilter {
             starred_only: true,
-            ..picasa_db::PhotoFilter::default()
+            ..picasa_core::PhotoFilter::default()
         };
         assert_eq!(empty_reason("", Some(&starred)), EmptyReason::NoMatches);
     }
@@ -3249,11 +3249,11 @@ mod tests {
         assert_eq!(empty_reason("   ", None), EmptyReason::Library);
         assert_eq!(empty_reason("cat", None), EmptyReason::NoMatches);
 
-        let untouched = picasa_db::PhotoFilter::default();
+        let untouched = picasa_core::PhotoFilter::default();
         assert_eq!(empty_reason("", Some(&untouched)), EmptyReason::Library);
-        let starred = picasa_db::PhotoFilter {
+        let starred = picasa_core::PhotoFilter {
             starred_only: true,
-            ..picasa_db::PhotoFilter::default()
+            ..picasa_core::PhotoFilter::default()
         };
         assert_eq!(empty_reason("", Some(&starred)), EmptyReason::NoMatches);
         assert_eq!(empty_reason("cat", Some(&starred)), EmptyReason::NoMatches);

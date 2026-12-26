@@ -23,6 +23,9 @@ pub fn orientation_swaps_axes(orientation: u32) -> bool {
 }
 
 pub fn apply_orientation(img: RgbaImage, orientation: u32) -> RgbaImage {
+    if let Some(out) = crate::gpu::apply_orientation_gpu(&img, orientation) {
+        return out;
+    }
     match orientation {
         1 | 0 => img,
         2 => imageops::flip_horizontal(&img),

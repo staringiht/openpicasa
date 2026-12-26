@@ -11,6 +11,7 @@ pub mod anim;
 mod decode;
 mod dims;
 mod exif;
+pub mod gpu;
 // `fixtures` 只在测试与基准里用；公开它是为了让 `picasa-core` 的集成用例
 // 也能拿到同一批畸形样本（避免两处各造一套、各自漂移）。
 pub mod edit;
@@ -34,6 +35,9 @@ pub use exif::{ExifSummary, probe};
 pub use format::{
     Admit, DECODE_MAX_PIXELS, DecodeGuard, HEAD_SNIFF_BYTES, RejectReason, SniffedFormat, sniff,
     sniff_dimensions,
+};
+pub use gpu::{
+    GpuFrame, GpuResident, available as gpu_available, backend_info as gpu_backend_info,
 };
 pub use histogram::{Histogram, histogram};
 pub use orient::{apply_orientation, orientation_swaps_axes};

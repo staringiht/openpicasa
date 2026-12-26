@@ -21,7 +21,7 @@
 //! 都会重新生成；没有变化时一次扫描都不会发生。
 
 use picasa_core::TrashScope;
-use picasa_db::PhotoRow;
+use picasa_core::PhotoRow;
 
 /// 确认框里最多预览几条真实路径（与原型一致）。
 pub const PREVIEW_LIMIT: usize = 3;

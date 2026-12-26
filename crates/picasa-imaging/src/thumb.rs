@@ -33,6 +33,10 @@ pub fn resize_to_fit(img: &RgbaImage, max_edge: u32) -> RgbaImage {
     let scale = max_edge as f32 / w.max(h) as f32;
     let nw = ((w as f32 * scale).round() as u32).max(1);
     let nh = ((h as f32 * scale).round() as u32).max(1);
+    // GPU 自写三角滤波（垂直 + 水平两段 compute pass）；无设备时回退 CPU。
+    if let Some(out) = crate::gpu::resize_to_fit_gpu(img, max_edge) {
+        return out;
+    }
     // Triangle 比 Lanczos3 快 3-4 倍，缩略图尺寸下肉眼无差；成本花在解码上更值。
     imageops::resize(img, nw, nh, imageops::FilterType::Triangle)
 }
@@ -43,6 +47,9 @@ pub fn resize_to_fit(img: &RgbaImage, max_edge: u32) -> RgbaImage {
 /// 在 debug 构建里比线性扫一遍慢一个数量级，而缩略图每条像素都要过一次。
 /// 这里直接走原始切片，全不透明（绝大多数 JPEG）时连混合都不用算。
 pub fn flatten_on_white(img: &RgbaImage) -> image::RgbImage {
+    if let Some(rgb) = crate::gpu::flatten_on_white_gpu(img) {
+        return rgb;
+    }
     let (w, h) = (img.width(), img.height());
     let src = img.as_raw();
     let mut out: Vec<u8> = Vec::with_capacity(src.len() / 4 * 3);

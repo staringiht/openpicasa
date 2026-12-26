@@ -48,7 +48,18 @@ pub use direct::{
     list_direct_subdirs, scan_direct_streaming,
 };
 pub use index::{FailureItem, IndexBoard, IndexSnapshot, IndexState, TaskSnapshot};
-pub use library::{FolderNode, FolderRowView, Library, ScanIssues, View, year_range_seconds};
+pub use library::{
+    FolderNode, FolderRowView, ImportSourceRemovalInfo, Library, RootScopeStats, ScanIssues,
+    SidebarGroupsData, SidebarImportSource, View, year_range_seconds,
+};
+pub use picasa_db::{
+    CacheStats, Db, DbError, ExclusionRow, FailureFilter, FailureGroup,
+    FailureItem as DbFailureItem, FailureKind, ImportPreview, ImportReport, ImportSourceRow,
+    ImportStrategy, PhotoExif, PhotoFilter, PhotoFormat, PhotoInput, PhotoRow, RootRow, SizeClass,
+    SortKey, SortSpec, TaskFilter, TaskKind, TaskRow, ThumbState, ThumbStats,
+    check_export_dir as check_export_dir_db, cleanup_export_tmp, cleanup_staging, execute_import,
+    export_index, inspect_index_cancellable,
+};
 pub use mgmt::{
     Attention, DECODE_TIMEOUT_MS, ExclusionView, FolderState, HISTORY_KEEP, IndexEntryState, MgmtSnapshot,
     MgmtTab, OfflineProbe, RootView, SNAPSHOT_HZ_MAX, STARTUP_VERIFY_DELAY_MS, SnapshotInput,

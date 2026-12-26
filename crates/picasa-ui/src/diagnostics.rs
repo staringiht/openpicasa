@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 
 use eframe::egui::{self, Color32, Context, RichText, Ui};
 use picasa_core::perf::FrameStats;
-use picasa_db::{CacheStats, ExclusionRow};
+use picasa_core::{CacheStats, ExclusionRow};
 
 use crate::theme::{Metrics, Theme};
 

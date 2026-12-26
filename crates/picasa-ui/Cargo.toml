@@ -17,7 +17,6 @@ path = "src/main.rs"
 
 [dependencies]
 picasa-core = { path = "../picasa-core" }
-picasa-db = { path = "../picasa-db" }
 picasa-imaging = { path = "../picasa-imaging" }
 
 egui = { workspace = true }
@@ -43,4 +42,5 @@ objc2-core-media = "0.3"
 objc2-core-video = "0.3"
 
 [dev-dependencies]
+picasa-db = { path = "../picasa-db" }
 tempfile = "3"

@@ -15,6 +15,9 @@ pub struct Histogram {
 
 /// 从 RGBA8 图算直方图。`img` 建议是已缩小的查看器纹理源。
 pub fn histogram(img: &image::RgbaImage) -> Histogram {
+    if let Some(h) = crate::gpu::histogram_gpu(img) {
+        return h;
+    }
     let (w, h) = (img.width() as u64, img.height() as u64);
     let mut hist = Histogram {
         r: [0.0; 256],

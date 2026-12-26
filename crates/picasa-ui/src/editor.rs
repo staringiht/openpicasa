@@ -36,6 +36,8 @@ use std::sync::Arc;
 
 use crate::editor_icons as ei;
 use crate::theme::{Metrics, Theme};
+use eframe::egui_wgpu::RenderState;
+use eframe::wgpu;
 
 /// 预览图的边上限。拖滑杆时每帧可能重算，越小越跟手；1400 在 Retina 上仍看不清
 /// 颗粒级细节，但调色完全够用，成品导出走全尺寸。
@@ -138,6 +140,80 @@ pub struct CropState {
     pub aspect: Option<f32>,
 }
 
+/// GPU 常驻预览：源图与滤镜链都在 egui 共享 wgpu 设备的显存里，
+/// 结果直接写进注册给 egui 的原生纹理，逐帧调节不再回读 CPU。
+struct ResidentPreview {
+    rs: RenderState,
+    engine: picasa_imaging::GpuResident,
+    texture: Option<wgpu::Texture>,
+    view: Option<wgpu::TextureView>,
+    tex_id: Option<egui::TextureId>,
+    size: (u32, u32),
+    active: bool,
+}
+
+impl ResidentPreview {
+    /// 在 GPU 上跑编辑栈并呈现到原生纹理；成功返回 true。
+    fn render(&mut self, ops: &[EditOp], max_edge: u32) -> bool {
+        let Some(frame) = self.engine.render_preview(ops, max_edge) else {
+            self.active = false;
+            return false;
+        };
+        let (w, h) = (frame.width(), frame.height());
+        if w == 0 || h == 0 {
+            self.active = false;
+            return false;
+        }
+        if self.size != (w, h) || self.view.is_none() {
+            let tex = self.rs.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("openpicasa-resident-preview"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::STORAGE_BINDING
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            {
+                let mut renderer = self.rs.renderer.write();
+                if let Some(id) = self.tex_id {
+                    renderer.update_egui_texture_from_wgpu_texture(
+                        &self.rs.device,
+                        &view,
+                        wgpu::FilterMode::Linear,
+                        id,
+                    );
+                } else {
+                    let id = renderer.register_native_texture(
+                        &self.rs.device,
+                        &view,
+                        wgpu::FilterMode::Linear,
+                    );
+                    self.tex_id = Some(id);
+                }
+            }
+            self.texture = Some(tex);
+            self.view = Some(view);
+            self.size = (w, h);
+        }
+        if let Some(view) = self.view.as_ref() {
+            self.engine.present(&frame, view);
+            self.active = true;
+            true
+        } else {
+            self.active = false;
+            false
+        }
+    }
+}
+
 /// 编辑台状态。
 pub struct Editor {
     pub photo_id: i64,
@@ -205,6 +281,8 @@ pub struct Editor {
     /// 「外观 · LUT」「内置特效」两个分组默认展开；折叠状态只在本次会话里。
     pub lut_open: bool,
     pub fx_open: bool,
+    /// GPU 常驻预览（没有 wgpu 渲染状态或初始化失败时为 None，走 CPU 旧路径）。
+    gpu_preview: Option<ResidentPreview>,
 }
 
 /// 另存副本的参数（`docs/21` §P1：导出可缩放、可加文字水印）。
@@ -263,6 +341,27 @@ impl Editor {
             lut_next: 0,
             lut_open: true,
             fx_open: true,
+            gpu_preview: None,
+        }
+    }
+
+    /// 挂载 egui 的共享 wgpu 设备，启用 GPU 常驻预览。
+    pub fn attach_gpu(&mut self, rs: RenderState) {
+        if self.gpu_preview.is_some() {
+            return;
+        }
+        if let Some(engine) =
+            picasa_imaging::GpuResident::new(&rs.device, &rs.queue, &self.src)
+        {
+            self.gpu_preview = Some(ResidentPreview {
+                rs,
+                engine,
+                texture: None,
+                view: None,
+                tex_id: None,
+                size: (0, 0),
+                active: false,
+            });
         }
     }
 
@@ -2493,28 +2592,62 @@ fn render_with_text(
     img
 }
 
+/// 吸管取样用的小图：跟着预览走，所以旋转/翻转后取到的还是画面上那一点。
+fn make_pick_img(img: &image::RgbaImage) -> image::RgbaImage {
+    let (pw, ph) = img.dimensions();
+    if pw.max(ph) > 360 {
+        let k = 360.0 / pw.max(ph) as f32;
+        image::imageops::resize(
+            img,
+            ((pw as f32 * k).round() as u32).max(1),
+            ((ph as f32 * k).round() as u32).max(1),
+            image::imageops::FilterType::Triangle,
+        )
+    } else {
+        img.clone()
+    }
+}
+
 fn draw_stage(ui: &egui::Ui, painter: &egui::Painter, stage: Rect, theme: &Theme, ed: &mut Editor) {
     painter.rect_filled(stage, 0.0, stage_bg(theme));
 
-    // 预览纹理
-    if ed.dirty || ed.tex.is_none() {
-        let img = render_with_text(ui.ctx(), &ed.src, ed.stack.ops(), PREVIEW_MAX_EDGE);
-        ed.tex_size = vec2(img.width() as f32, img.height() as f32);
-        // 吸管取样用的小图：跟着预览走，所以旋转/翻转后取到的还是画面上那一点。
-        let (pw, ph) = img.dimensions();
-        ed.pick_img = Some(if pw.max(ph) > 360 {
-            let k = 360.0 / pw.max(ph) as f32;
-            image::imageops::resize(
-                &img,
-                ((pw as f32 * k).round() as u32).max(1),
-                ((ph as f32 * k).round() as u32).max(1),
-                image::imageops::FilterType::Triangle,
-            )
-        } else {
-            img.clone()
-        });
-        ed.tex = Some(upload(ui.ctx(), "editor-preview", &img));
-        ed.dirty = false;
+    // 预览纹理：优先 GPU 常驻管线（不回读 CPU）；含 Text/Patch 或 GPU 不可用时回退 CPU。
+    let gpu_active = ed.gpu_preview.as_ref().is_some_and(|r| r.active);
+    if ed.dirty || (ed.tex.is_none() && !gpu_active) {
+        let ops_ok = !ed
+            .stack
+            .ops()
+            .iter()
+            .any(|op| matches!(op, EditOp::Patch { .. } | EditOp::Text { .. }));
+        let mut gpu_done = false;
+        if ops_ok && ed.gpu_preview.is_some() {
+            let rendered = if let Some(res) = ed.gpu_preview.as_mut() {
+                res.render(ed.stack.ops(), PREVIEW_MAX_EDGE)
+            } else {
+                false
+            };
+            if rendered {
+                let (gw, gh) = ed
+                    .gpu_preview
+                    .as_ref()
+                    .map(|r| r.size)
+                    .unwrap_or((0, 0));
+                ed.tex_size = vec2(gw as f32, gh as f32);
+                ed.pick_img = None;
+                ed.dirty = false;
+                gpu_done = true;
+            }
+        }
+        if !gpu_done {
+            if let Some(res) = ed.gpu_preview.as_mut() {
+                res.active = false;
+            }
+            let img = render_with_text(ui.ctx(), &ed.src, ed.stack.ops(), PREVIEW_MAX_EDGE);
+            ed.tex_size = vec2(img.width() as f32, img.height() as f32);
+            ed.pick_img = Some(make_pick_img(&img));
+            ed.tex = Some(upload(ui.ctx(), "editor-preview", &img));
+            ed.dirty = false;
+        }
     }
 
     let can_undo = ed.stack.can_undo();
@@ -2551,9 +2684,14 @@ fn draw_stage(ui: &egui::Ui, painter: &egui::Painter, stage: Rect, theme: &Theme
             Color32::from_black_alpha(alpha),
         );
     }
-    if let Some(tex) = ed.tex.as_ref() {
+    let preview_id = if ed.gpu_preview.as_ref().is_some_and(|r| r.active) {
+        ed.gpu_preview.as_ref().and_then(|r| r.tex_id)
+    } else {
+        ed.tex.as_ref().map(|t| t.id())
+    };
+    if let Some(id) = preview_id {
         painter.image(
-            tex.id(),
+            id,
             img_rect,
             Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
             Color32::WHITE,
@@ -2567,13 +2705,18 @@ fn draw_stage(ui: &egui::Ui, painter: &egui::Painter, stage: Rect, theme: &Theme
         rstroke(painter, img_rect, 0.0, hud_accent(), 1.5);
         if hit.clicked()
             && let Some(pos) = hit.interact_pointer_pos()
-            && let Some(img) = ed.pick_img.as_ref()
         {
-            let [r, g, b] = sample_pick(img, img_rect, pos);
-            ed.stack.upsert(EditOp::Neutral { r, g, b });
-            ed.picking = false;
-            ed.sel = None;
-            ed.invalidate();
+            if ed.pick_img.is_none() {
+                let img = render_with_text(ui.ctx(), &ed.src, ed.stack.ops(), PREVIEW_MAX_EDGE);
+                ed.pick_img = Some(make_pick_img(&img));
+            }
+            if let Some(img) = ed.pick_img.as_ref() {
+                let [r, g, b] = sample_pick(img, img_rect, pos);
+                ed.stack.upsert(EditOp::Neutral { r, g, b });
+                ed.picking = false;
+                ed.sel = None;
+                ed.invalidate();
+            }
         }
     }
 

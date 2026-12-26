@@ -991,8 +991,16 @@ fn gradient_tint(img: &RgbaImage, hue: f32, amount: f32) -> RgbaImage {
     out
 }
 
-/// 应用一条指令。
+/// 应用一条指令。优先走 GPU compute 管线；不支持或无设备时回退 CPU。
 pub fn apply(img: &RgbaImage, op: &EditOp) -> RgbaImage {
+    if let Some(out) = crate::gpu::apply_edit_gpu(img, op) {
+        return out;
+    }
+    apply_cpu(img, op)
+}
+
+/// 纯 CPU 像素实现（无 GPU 环境与 GPU 回退路径共用）。
+fn apply_cpu(img: &RgbaImage, op: &EditOp) -> RgbaImage {
     match *op {
         EditOp::Rotate90 { cw: true } => image::imageops::rotate90(img),
         EditOp::Rotate90 { cw: false } => image::imageops::rotate270(img),
@@ -1029,10 +1037,16 @@ pub fn apply(img: &RgbaImage, op: &EditOp) -> RgbaImage {
 }
 
 /// 依次应用整条栈（导出/全尺寸渲染用）。
+///
+/// GPU 可用时整条栈在显存里连续执行（只在自动对比度/自动调色处读回统计）；
+/// 含修复补丁或设备不可用时整条回退 CPU，两条路径像素口径一致。
 pub fn apply_all(img: &RgbaImage, ops: &[EditOp]) -> RgbaImage {
+    if let Some(out) = crate::gpu::apply_all_gpu(img, ops) {
+        return out;
+    }
     let mut cur = img.clone();
     for op in ops {
-        cur = apply(&cur, op);
+        cur = apply_cpu(&cur, op);
     }
     cur
 }
@@ -1043,10 +1057,8 @@ pub fn apply_all(img: &RgbaImage, ops: &[EditOp]) -> RgbaImage {
 pub fn render_preview(img: &RgbaImage, ops: &[EditOp], max_edge: u32) -> RgbaImage {
     let (w, h) = img.dimensions();
     let base = if w.max(h) > max_edge && max_edge > 0 {
-        let scale = max_edge as f32 / w.max(h) as f32;
-        let nw = ((w as f32 * scale).round() as u32).max(1);
-        let nh = ((h as f32 * scale).round() as u32).max(1);
-        image::imageops::resize(img, nw, nh, image::imageops::FilterType::Triangle)
+        // resize_to_fit 内部优先走 GPU 三角缩放，失败时自动回退 CPU。
+        crate::thumb::resize_to_fit(img, max_edge)
     } else {
         img.clone()
     };

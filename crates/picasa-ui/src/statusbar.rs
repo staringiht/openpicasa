@@ -758,8 +758,8 @@ mod tests {
             failed_task_count: 4,
             ..Default::default()
         };
-        snap.failures_by_kind[0] = picasa_db::FailureGroup {
-            kind: Some(picasa_db::FailureKind::NoPermission.code()),
+        snap.failures_by_kind[0] = picasa_core::FailureGroup {
+            kind: Some(picasa_core::FailureKind::NoPermission.code()),
             count: 4,
             ignored: 0,
         };

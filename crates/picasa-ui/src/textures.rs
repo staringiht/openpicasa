@@ -17,7 +17,7 @@
 
 use eframe::egui::{self, Context, TextureHandle, TextureId, TextureOptions};
 use picasa_core::{ThumbJob, ThumbService, thumbs::JobKind};
-use picasa_db::{Db, PhotoRow};
+use picasa_core::{Db, PhotoRow};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
@@ -715,7 +715,7 @@ impl TextureCache {
     /// 往往根本不存在，行上也会带 `CloudOnly`。若先判 `CloudOnly` 就直接返回，
     /// 包里存着的图就永远画不出来——这是 v0.7-dev22 引入的缺陷。
     fn missing_state(thumb_state: i64) -> MissingState {
-        if thumb_state == picasa_db::ThumbState::CloudOnly as i64 {
+        if thumb_state == picasa_core::ThumbState::CloudOnly as i64 {
             MissingState::CloudOnly
         } else {
             MissingState::Pending
@@ -1080,11 +1080,11 @@ mod tests {
         // 根本不会问 `missing_state`——所以这里能验证的就是：
         // `missing_state` 只在「库里确实没有 BLOB」之后才被调用。
         assert_eq!(
-            TextureCache::missing_state(picasa_db::ThumbState::CloudOnly as i64),
+            TextureCache::missing_state(picasa_core::ThumbState::CloudOnly as i64),
             MissingState::CloudOnly
         );
         assert_eq!(
-            TextureCache::missing_state(picasa_db::ThumbState::Ok as i64),
+            TextureCache::missing_state(picasa_core::ThumbState::Ok as i64),
             MissingState::Pending,
             "有图的行走的是 Ready 分支，不该被当成云端占位"
         );

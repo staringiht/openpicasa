@@ -7,7 +7,7 @@
 use eframe::egui::{
     self, Align2, Color32, CursorIcon, Painter, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
-use picasa_db::PhotoRow;
+use picasa_core::PhotoRow;
 
 use crate::app::hig_library;
 use crate::hig;

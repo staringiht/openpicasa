@@ -13,7 +13,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.8.1"
+version = "0.8.2"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
@@ -53,6 +53,10 @@ notify = "8.2"
 walkdir = "2.5"
 
 # ---- 通用 ----
+# GPU 图像计算：picasa-imaging 的自写 wgpu compute 管线（WGSL 位于 src/gpu/shaders）。
+# 只启用桌面后端；解码熵编码/JPEG 编码仍在 CPU，像素处理与滤镜走 GPU。
+wgpu = { version = "30", default-features = false, features = ["std", "dx12", "metal", "gles", "vulkan", "wgsl"] }
+pollster = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"
@@ -86,7 +90,6 @@ eframe = { version = "0.37", default-features = false, features = [
     "clipboard",
     "links",
 ] }
-egui_extras = "0.37"
 
 # ---- Linux 后端 shim ----
 # eframe 的 wayland feature 走的是 egui-winit/wayland → winit/wayland，**不带 dlopen**，

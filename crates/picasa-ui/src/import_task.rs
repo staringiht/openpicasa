@@ -11,7 +11,7 @@
 //! `execute_import` 自己删除，独立连接在线程结束时释放 —— 无残留 staging 文件 / 连接。
 
 use crate::index_mgr::{BackupInfo, ImportStep, IoState, IoUi, ProgressSnapshot, human_bytes};
-use picasa_db::{
+use picasa_core::{
     Db, ImportPreview, ImportReport, ImportStrategy, execute_import, export_index,
     inspect_index_cancellable,
 };

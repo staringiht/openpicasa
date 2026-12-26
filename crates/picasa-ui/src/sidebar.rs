@@ -31,7 +31,7 @@ use eframe::egui::{
     pos2, vec2,
 };
 use picasa_core::{FolderRowView, IndexSnapshot, Library, ThumbService, View};
-use picasa_db::{Db, PhotoRow};
+use picasa_core::{Db, PhotoRow};
 
 use crate::icons::{self, Icon};
 use crate::index_progress;

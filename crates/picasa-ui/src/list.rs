@@ -13,7 +13,7 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Key, Rect, ScrollArea, Sense, Stroke, Ui, pos2, vec2,
 };
 use picasa_core::{ListDensity, ThumbService, library};
-use picasa_db::{Db, PhotoFilter, PhotoFormat, PhotoRow, SortKey, SortSpec};
+use picasa_core::{Db, PhotoFilter, PhotoFormat, PhotoRow, SortKey, SortSpec};
 
 use crate::grid::{ClickInfo, GridOutput, draw_group_header, ellipsize_to_width, rounded_image_shape_r};
 use crate::icons;

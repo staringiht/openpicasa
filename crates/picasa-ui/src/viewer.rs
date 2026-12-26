@@ -41,7 +41,7 @@ use eframe::egui::{
     vec2,
 };
 use picasa_core::{ThumbJob, ThumbService, thumbs::JobKind};
-use picasa_db::PhotoRow;
+use picasa_core::PhotoRow;
 
 use crate::icons::{self, Icon};
 use crate::theme::Theme;
@@ -828,7 +828,7 @@ pub fn zoom_readout(fit_pending: bool, user_zoomed: bool, zoom: f32, tex_scale: 
 /// 返回 `(summary, 元数据状态文案)`。
 pub fn exif_view(
     row: &PhotoRow,
-    exif: Option<&picasa_db::PhotoExif>,
+    exif: Option<&picasa_core::PhotoExif>,
 ) -> (picasa_imaging::ExifSummary, String) {
     let empty = picasa_imaging::ExifSummary::default();
     match exif {
@@ -863,7 +863,7 @@ pub fn ensure_loaded(
     viewer: &mut Viewer,
     row: &PhotoRow,
     service: &ThumbService,
-    exif: Option<&picasa_db::PhotoExif>,
+    exif: Option<&picasa_core::PhotoExif>,
     // 索引模式为 false（只读库）；直读模式为 true——那些照片根本不在库里，
     // 只能退回读文件（P0-3 的隔离：不要把「直读」也拖进索引路径）。
     allow_probe: bool,
@@ -2567,7 +2567,7 @@ mod lightbox_tests {
     use super::*;
     use eframe::egui::Pos2;
     use picasa_core::Appearance;
-    use picasa_db::PhotoRow;
+    use picasa_core::PhotoRow;
 
     fn photo(id: i64, taken_at: i64) -> PhotoRow {
         PhotoRow {
