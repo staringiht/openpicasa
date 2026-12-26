@@ -32,6 +32,7 @@ mod photos;
 mod settings;
 mod thumbs;
 
+pub use dims::PhotoDimsUpdate;
 pub use export::{
     ExportReport, FORMAT_VERSION, ImportPreview, check_export_dir, cleanup_export_tmp,
     cleanup_staging, edit_package_for_test, execute_import, export_index, inspect_index,

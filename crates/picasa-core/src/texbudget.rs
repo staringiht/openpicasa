@@ -399,6 +399,46 @@ impl MemGuard {
     }
 }
 
+/// 当前进程的内存足迹（MB）。取不到返回 `None`（调用方保持当前档位）。
+///
+/// - macOS：`proc_pid_rusage(RUSAGE_INFO_V2)` 的 `ri_phys_footprint`
+///   （与 [`MEM_SOFT_LIMIT_MB`] / [`MEM_HARD_LIMIT_MB`] 的口径一致）；
+/// - Linux：`/proc/self/status` 的 `VmRSS`（近似）；
+/// - 其它平台：`None`。
+pub fn current_memory_footprint_mb() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
+        // SAFETY: info 是 libc 的 rusage_info_v2 缓冲区；系统调用按 flavor 只写该结构。
+        let rc = unsafe {
+            libc::proc_pid_rusage(
+                std::process::id() as libc::c_int,
+                libc::RUSAGE_INFO_V2,
+                (&raw mut info).cast(),
+            )
+        };
+        if rc == 0 {
+            return Some(info.ri_phys_footprint / (1024 * 1024));
+        }
+        None
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("VmRSS:") {
+                let kb: u64 = rest.split_whitespace().next()?.parse().ok()?;
+                return Some(kb / 1024);
+            }
+        }
+        None
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -580,6 +620,14 @@ mod tests {
     fn zero_limit_does_not_divide_by_zero() {
         let b = TextureBudget::new(0);
         assert_eq!(b.fill_ratio(), 1.0);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn current_process_footprint_is_readable() {
+        let mb = current_memory_footprint_mb().expect("macOS/Linux 应能读到进程内存足迹");
+        assert!(mb > 0, "当前进程的内存足迹不应是 0");
+        assert!(mb < 1_000_000, "单位应为 MB：{mb}");
     }
 }
 

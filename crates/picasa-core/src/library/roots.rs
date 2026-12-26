@@ -489,7 +489,8 @@ impl Library {
             // 图片事件由 UI 直接消费（纹理上传），不需要穿过 Library
             CoreEvent::ThumbReady { .. }
             | CoreEvent::ThumbFailed { .. }
-            | CoreEvent::FullImageReady { .. } => false,
+            | CoreEvent::FullImageReady { .. }
+            | CoreEvent::ViewerPreviewReady { .. } => false,
         }
     }
 
@@ -620,4 +621,3 @@ impl Library {
         self.root_paths()
     }
 }
-

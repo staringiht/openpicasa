@@ -11,6 +11,7 @@ picasa-db = { path = "../picasa-db" }
 picasa-imaging = { path = "../picasa-imaging" }
 
 rayon = { workspace = true }
+libc = { workspace = true }
 notify = { workspace = true }
 walkdir = { workspace = true }
 serde = { workspace = true }

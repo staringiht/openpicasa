@@ -1,6 +1,56 @@
 //! 目录遍历、快照落库与排除集（从 `scanner.rs` 拆出）。
 
 use super::*;
+use super::probe::probe_threads;
+
+/// 目录内 `stat` 预取的并发上限：复用探测线程的配置，但再夹一道 4 条，
+/// 避免大量小目录时把索引线程 / UI 的核抢光。
+fn prefetch_threads() -> usize {
+    probe_threads().clamp(1, 4)
+}
+
+/// 有界并行预取一批目录项的 `metadata()`（stat），**结果按输入顺序**返回。
+///
+/// 为什么不直接把整个 `walk_and_store` 改成并行 DFS：排序 DFS 的落库顺序、
+/// 检查点路径比较与「边读边发布」进度都是产品语义，不能为提速改掉。这里只在
+/// **单目录内部**把最耗时的逐文件 stat 从串行改成有界预读：外部看到的目录顺序、
+/// `items` 顺序、进度事件与检查点逐字不变。
+///
+/// 少于 16 个文件时保持串行：目录很多而每目录只有几张图时，spawn 线程的开销
+/// 会比 stat 本身还贵。
+fn prefetch_file_metadata(entries: &[std::fs::DirEntry]) -> Vec<Option<std::fs::Metadata>> {
+    const MIN_PARALLEL: usize = 16;
+    if entries.len() < MIN_PARALLEL {
+        return entries
+            .iter()
+            .map(|entry| entry.metadata().ok())
+            .collect();
+    }
+    let threads = prefetch_threads().min(entries.len());
+    let chunk = entries.len().div_ceil(threads);
+    let mut out: Vec<Option<std::fs::Metadata>> = vec![None; entries.len()];
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(threads);
+        for (t, group) in entries.chunks(chunk).enumerate() {
+            let base = t * chunk;
+            handles.push(scope.spawn(move || {
+                group
+                    .iter()
+                    .enumerate()
+                    .map(|(i, entry)| (base + i, entry.metadata().ok()))
+                    .collect::<Vec<_>>()
+            }));
+        }
+        for handle in handles {
+            if let Ok(part) = handle.join() {
+                for (i, meta) in part {
+                    out[i] = meta;
+                }
+            }
+        }
+    });
+    out
+}
 
 /// 把一个目录的**完整快照**落库，并广播一条 `FolderScanned`。
 ///
@@ -235,17 +285,22 @@ pub(super) fn walk_and_store(
         let mut slots: Vec<Option<PhotoInput>> = Vec::new();
         let mut pending: Vec<ProbeSlot> = Vec::new();
         let mut pending_at: Vec<usize> = Vec::new();
-        for entry in file_entries {
-            let Ok(ft) = entry.file_type() else { continue };
-            if !ft.is_file() {
-                continue;
-            }
+        // 先按名字 / 扩展名筛掉明显不支持的，再做**有界 stat 预取**：
+        // entries 的顺序不变，后续 slots / apply_scan 得到的照片顺序与检查点语义不变。
+        let supported: Vec<std::fs::DirEntry> = file_entries
+            .into_iter()
+            .filter(|entry| {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                !filters::should_skip_file(&name)
+                    && filters::is_supported_image(&entry.path())
+            })
+            .collect();
+        let metas = prefetch_file_metadata(&supported);
+        for (entry, meta) in supported.into_iter().zip(metas) {
             let name = entry.file_name().to_string_lossy().to_string();
             let path = entry.path();
-            if filters::should_skip_file(&name) || !filters::is_supported_image(&path) {
-                continue;
-            }
-            let Ok(meta) = entry.metadata() else {
+            let Some(meta) = meta else {
                 // 目录项在、stat 不过：权限或坏链。不静默，计入「读不了」。
                 unreadable += 1;
                 if sample.len() < 8 {
@@ -557,4 +612,32 @@ pub(super) fn load_exclusion_set(inner: &Arc<Inner>, path: &Path) -> Option<Excl
         case_insensitive: root.case_insensitive,
         keys,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metadata_prefetch_preserves_order_for_large_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut expected = Vec::new();
+        for i in 0..40 {
+            let name = format!("f{i:02}.jpg");
+            std::fs::write(tmp.path().join(&name), vec![b'x'; i + 1]).unwrap();
+            expected.push((name, (i + 1) as u64));
+        }
+        let entries: Vec<std::fs::DirEntry> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|e| e.unwrap())
+            .collect();
+        let metas = prefetch_file_metadata(&entries);
+        assert_eq!(metas.len(), entries.len());
+        for (entry, meta) in entries.iter().zip(metas) {
+            let meta = meta.expect("刚创建的文件 stat 应成功");
+            let name = entry.file_name().to_string_lossy().to_string();
+            let want = expected.iter().find(|(n, _)| *n == name).unwrap().1;
+            assert_eq!(meta.len(), want, "每个 entries 位置要拿到它自己的 metadata");
+        }
+    }
 }

@@ -109,6 +109,17 @@ pub static SCALED_STATS: ScaledStats = ScaledStats {
 /// 好在我们本来就有 [`exif::orientation_from_bytes`]，而且它读的是同一份字节
 /// （不额外读盘），代价只是一次 APP1 段扫描。
 pub fn decode_jpeg_scaled(bytes: &[u8], target_edge: u32) -> Result<Option<RgbaImage>> {
+    Ok(decode_jpeg_scaled_with_original(bytes, target_edge)?.map(|(img, _)| img))
+}
+
+/// 与 [`decode_jpeg_scaled`] 相同，但同时返回**摆正后、缩放前**的原图尺寸。
+///
+/// 查看器的「视口级预览」需要在纹理解码前就知道原图长宽（`tex_scale` 要如实
+/// 标注降采样比例）。这里复用同一次 `read_info()` 读到的原始宽高，不再多读一次头。
+pub fn decode_jpeg_scaled_with_original(
+    bytes: &[u8],
+    target_edge: u32,
+) -> Result<Option<(RgbaImage, (u32, u32))>> {
     if !is_jpeg(bytes) {
         SCALED_STATS.note_fallback();
         return Ok(None);
@@ -160,7 +171,13 @@ pub fn decode_jpeg_scaled(bytes: &[u8], target_edge: u32) -> Result<Option<RgbaI
 
     // 摆正方向与 M2.1 完全一致（同一份 orientation 取值逻辑，不另写一套）
     let orientation = exif::orientation_from_bytes(bytes).unwrap_or(1);
-    Ok(Some(orient::apply_orientation(img, orientation)))
+    let (ow, oh) = (info.width as u32, info.height as u32);
+    let original = if orient::orientation_swaps_axes(orientation) {
+        (oh, ow)
+    } else {
+        (ow, oh)
+    };
+    Ok(Some((orient::apply_orientation(img, orientation), original)))
 }
 
 /// 把 `jpeg-decoder` 的裸像素转成 RGBA8。
@@ -343,6 +360,22 @@ mod tests {
         // 1600/2 = 800（1/4 档只有 400，比目标 512 小，不能用）
         assert_eq!(got.width(), 800, "1600 长边、目标 512 → 2 档 → 800");
         assert_eq!(got.height(), 600);
+    }
+
+    #[test]
+    fn scaled_decode_reports_original_size_alongside_the_scaled_image() {
+        let src = test_image(1600, 1200);
+        let bytes = jpeg_bytes(&src);
+        let (got, original) = decode_jpeg_scaled_with_original(&bytes, 512)
+            .unwrap()
+            .expect("JPEG 必须走成快路径");
+        assert_eq!((got.width(), got.height()), (800, 600));
+        assert_eq!(original, (1600, 1200), "原图尺寸是缩放前、摆正后的");
+        // 兼容包装仍返回单张图，不改变既有调用方的结果。
+        assert_eq!(
+            decode_jpeg_scaled(&bytes, 512).unwrap().unwrap().dimensions(),
+            (800, 600)
+        );
     }
 
     #[test]

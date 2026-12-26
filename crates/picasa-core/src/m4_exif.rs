@@ -23,7 +23,25 @@
 //! `exif_status = 2` + 原因短语，不让单张坏图阻塞整个回填。
 
 use picasa_db::{Db, PhotoExif, Result};
+use rayon::prelude::*;
 use std::path::PathBuf;
+
+/// EXIF 回填的无锁探测并发上限。
+///
+/// 4 条与缩略图池同量级：比单线程顺序 I/O 快数倍（NVMe / 外置盘多队列），
+/// 又不会把 UI 与缩略图线程的核抢光。
+const PROBE_WORKERS: usize = 4;
+
+fn probe_pool() -> &'static rayon::ThreadPool {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(PROBE_WORKERS)
+            .thread_name(|i| format!("op-exif-{i}"))
+            .build()
+            .expect("无法创建 EXIF 探测线程池")
+    })
+}
 
 /// ① 持锁查询：取一批待回填照片的 (id, 绝对路径)。调用方拿到结果后**立刻放锁**。
 pub fn collect_pending(db: &Db, limit: usize) -> Result<Vec<(i64, PathBuf)>> {
@@ -35,53 +53,79 @@ pub fn collect_pending(db: &Db, limit: usize) -> Result<Vec<(i64, PathBuf)>> {
     Ok(rows.into_iter().map(|row| (row.id, row.abs_path())).collect())
 }
 
-/// ② 完全无锁：逐张 `probe()` 只读原图。返回 (待写回项, 失败数)。
+/// ② 完全无锁：并发 `probe()` 只读原图。返回 (待写回项, 失败数)。
+///
+/// 用固定 4 线程的专用 rayon 池（`probe_pool`）做有界并行：结果仍按输入顺序
+/// 收集，写回仍是单事务，数据库锁的持有时间不因并发而增加。
 pub fn probe_paths(pending: Vec<(i64, PathBuf)>) -> (Vec<(i64, PhotoExif)>, usize) {
-    let mut items = Vec::with_capacity(pending.len());
-    let mut failed = 0;
-    for (id, path) in pending {
-        // 跳过云端占位文件（dataless），避免触发 iCloud/OneDrive 拉取超时阻塞回填。
-        if !picasa_imaging::has_local_content(&path) {
-            failed += 1;
-            items.push((
+    if pending.is_empty() {
+        return (Vec::new(), 0);
+    }
+    let probed: Vec<((i64, PhotoExif), bool)> = probe_pool().install(|| {
+        pending
+            .into_par_iter()
+            .map(|(id, path)| probe_one(id, path))
+            .collect()
+    });
+    let mut items = Vec::with_capacity(probed.len());
+    let mut failed = 0usize;
+    for (item, is_failed) in probed {
+        items.push(item);
+        failed += usize::from(is_failed);
+    }
+    (items, failed)
+}
+
+fn probe_one(id: i64, path: PathBuf) -> ((i64, PhotoExif), bool) {
+    // 跳过云端占位文件（dataless），避免触发 iCloud/OneDrive 拉取超时阻塞回填。
+    if !picasa_imaging::has_local_content(&path) {
+        return (
+            (
                 id,
                 PhotoExif {
                     status: 2,
                     error: Some(picasa_imaging::CLOUD_ONLY_REASON.to_string()),
                     ..Default::default()
                 },
-            ));
-            continue;
+            ),
+            true,
+        );
+    }
+    match picasa_imaging::probe(&path) {
+        Ok(p) => {
+            let s = p.summary;
+            (
+                (
+                    id,
+                    PhotoExif {
+                        camera_make: s.make,
+                        camera_model: s.model,
+                        lens_model: s.lens,
+                        focal_length: s.focal_length,
+                        f_number: s.f_number,
+                        exposure_time: s.exposure_time,
+                        iso: s.iso,
+                        color_space: s.color_space,
+                        gps: s.gps,
+                        status: 1,
+                        error: None,
+                    },
+                ),
+                false,
+            )
         }
-        let e = match picasa_imaging::probe(&path) {
-            Ok(p) => {
-                let s = p.summary;
-                PhotoExif {
-                    camera_make: s.make,
-                    camera_model: s.model,
-                    lens_model: s.lens,
-                    focal_length: s.focal_length,
-                    f_number: s.f_number,
-                    exposure_time: s.exposure_time,
-                    iso: s.iso,
-                    color_space: s.color_space,
-                    gps: s.gps,
-                    status: 1,
-                    error: None,
-                }
-            }
-            Err(err) => {
-                failed += 1;
+        Err(err) => (
+            (
+                id,
                 PhotoExif {
                     status: 2,
                     error: Some(format!("EXIF 读取失败：{err}")),
                     ..Default::default()
-                }
-            }
-        };
-        items.push((id, e));
+                },
+            ),
+            true,
+        ),
     }
-    (items, failed)
 }
 
 /// ③ 持锁写入：单事务批量写回（一次 BEGIN/COMMIT，而不是 N 次）。

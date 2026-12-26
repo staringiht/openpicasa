@@ -2936,6 +2936,7 @@ version = "0.8.2"
 dependencies = [
  "chrono",
  "image",
+ "libc",
  "notify",
  "picasa-db",
  "picasa-imaging",

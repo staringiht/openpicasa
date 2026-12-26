@@ -36,7 +36,7 @@ impl Default for ProbeOut {
     }
 }
 
-fn probe_threads() -> usize {
+pub(super) fn probe_threads() -> usize {
     std::env::var("OPENPICASA_PROBE_THREADS")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())

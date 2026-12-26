@@ -21,6 +21,7 @@
 
 pub mod app;
 pub mod atlas;
+pub mod atlas_loader;
 pub mod capture;
 pub mod copy_text;
 pub mod diagnostics;

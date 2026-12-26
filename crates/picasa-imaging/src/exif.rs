@@ -23,6 +23,21 @@ pub struct Probe {
     pub summary: ExifSummary,
 }
 
+/// 从 EXIF 里读像素尺寸：先看 Exif 子 IFD 的 `PixelXDimension/YDimension`，
+/// 再看 IFD0 的 `ImageWidth/ImageLength`（不少 RAW / TIFF 只写后者）。
+///
+/// 两条都是文件头里的整数，不需要解码像素；调用方拿到后就不该再碰
+/// `decode::probe_dimensions` 的容器兜底路径。
+pub(crate) fn dimensions_from_exif(exif: &exif::Exif) -> Option<(u32, u32)> {
+    let pair = |wt: Tag, ht: Tag| -> Option<(u32, u32)> {
+        let w = exif.get_field(wt, In::PRIMARY)?.value.get_uint(0)?;
+        let h = exif.get_field(ht, In::PRIMARY)?.value.get_uint(0)?;
+        (w > 0 && h > 0).then_some((w, h))
+    };
+    pair(Tag::PixelXDimension, Tag::PixelYDimension)
+        .or_else(|| pair(Tag::ImageWidth, Tag::ImageLength))
+}
+
 /// 查看器信息面板（F2-09）要显示的字段。
 ///
 /// 全部 `Option`：**缺失就是缺失**，UI 显示「—」，绝不编造。
@@ -63,17 +78,7 @@ pub fn probe(path: &Path) -> Result<Probe> {
 
     // 像素尺寸：优先 EXIF 的 PixelXDimension/YDimension，其次读文件头，
     // 最后才全解码（顺序按代价从低到高排，避免为拿尺寸解码 24MP）。
-    let exif_dims = exif.as_ref().and_then(|e| {
-        let w = e
-            .get_field(Tag::PixelXDimension, In::PRIMARY)?
-            .value
-            .get_uint(0)?;
-        let h = e
-            .get_field(Tag::PixelYDimension, In::PRIMARY)?
-            .value
-            .get_uint(0)?;
-        if w > 0 && h > 0 { Some((w, h)) } else { None }
-    });
+    let exif_dims = exif.as_ref().and_then(dimensions_from_exif);
     match exif_dims {
         Some((w, h)) => {
             p.width = w;

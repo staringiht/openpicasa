@@ -77,7 +77,7 @@ pub use scanner::{CoreEvent, IndexService, ScanHandle, spawn_scan, spawn_scan_wi
 pub use tag_counts::{TagsSort, sort_tag_counts, truncate_label};
 pub use texbudget::{
     MEM_HARD_LIMIT_MB, MEM_SOFT_LIMIT_MB, MemGuard, MemPressure, TextureBudget,
-    texture_cache_budget_mb,
+    current_memory_footprint_mb, texture_cache_budget_mb,
 };
 pub use thumbs::{THUMB_WORKERS, ThumbJob, ThumbService};
 pub use trash_plan::{TrashScope, confirm_body, library_scope, viewer_scope};

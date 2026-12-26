@@ -73,8 +73,9 @@ impl std::fmt::Display for DimsError {
 
 /// 只读探测一张图的宽高与方向。
 ///
-/// HEIC / AVIF / RAW 的文件头里没有尺寸，这条路径会**全解码**换尺寸
-/// （`0.5~1 s`/张，见下面的注释）——批量场景请用 [`probe_dims_cheap`]。
+/// HEIC / AVIF / RAW 先读容器元数据（HEIF `ispe` / rawler 的 dummy 头解析）
+/// 拿尺寸；只有元数据不可用时才**全解码**兜底（`0.5~1 s`/张）。
+/// 批量场景请用 [`probe_dims_cheap`]（它不会为 HEIC/AVIF/RAW 解全图）。
 pub fn probe_dims(path: &Path) -> Result<Dims, DimsError> {
     probe_dims_impl(path, true)
 }
@@ -117,19 +118,10 @@ fn probe_dims_impl(path: &Path, decode_heic: bool) -> Result<Dims, DimsError> {
             .filter(|o| (1..=8).contains(o))
             .unwrap_or(1);
 
-        // EXIF 的 PixelXDimension / PixelYDimension：绝大多数相机与手机都会写，
+        // EXIF 的 PixelXDimension / PixelYDimension（或 IFD0 的
+        // ImageWidth / ImageLength）：绝大多数相机与手机都会写，
         // 读到就不必再碰文件头。
-        let exif_dims = exif
-            .get_field(Tag::PixelXDimension, In::PRIMARY)
-            .and_then(|f| {
-                let w = f.value.get_uint(0)?;
-                let h = exif
-                    .get_field(Tag::PixelYDimension, In::PRIMARY)?
-                    .value
-                    .get_uint(0)?;
-                (w > 0 && h > 0).then_some((w, h))
-            });
-        if let Some((width, height)) = exif_dims {
+        if let Some((width, height)) = crate::exif::dimensions_from_exif(exif) {
             return Ok(Dims {
                 width,
                 height,
@@ -144,18 +136,29 @@ fn probe_dims_impl(path: &Path, decode_heic: bool) -> Result<Dims, DimsError> {
         .seek(SeekFrom::Start(0))
         .map_err(DimsError::Unreachable)?;
 
-    // M4：HEIF/RAW 的头 `image` 读不了，走新解码器（一次全解码拿尺寸）。
-    // HEIC 单张 0.5～1 s：宽高回填线程本来就是后台的，可接受；
-    // EXIF PixelXDimension 那条快路对 iPhone HEIC 常常已经命中（上面的 if）。
+    // M4：HEIF/RAW 的头 `image` 读不了。先读容器元数据（HEIF `ispe` /
+    // rawler 的 dummy 头解析）；只有元数据缺失时才走全解码拿尺寸。
+    // 便宜路径（`probe_dims_cheap`）仍不解全图。
     {
         let mut head = [0u8; 32];
         if reader.seek(SeekFrom::Start(0)).is_ok()
             && std::io::Read::read_exact(&mut reader, &mut head).is_ok()
         {
-            match crate::format::sniff(&head) {
+            let sniffed = crate::format::sniff(&head);
+            match sniffed {
                 crate::format::SniffedFormat::Heic
                 | crate::format::SniffedFormat::Avif
                 | crate::format::SniffedFormat::RawContainer => {
+                    if decode_heic
+                        && let Some((width, height)) =
+                            crate::decode::container_metadata_dimensions(path, sniffed)
+                    {
+                        return Ok(Dims {
+                            width,
+                            height,
+                            orientation,
+                        });
+                    }
                     if !decode_heic {
                         // 便宜路径：不解全图，交给缩略图就绪后补尺寸。
                         return Err(DimsError::Unknown);

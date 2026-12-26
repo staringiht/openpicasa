@@ -474,6 +474,12 @@ pub struct Viewer {
     pub thumbnail_only: bool,
     /// 已加载大图的照片 id（`None` = 还在等）
     pub loaded_id: Option<i64>,
+    /// 已请求「视口级预览」（`JobKind::ViewerPreview`）的照片 id
+    pub preview_requested_id: Option<i64>,
+    /// 已加载**全量**解码结果的照片 id（`tex` 是 `JobKind::Viewer` 的结果）
+    pub full_loaded_id: Option<i64>,
+    /// `ensure_loaded` 已为哪张照片初始化过元数据（防止每帧重复读库/probe）
+    meta_for: Option<i64>,
     /// 纹理相对原图的缩放比。`1.0` = 纹理就是原图像素（100% 名副其实）；
     /// `< 1.0` = 超过安全上限被降采样，读数必须诚实标注。
     pub tex_scale: f32,
@@ -609,6 +615,9 @@ impl Viewer {
             preview: None,
             thumbnail_only: false,
             loaded_id: None,
+            preview_requested_id: None,
+            full_loaded_id: None,
+            meta_for: None,
             tex_scale: 1.0,
             original_size: (0, 0),
             scroll_page: false,
@@ -696,6 +705,11 @@ impl Viewer {
         self.preview = None;
         self.thumbnail_only = false;
         self.requested_id = None;
+        self.preview_requested_id = None;
+        // `full_loaded_id` 描述的是「当前这张 tex 是不是全量」，不能跟着旧纹理一起
+        // 保留：A → B → 回 A 时 old full id 会误判成「A 已全量」，于是永不排队。
+        self.full_loaded_id = None;
+        self.meta_for = None;
         self.dims = None;
         self.exif = Default::default();
         self.histogram = None;
@@ -867,55 +881,126 @@ pub fn ensure_loaded(
     // 索引模式为 false（只读库）；直读模式为 true——那些照片根本不在库里，
     // 只能退回读文件（P0-3 的隔离：不要把「直读」也拖进索引路径）。
     allow_probe: bool,
+    // 视口级预览的目标长边（0 = 视口尺寸未知，下一帧再请求预览）
+    preview_edge: u32,
 ) {
-    if viewer.requested_id == Some(row.id) || viewer.loaded_id == Some(row.id) {
+    // 元数据按 id 初始化一次：视口级预览/全量请求都会反复调用 ensure_loaded，
+    // 不能每次都在 UI 线程重新读库或 probe。
+    if viewer.meta_for != Some(row.id) {
+        viewer.meta_for = Some(row.id);
+
+        // 尺寸优先用库里的宽高——离线、外接盘掉线也仍然能显示（P0-3）。
+        viewer.dims = match (row.width, row.height) {
+            (Some(w), Some(h)) if w > 0 && h > 0 => Some((w as u32, h as u32)),
+            _ => None,
+        };
+        // 视口级预览还没拿到 worker 回报时，也要按原图尺寸如实算 `tex_scale`。
+        viewer.original_size = match (row.width, row.height) {
+            (Some(w), Some(h)) if w > 0 && h > 0 => {
+                let (w, h) = (w as u32, h as u32);
+                if picasa_imaging::orientation_swaps_axes(row.orientation.unwrap_or(1) as u32) {
+                    (h, w)
+                } else {
+                    (w, h)
+                }
+            }
+            _ => (0, 0),
+        };
+        viewer.taken_src = match row.taken_at_src {
+            0 => "EXIF 拍摄时间",
+            1 => "文件名",
+            _ => "文件修改时间",
+        }
+        .to_string();
+
+        // M6 P0-3：EXIF 从**索引库**读，不再在 UI 线程 probe 原图。
+        //
+        // 旧实现每次换页都同步 `probe(&row.abs_path())`：外接盘掉线/慢盘时
+        // 界面会卡住，离线也看不到已入库的参数。现在库里有就直接用，
+        // 库里的状态如实翻译成文案，不编造。
+        if exif.is_some() {
+            let (summary, status) = exif_view(row, exif);
+            viewer.exif = summary;
+            viewer.exif_status = status;
+        } else if allow_probe {
+            // 直读模式：库里没有这张，只能读原图；失败也如实说。
+            match picasa_imaging::probe(&row.abs_path()) {
+                Ok(p) => {
+                    viewer.exif = p.summary;
+                    if viewer.dims.is_none() && p.width > 0 {
+                        viewer.dims = Some((p.width, p.height));
+                    }
+                    viewer.exif_status = "读取成功（文件）".to_string();
+                }
+                Err(e) => {
+                    viewer.exif_status = format!("元数据读取失败（{e}）");
+                }
+            }
+        } else {
+            viewer.exif_status = "未入库".to_string();
+        }
+    }
+
+    // 全量解码已上屏：不再排队。
+    if viewer.full_loaded_id == Some(row.id) {
         return;
     }
-    viewer.requested_id = Some(row.id);
-    service.request(ThumbJob {
-        photo_id: row.id,
-        path: row.abs_path(),
-        kind: JobKind::Viewer,
-    });
 
-    // 尺寸优先用库里的宽高——离线、外接盘掉线也仍然能显示（P0-3）。
-    viewer.dims = match (row.width, row.height) {
-        (Some(w), Some(h)) if w > 0 && h > 0 => Some((w as u32, h as u32)),
-        _ => None,
-    };
-    viewer.taken_src = match row.taken_at_src {
-        0 => "EXIF 拍摄时间",
-        1 => "文件名",
-        _ => "文件修改时间",
+    // 用户主动放大到 100% 或更大 → 才触发原图全量解码（替换视口级预览）。
+    // 「适合」档（user_zoomed=false）不走这条；大窗口 fit 可能恰为 1.0，
+    // 不能只凭 zoom 判断。
+    let wants_full = viewer.user_zoomed && viewer.zoom >= 1.0;
+    if wants_full && viewer.requested_id != Some(row.id) && !viewer.thumbnail_only {
+        viewer.requested_id = Some(row.id);
+        service.request(ThumbJob {
+            photo_id: row.id,
+            path: row.abs_path(),
+            kind: JobKind::Viewer,
+            target_edge: 0,
+        });
     }
-    .to_string();
 
-    // M6 P0-3：EXIF 从**索引库**读，不再在 UI 线程 probe 原图。
-    //
-    // 旧实现每次换页都同步 `probe(&row.abs_path())`：外接盘掉线/慢盘时
-    // 界面会卡住，离线也看不到已入库的参数。现在库里有就直接用，
-    // 库里的状态如实翻译成文案，不编造。
-    if exif.is_some() {
-        let (summary, status) = exif_view(row, exif);
-        viewer.exif = summary;
-        viewer.exif_status = status;
-    } else if allow_probe {
-        // 直读模式：库里没有这张，只能读原图；失败也如实说。
-        match picasa_imaging::probe(&row.abs_path()) {
-            Ok(p) => {
-                viewer.exif = p.summary;
-                if viewer.dims.is_none() && p.width > 0 {
-                    viewer.dims = Some((p.width, p.height));
-                }
-                viewer.exif_status = "读取成功（文件）".to_string();
-            }
-            Err(e) => {
-                viewer.exif_status = format!("元数据读取失败（{e}）");
-            }
-        }
-    } else {
-        viewer.exif_status = "未入库".to_string();
+    // 首屏先来一张「视口 2×」的 DCT 缩放预览（JPEG）；不是 100% 放大时不用
+    // 全量解码。等 T0 由 app 的 TextureCache 先垫底，这里只负责后台高清预览。
+    if viewer.loaded_id != Some(row.id)
+        && viewer.preview_requested_id != Some(row.id)
+        && viewer.requested_id != Some(row.id)
+        && !viewer.thumbnail_only
+        && preview_edge > 0
+    {
+        viewer.preview_requested_id = Some(row.id);
+        service.request(ThumbJob {
+            photo_id: row.id,
+            path: row.abs_path(),
+            kind: JobKind::ViewerPreview,
+            target_edge: preview_edge,
+        });
     }
+}
+
+/// 视口级预览的目标长边：主图窗格长边的 2 倍（逻辑点），
+/// 夹在 512 ..= `VIEWER_MAX_EDGE`（2560）之间。
+///
+/// 「2×」是给首屏留一点超采样余量，同时让 24MP JPEG 的 DCT 档位能选到
+/// 1/2 或 1/4，避免解码整张原图；真正放大到 100%+ 时才走 `JobKind::Viewer`。
+pub fn preview_edge_for_viewer(
+    rect: Rect,
+    viewer: &Viewer,
+    photo_count: usize,
+    theme: &Theme,
+) -> u32 {
+    let compare = viewer.compare_active(photo_count) && !viewer.slideshow;
+    let lay = layout_ex(
+        rect,
+        viewer.info_open && !viewer.slideshow,
+        compare,
+        theme.dark,
+        viewer.show_caption,
+        viewer.show_filmstrip,
+        viewer.clean_mode || viewer.slideshow,
+    );
+    let long = lay.main_pane.width().max(lay.main_pane.height());
+    ((long * 2.0).round() as u32).clamp(512, picasa_core::thumbs::VIEWER_MAX_EDGE)
 }
 
 fn fit_scale(avail: Vec2, iw: f32, ih: f32) -> f32 {
@@ -1077,8 +1162,19 @@ pub fn show(
     // （原型 `.stage img` 就是这样：只有 border-radius + box-shadow，没有底板）。
 
     // ---- 主图尺寸 / 适合 ----
-    let (iw, ih) = if viewer.tex_size.x > 0.0 {
+    //
+    // `jump_to` 故意保留上一张的 `tex` 占位（loaded_id 还是上一张的 id）。
+    // 这时如果 T0 预览已有，就按 T0 自己的尺寸算布局；否则先沿用旧图比例，
+    // 不能拿新图的原始宽高去套旧纹理，否则旧图会被临时拉变形。
+    let tex_current = viewer.loaded_id == Some(row.id);
+    let (iw, ih) = if tex_current && viewer.tex_size.x > 0.0 {
         (viewer.tex_size.x, viewer.tex_size.y)
+    } else if let Some((_, psize)) = viewer.preview.as_ref() {
+        (psize.x, psize.y)
+    } else if viewer.tex_size.x > 0.0 {
+        (viewer.tex_size.x, viewer.tex_size.y)
+    } else if viewer.original_size.0 > 0 && viewer.original_size.1 > 0 {
+        (viewer.original_size.0 as f32, viewer.original_size.1 as f32)
     } else {
         (
             row.width.unwrap_or(1000).max(1) as f32,
@@ -1172,11 +1268,11 @@ pub fn show(
         paint_rounded_image(&main_painter, anim.frames[idx].id(), img_rect, photo_r, full_uv);
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(delay as u64));
-    } else if let Some(tex) = viewer.tex.as_ref() {
+    } else if tex_current && let Some(tex) = viewer.tex.as_ref() {
         paint_rounded_image(&main_painter, tex.id(), img_rect, photo_r, full_uv);
     } else if let Some((preview_tex, psize)) = viewer.preview.as_ref() {
-        // 原图不在本机（换机导入、外接盘未接）时仍把这 512 预览画出来，并允许
-        // 正常缩放/拖动；不冒充 100% 原图，角落明确写「离线缩略图」。
+        // 逐级加载第一级：当前照片的 T0 先顶上（换页后优先于上一张旧纹理）。
+        // 原图不在本机时也靠它离线预览；不冒充 100% 原图，角落明确写文案。
         let prect = fit_rect(img_rect, *psize);
         paint_rounded_image(&main_painter, preview_tex.id(), prect, photo_r, full_uv);
         let label = if viewer.thumbnail_only {
@@ -1190,6 +1286,9 @@ pub fn show(
             pos2(pane.center().x, pane.bottom() - 20.0),
             label,
         );
+    } else if let Some(tex) = viewer.tex.as_ref() {
+        // 新图（T0 / 预览 / 全量）都还没到：保留上一张纹理占位，避免黑一帧。
+        paint_rounded_image(&main_painter, tex.id(), img_rect, photo_r, full_uv);
     } else {
         stage_chip(&main_painter, theme, pane.center(), "正在解码…");
     }
@@ -3032,6 +3131,62 @@ mod lightbox_tests {
         assert!((v.zoom * 4000.0 - 680.0).abs() < 0.1);
         v.zoom_actual();
         assert!((v.zoom - 1.0).abs() < 1e-6);
+        v.loaded_id = Some(0);
+        v.full_loaded_id = Some(0);
+        v.jump_to(1);
+        assert!(v.fit_pending);
+        assert!(!v.user_zoomed);
+        assert_eq!(v.index, 1);
+        assert_eq!(v.full_loaded_id, None, "换页后旧 full id 不能误判新页已全量");
+        assert_eq!(v.loaded_id, Some(0), "旧纹理仍留作不黑屏占位");
+    }
+
+    #[test]
+    fn preview_edge_is_twice_the_main_pane_and_capped() {
+        let rows = photos(3);
+        let v = Viewer::new(0);
+        let rect = stage_rect();
+        let theme = Theme::for_appearance(Appearance::Light);
+        let edge = preview_edge_for_viewer(rect, &v, rows.len(), &theme);
+        let lay = layout(rect, v.info_open, false, false);
+        let expect = ((lay.main_pane.width().max(lay.main_pane.height()) * 2.0).round() as u32)
+            .clamp(512, picasa_core::thumbs::VIEWER_MAX_EDGE);
+        assert_eq!(edge, expect);
+        assert!((512..=2560).contains(&edge), "预览长边必须在 512..=2560：{edge}");
+    }
+
+    #[test]
+    fn ensure_loaded_starts_with_viewport_preview_and_only_goes_full_at_100() {
+        let rows = photos(1);
+        let row = &rows[0];
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let service = ThumbService::new(tx);
+        let mut v = Viewer::new(0);
+
+        ensure_loaded(&mut v, row, &service, None, false, 1600);
+        assert_eq!(
+            v.preview_requested_id,
+            Some(row.id),
+            "首屏应先排视口级预览（DCT 缩放），不是全量解码"
+        );
+        assert_eq!(v.requested_id, None, "「适合」档不该触发全量解码");
+        assert_eq!(v.original_size, (4000, 3000), "元数据先按库里的原图尺寸");
+
+        // 模拟预览已到，仍未主动放大：保持预览，不排全量。
+        v.loaded_id = Some(row.id);
+        v.preview_requested_id = None;
+        ensure_loaded(&mut v, row, &service, None, false, 1600);
+        assert_eq!(v.requested_id, None);
+
+        // 用户点 100%（或放大到 >100%）才触发全量解码。
+        v.zoom_actual();
+        ensure_loaded(&mut v, row, &service, None, false, 1600);
+        assert_eq!(
+            v.requested_id,
+            Some(row.id),
+            "100% 起才请求 JobKind::Viewer 全量解码"
+        );
+        assert_eq!(v.full_loaded_id, None);
     }
 
     #[test]

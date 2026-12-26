@@ -86,16 +86,16 @@ fn viewer_bg_for_open(theme_dark: bool, saved_bg: u8) -> crate::viewer::Bg {
     }
 }
 
-/// 当前页面自绘顶栏的高度，也就是 macOS 红绿灯应当居中的栏高。
-/// 图库双行顶栏 82、查看器 48、编辑台 52——各自控件都在整个栏内居中。
-/// 红绿灯不能再沿用旧版单行顶栏的 52，否则会在双行顶栏里偏上。
+/// 当前页面自绘顶栏中，macOS 红绿灯应当居中的标题带高度。
+/// 图库只取双行顶栏的第一行（42，中心 y=21），不能按整条 82 居中，
+/// 否则会压到侧栏 Logo /「添加文件夹」按钮；查看器 50、编辑台 52。
 fn traffic_lights_band_height(editor: bool, viewer: bool) -> f32 {
     if editor {
         crate::editor::TOPBAR_H
     } else if viewer {
         crate::viewer::TOP_H
     } else {
-        hig_library::TOOLBAR_H
+        hig_library::TITLEBAR_BAND_H
     }
 }
 
@@ -374,6 +374,10 @@ pub struct OpenPicasaApp {
     /// 与 `direct_rx`（照片扫描）分开，避免展开树时把照片列表换掉。
     direct_children_rx: Option<Receiver<DirectChildrenRow>>,
     cache: TextureCache,
+    /// 内存压力档位判定（`MemGuard` 带回滞；每 30 帧喂一次 phys_footprint）。
+    mem_guard: picasa_core::MemGuard,
+    /// 当前已生效的内存压力档（变化时驱动 `TextureCache` 收缩 RAM 像素池）。
+    mem_pressure: picasa_core::MemPressure,
     /// 栅格布局缓存（C1）：photos 不变时布局一次都不重算
     grid_layout: grid::GridCache,
     /// M7.1：照片列表视图的游标 / 锚点 / 滚动状态
@@ -404,6 +408,8 @@ pub struct OpenPicasaApp {
     full_verify: picasa_core::FullVerifyScheduler,
     /// 微缩图集（`07-A` §A-2.2）：格宽 ≤ 48 px 时把缩略图打包进 4096² 纹理。
     atlas: crate::atlas::ThumbAtlas,
+    /// 鸟瞰图集的后台装载器（后台读 BLOB + 32² 降采样，UI 只上传切片）。
+    atlas_loader: Option<crate::atlas_loader::AtlasLoader>,
     /// 当前显示器的 DPI 缩放（Retina = 2.0）。
     ///
     /// 滑块选档必须用它：**512 逻辑在 2× 屏上要 1024 物理**，
@@ -786,12 +792,16 @@ impl OpenPicasaApp {
         let mut cache = TextureCache::new();
         // M7.2：挂载独立只读连接与并行 JPEG 解码线程（纯内存库返回 None 自动走同步回落）。
         cache.attach_db(db_file.clone(), cc.egui_ctx.clone());
+        let atlas_loader =
+            crate::atlas_loader::AtlasLoader::spawn(db_file.clone(), cc.egui_ctx.clone());
         let (anim_tx, anim_rx) = std::sync::mpsc::channel();
         let mut app = Self {
             lib,
             paths,
             theme: Theme::for_appearance(start_appearance),
             cache,
+            mem_guard: picasa_core::MemGuard::new(),
+            mem_pressure: picasa_core::MemPressure::Normal,
             grid_layout: grid::GridCache::new(),
             list_state: crate::list::ListState::default(),
             list_layout: crate::list::ListLayoutCache::default(),
@@ -809,6 +819,7 @@ impl OpenPicasaApp {
             zoom: picasa_core::ZoomState::from_setting(zoom_setting),
             full_verify: picasa_core::FullVerifyScheduler::new(),
             atlas: crate::atlas::ThumbAtlas::new(),
+            atlas_loader,
             dpi_scale: 1.0,
             viewer: None,
             search_buf,
@@ -1260,6 +1271,7 @@ impl eframe::App for OpenPicasaApp {
         self.cache.begin_frame(std::time::Duration::from_secs_f32(
             ctx.input(|i| i.stable_dt).max(0.0),
         ));
+        self.tick_memory_pressure(&ctx);
         self.sync_theme(&ctx);
         // TC-PERF-003 探针：程序化滚动栅格，统计帧时长分布。
         if let Some(probe) = &mut self.scroll_probe
@@ -2151,11 +2163,12 @@ mod m4_tests {
 mod traffic_light_tests {
     use super::traffic_lights_band_height;
 
-    /// macOS 红绿灯应与自绘顶栏的垂直中线对齐：
-    /// 图库双行顶栏 82、查看器 48、编辑台 52。
+    /// macOS 红绿灯应与标题带垂直中线对齐：
+    /// 图库只占第一行 42，查看器 50、编辑台 52。
+    /// 图库不能用整条双行顶栏的 82 / 2=41，否则会压住侧栏 CTA。
     #[test]
     fn traffic_lights_are_centered_in_the_active_single_row_titlebar() {
-        assert_eq!(traffic_lights_band_height(false, false), 82.0);
+        assert_eq!(traffic_lights_band_height(false, false), 42.0);
         assert_eq!(traffic_lights_band_height(false, true), 50.0);
         assert_eq!(traffic_lights_band_height(true, false), 52.0);
         assert_eq!(traffic_lights_band_height(true, true), 52.0);
@@ -2238,4 +2251,3 @@ mod theme_sync_tests {
         assert_eq!(viewer_bg_for_open(false, 2), Bg::Grey);
     }
 }
-

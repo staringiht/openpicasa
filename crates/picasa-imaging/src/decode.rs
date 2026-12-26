@@ -6,19 +6,23 @@ use std::path::Path;
 
 /// 只读探测图片像素尺寸（不解全图）。
 ///
-/// 优先用 `into_dimensions()`（只读文件头），失败再退回全解码。
+/// 优先用 `into_dimensions()`（只读文件头）；HEIC/AVIF 从 ISO BMFF 的 `ispe`
+/// 盒读、RAW 用 rawler 的只解码头路径；只有这些容器元数据都拿不到时才退回全解码。
 pub fn probe_dimensions(path: &Path) -> Result<(u32, u32)> {
-    // HEIF / RAW 的文件头 `image` 读不了：先嗅探，命中就全解码拿尺寸
-    // （HEIC 的 heif 元数据盒里其实有 ispe 尺寸，但 rawler/heic 的 API 都以
-    // 「解码即得」为主——首帧 0.5～1 s，宽高回填线程能接受）。
     let mut head = [0u8; 32];
     if let Ok(mut f) = std::fs::File::open(path)
         && std::io::Read::read_exact(&mut f, &mut head).is_ok()
     {
-        match crate::format::sniff(&head) {
+        let sniffed = crate::format::sniff(&head);
+        match sniffed {
+            // HEIF / RAW 的文件头 `image` 读不了。先读廉价容器元数据；
+            // 只有失败时才回落全解码（原先的路径）。
             crate::format::SniffedFormat::Heic
             | crate::format::SniffedFormat::Avif
             | crate::format::SniffedFormat::RawContainer => {
+                if let Some((w, h)) = container_metadata_dimensions(path, sniffed) {
+                    return Ok((w, h));
+                }
                 let img = decode(path)?;
                 return Ok((img.width(), img.height()));
             }
@@ -50,6 +54,100 @@ pub fn probe_dimensions(path: &Path) -> Result<(u32, u32)> {
             Ok((img.width(), img.height()))
         }
     }
+}
+
+/// 容器头里的尺寸快路：HEIC/AVIF 解析 `ispe`，RAW 走 rawler 的 dummy 头解析。
+/// 不解像素；返回 `None` 让调用方决定是否回落全解码。
+pub(crate) fn container_metadata_dimensions(
+    path: &Path,
+    sniffed: crate::format::SniffedFormat,
+) -> Option<(u32, u32)> {
+    match sniffed {
+        crate::format::SniffedFormat::Heic | crate::format::SniffedFormat::Avif => {
+            let bytes = std::fs::read(path).ok()?;
+            heif_dimensions(&bytes)
+        }
+        crate::format::SniffedFormat::RawContainer => raw_dimensions_from_header(path),
+        _ => None,
+    }
+}
+
+/// 解析 ISO BMFF 的 `ispe`（ImageSpatialExtentsProperty）拿主图尺寸。
+///
+/// HEIC / AVIF 的 `meta` 是 FullBox（前 4 字节 version/flags），其下
+/// `iprp` → `ipco` 里会有若干 `ispe`（主图、缩略图、alpha 辅助图）。
+/// 这里取**面积最大**的那个：主图必然不小于缩略图，也不依赖对
+/// `pitm` / `ipma` 的完整实现。找不到就返回 `None`，交给调用方回落。
+fn heif_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    fn scan(data: &[u8], depth: u8) -> Option<(u32, u32)> {
+        if depth > 8 {
+            return None;
+        }
+        let mut best: Option<(u64, u32, u32)> = None;
+        let mut i = 0usize;
+        while i + 8 <= data.len() {
+            let size32 = u32::from_be_bytes(data[i..i + 4].try_into().ok()?);
+            let kind = &data[i + 4..i + 8];
+            let (header, size) = match size32 {
+                0 => (8usize, (data.len() - i) as u64),
+                1 => {
+                    if i + 16 > data.len() {
+                        break;
+                    }
+                    let large = u64::from_be_bytes(data[i + 8..i + 16].try_into().ok()?);
+                    (16usize, large)
+                }
+                n => (8usize, n as u64),
+            };
+            if size < header as u64 {
+                break;
+            }
+            let Ok(size_usize) = usize::try_from(size) else {
+                break;
+            };
+            let Some(end) = i.checked_add(size_usize) else {
+                break;
+            };
+            if end > data.len() || end <= i {
+                break;
+            }
+            let content = &data[i + header..end];
+            let found = match kind {
+                b"ispe" if content.len() >= 12 => {
+                    let w = u32::from_be_bytes(content[4..8].try_into().ok()?);
+                    let h = u32::from_be_bytes(content[8..12].try_into().ok()?);
+                    (w > 0 && h > 0).then_some((w, h))
+                }
+                // `meta` 是 FullBox；`iprp` / `ipco` 是普通容器盒。
+                b"meta" if content.len() > 4 => scan(&content[4..], depth + 1),
+                b"iprp" | b"ipco" => scan(content, depth + 1),
+                _ => None,
+            };
+            if let Some((w, h)) = found {
+                let area = w as u64 * h as u64;
+                if best.is_none_or(|(b, _, _)| area > b) {
+                    best = Some((area, w, h));
+                }
+            }
+            i = end;
+        }
+        best.map(|(_, w, h)| (w, h))
+    }
+    scan(bytes, 0)
+}
+
+/// RAW 容器：让 rawler 走 `raw_image(..., dummy=true)`——只解析头部/带宽高，
+/// 跳过真正读像素与去马赛克。失败时由调用方回落全解码。
+fn raw_dimensions_from_header(path: &Path) -> Option<(u32, u32)> {
+    use rawler::decoders::RawDecodeParams;
+    use rawler::rawsource::RawSource;
+    let source = RawSource::new(path).ok()?;
+    let decoder = rawler::get_decoder(&source).ok()?;
+    let raw = decoder
+        .raw_image(&source, &RawDecodeParams::default(), true)
+        .ok()?;
+    let (w, h) = (raw.width as u32, raw.height as u32);
+    (w > 0 && h > 0).then_some((w, h))
 }
 
 /// 解码为 RGBA8（**不**摆正方向）。
@@ -166,4 +264,33 @@ pub fn decode_oriented_bytes(bytes: &[u8]) -> Result<RgbaImage> {
     let img = decode_bytes(bytes)?;
     let orientation = exif::orientation_from_bytes(bytes).unwrap_or(1);
     Ok(orient::apply_orientation(img, orientation))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn fixture(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
+    }
+
+    #[test]
+    fn heif_ispe_metadata_yields_dimensions_without_full_decode() {
+        let bytes = std::fs::read(fixture("tiny.heic")).unwrap();
+        assert_eq!(heif_dimensions(&bytes), Some((96, 64)));
+        assert_eq!(probe_dimensions(&fixture("tiny.heic")).unwrap(), (96, 64));
+    }
+
+    #[test]
+    fn heif_dimensions_reject_truncated_or_garbage_boxes() {
+        assert_eq!(heif_dimensions(&[]), None);
+        assert_eq!(heif_dimensions(b"not a heif file"), None);
+        // ispe 声明长度超出文件：不能越界，必须返回 None。
+        let mut broken = Vec::new();
+        broken.extend_from_slice(&100u32.to_be_bytes());
+        broken.extend_from_slice(b"meta");
+        broken.extend_from_slice(&[0u8; 8]);
+        assert_eq!(heif_dimensions(&broken), None);
+    }
 }

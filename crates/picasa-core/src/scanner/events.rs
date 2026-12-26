@@ -77,6 +77,19 @@ pub enum CoreEvent {
         /// `None` 的老发送方仍能编译，UI 侧退回本地计算。
         hist: Option<picasa_imaging::Histogram>,
     },
+    /// 查看器「视口级预览」就绪：JPEG 走 DCT 缩放解码后的低清首屏（同样已摆正）。
+    ///
+    /// 与 `FullImageReady` 分开走事件，避免预取缓存把低清预览误当全量大图。
+    ViewerPreviewReady {
+        photo_id: i64,
+        w: u32,
+        h: u32,
+        rgba: Vec<u8>,
+        /// 摆正后、缩放前的原图尺寸（用于 `tex_scale` 如实标注降采样比例）。
+        orig_w: u32,
+        orig_h: u32,
+        hist: Option<picasa_imaging::Histogram>,
+    },
     /// 文件系统有变化（已去抖）
     FsChanged {
         paths: Vec<String>,

@@ -330,6 +330,11 @@ impl OpenPicasaApp {
             if !self.atlas.is_empty() {
                 self.atlas.clear();
             }
+            if let Some(loader) = self.atlas_loader.as_mut()
+                && loader.has_inflight()
+            {
+                loader.clear();
+            }
             return;
         }
         self.atlas.begin_frame();
@@ -347,14 +352,31 @@ impl OpenPicasaApp {
         let rows: Vec<&picasa_core::PhotoRow> =
             self.lib.photos.iter().skip(from).take(window).collect();
         if rows.is_empty() {
+            if let Some(loader) = self.atlas_loader.as_mut() {
+                loader.clear();
+            }
             return;
         }
 
-        // ② 装几张（限量，避免一帧建页 + 上传几十张）
-        if let Ok(n) = self.lib.with_db(|db| {
-            crate::grid::pump_atlas_public(ctx, &mut self.atlas, db, &self.service, &rows)
-        }) && n > 0
-        {
+        // ② 装几张（限量，避免一帧建页 + 上传几十张）。
+        //    有后台装载器时 UI 线程不碰 DB / 解码；只有纯内存库等拿不到
+        //    只读连接的场景才退回旧的同步路径。
+        let n = if let Some(loader) = self.atlas_loader.as_mut() {
+            crate::grid::pump_atlas_async(ctx, &mut self.atlas, loader, &self.service, &rows)
+        } else {
+            self.lib
+                .with_db(|db| {
+                    crate::grid::pump_atlas_public(
+                        ctx,
+                        &mut self.atlas,
+                        db,
+                        &self.service,
+                        &rows,
+                    )
+                })
+                .unwrap_or(0)
+        };
+        if n > 0 {
             tracing::debug!(n, "图集装入一批");
         }
 
@@ -365,6 +387,39 @@ impl OpenPicasaApp {
         let dropped = self.atlas.evict_pages_farther_than(3);
         if dropped > 0 {
             tracing::debug!(dropped, pages = self.atlas.page_count(), "图集整页淘汰");
+        }
+    }
+
+    /// 内存自保护：每 30 帧读一次进程 `phys_footprint`，超过软/硬水位时
+    /// 立即让 `TextureCache` 收缩或清空 CPU 侧 RGBA 缓存（`decoded_rgba` /
+    /// `ready_rgba`）。`MemGuard` 带 30 帧回滞，避免在阈值边上反复清缓存。
+    pub(super) fn tick_memory_pressure(&mut self, ctx: &egui::Context) {
+        // 非正常档时逐帧喂（回滞的数字是「连续帧」；若仍按 30 帧节流，
+        // 恢复要 900 帧≈3 分钟）。压力续帧间隔 200ms，所以恢复约 6s。
+        let due = self.frames == 0
+            || self.frames.is_multiple_of(30)
+            || self.mem_pressure != picasa_core::MemPressure::Normal;
+        if !due {
+            return;
+        }
+        let Some(mb) = picasa_core::current_memory_footprint_mb() else {
+            return;
+        };
+        let next = self.mem_guard.update(mb);
+        if next != self.mem_pressure {
+            let freed = self.cache.apply_memory_pressure(next);
+            tracing::info!(
+                from = ?self.mem_pressure,
+                to = ?next,
+                footprint_mb = mb,
+                freed,
+                "内存压力档位变化"
+            );
+            self.mem_pressure = next;
+        }
+        if next != picasa_core::MemPressure::Normal {
+            // 高压期间续帧，否则空闲后没有新帧，MemGuard 永远凑不够恢复帧数。
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
     }
 
@@ -621,6 +676,22 @@ impl OpenPicasaApp {
                             );
                         }
                     }
+                    picasa_core::thumbs::JobKind::ViewerPreview => {
+                        if let Some(v) = self.viewer.as_mut()
+                            && v.preview_requested_id == Some(photo_id)
+                        {
+                            v.preview_requested_id = None;
+                            // 预览解码失败：保持已有 T0，并且不再自动重试同一张；
+                            // requested_id 兼作「已出过结论」标记，阻止 ensure_loaded 重排。
+                            v.requested_id = Some(photo_id);
+                            v.thumbnail_only = true;
+                            tracing::debug!(
+                                photo_id,
+                                reason = %reason,
+                                "查看器预览不可用，停在已有缩略图"
+                            );
+                        }
+                    }
                     picasa_core::thumbs::JobKind::Thumb => {
                         if reason == picasa_imaging::CLOUD_ONLY_REASON {
                             // 云端占位不是失败：不写进「本帧不再重试」的黑名单，
@@ -632,6 +703,44 @@ impl OpenPicasaApp {
                         }
                     }
                 },
+                CoreEvent::ViewerPreviewReady {
+                    photo_id,
+                    w,
+                    h,
+                    rgba,
+                    orig_w,
+                    orig_h,
+                    hist,
+                } => {
+                    // 只有仍为当前照片等着的预览才收；切页后的迟到结果绝不盖上来。
+                    let waiting = self
+                        .viewer
+                        .as_ref()
+                        .is_some_and(|v| v.preview_requested_id == Some(photo_id));
+                    if !waiting {
+                        continue;
+                    }
+                    let full_already = self
+                        .viewer
+                        .as_ref()
+                        .is_some_and(|v| v.full_loaded_id == Some(photo_id));
+                    if let Some(v) = self.viewer.as_mut() {
+                        v.preview_requested_id = None;
+                    }
+                    if full_already {
+                        continue;
+                    }
+                    self.upload_viewer_texture(
+                        ctx,
+                        photo_id,
+                        w,
+                        h,
+                        rgba,
+                        (orig_w, orig_h),
+                        hist,
+                        false,
+                    );
+                }
                 CoreEvent::FullImageReady {
                     photo_id,
                     w,
@@ -677,7 +786,16 @@ impl OpenPicasaApp {
                         continue;
                     }
                     self.viewer_prefetch_pending.remove(&photo_id);
-                    self.upload_viewer_texture(ctx, photo_id, w, h, rgba, (orig_w, orig_h), hist);
+                    self.upload_viewer_texture(
+                        ctx,
+                        photo_id,
+                        w,
+                        h,
+                        rgba,
+                        (orig_w, orig_h),
+                        hist,
+                        true,
+                    );
                 }
                 // 终态事件（扫描跑完 / 索引被删）必须**立刻落屏**，不等 150 ms 节流：
                 // 这是用户判断"到底索引成没成"的那一眼，晚一帧他就去点别的了。

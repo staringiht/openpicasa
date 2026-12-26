@@ -26,6 +26,9 @@ pub struct ThumbJob {
     pub photo_id: i64,
     pub path: PathBuf,
     pub kind: JobKind,
+    /// 仅 [`JobKind::ViewerPreview`] 使用：视口级预览的目标长边（像素）。
+    /// 其它任务填 0（忽略）。
+    pub target_edge: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +37,8 @@ pub enum JobKind {
     Thumb,
     /// 查看器大图（2048，已按 Orientation 摆正）
     Viewer,
+    /// 查看器视口级预览（JPEG 走 DCT 缩放，目标长边见 `ThumbJob::target_edge`）
+    ViewerPreview,
 }
 
 /// 后台图片服务。
@@ -80,7 +85,7 @@ impl ThumbService {
         let tx = self.tx.clone();
         let inflight = self.inflight.clone();
         let job_kind = job.kind;
-        let target = if job.kind == JobKind::Viewer {
+        let target = if matches!(job.kind, JobKind::Viewer | JobKind::ViewerPreview) {
             &self.viewer_pool
         } else {
             &self.pool
@@ -128,6 +133,7 @@ impl ThumbService {
                         hist: Some(picasa_imaging::histogram(&hist_src)),
                     }
                 }),
+                JobKind::ViewerPreview => decode_viewer_preview(&job),
             };
             match result {
                 Ok(ev) => {
@@ -152,4 +158,31 @@ impl ThumbService {
     pub fn viewer_max_edge() -> u32 {
         THUMB_T1
     }
+}
+
+/// 视口级预览解码：JPEG 走 DCT 缩放（目标长边 `job.target_edge`），
+/// 非 JPEG / JPEG 缩放不支持时回落到全解码再缩——行为与旧 `Viewer` 路径一致，
+/// 只是目标尺寸更小，供首屏快速出图；放大到 ≥100% 时 UI 再请求 `Viewer` 全量解码。
+fn decode_viewer_preview(job: &ThumbJob) -> picasa_imaging::Result<CoreEvent> {
+    let edge = job.target_edge.max(1);
+    let bytes = std::fs::read(&job.path)?;
+    let (img, orig) = match picasa_imaging::decode_jpeg_scaled_with_original(&bytes, edge)? {
+        Some((img, orig)) => (img, orig),
+        None => {
+            let img = picasa_imaging::decode_oriented_bytes(&bytes)?;
+            let orig = (img.width(), img.height());
+            (img, orig)
+        }
+    };
+    let small = picasa_imaging::resize_to_fit(&img, edge);
+    let hist_src = picasa_imaging::resize_to_fit(&small, 512);
+    Ok(CoreEvent::ViewerPreviewReady {
+        photo_id: job.photo_id,
+        w: small.width(),
+        h: small.height(),
+        rgba: small.into_raw(),
+        orig_w: orig.0,
+        orig_h: orig.1,
+        hist: Some(picasa_imaging::histogram(&hist_src)),
+    })
 }

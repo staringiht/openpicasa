@@ -16,6 +16,7 @@
 //! 上限 8，按上一帧时长自适应——连续掉帧就退到 2，连续宽裕就逐步加到 8。
 
 use eframe::egui::{self, Context, TextureHandle, TextureId, TextureOptions};
+use picasa_core::MemPressure;
 use picasa_core::{ThumbJob, ThumbService, thumbs::JobKind};
 use picasa_core::{Db, PhotoRow};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -35,6 +36,8 @@ pub const L2_CAP_BYTES: usize = 48 * 1024 * 1024;
 const READY_RGBA_CAP_BYTES: usize = 64 * 1024 * 1024;
 /// 已解码缩略图的 RAM LRU 缓存上限（64 MB，GPU 120 张淘汰后回滚免 SQLite / JPEG 解码）。
 const DECODED_RGBA_CAP_BYTES: usize = 64 * 1024 * 1024;
+/// 内存压力 `Soft` 时两个 RGBA RAM 池各自的上限（正常 64 MB 的 1/4）。
+const PRESSURE_SOFT_CAP_BYTES: usize = 16 * 1024 * 1024;
 /// 单帧纯 GPU 上传墙钟时间预算（ms）。
 const UPLOAD_BUDGET_MS: f32 = 4.0;
 /// 单帧纯 GPU 上传张数上限（后台已解好 RGBA，纯上传约 0.1–0.2 ms/张）。
@@ -406,6 +409,8 @@ pub struct TextureCache {
     decoded_rgba: HashMap<i64, Arc<egui::ColorImage>>,
     decoded_order: VecDeque<i64>,
     decoded_bytes: usize,
+    /// 内存压力档（`MemGuard` 驱动）：Soft 收缩两个 RGBA 池，Hard 直接清空。
+    pressure: MemPressure,
     /// 已确认 SQLite 中不存在 BLOB 的 photo_id（避免每帧重复查询）。
     missing_in_db: HashSet<i64>,
     /// 本帧视口内尚无纹理、需优先加载的 photo_id。
@@ -453,6 +458,7 @@ impl TextureCache {
             decoded_rgba: HashMap::new(),
             decoded_order: VecDeque::new(),
             decoded_bytes: 0,
+            pressure: MemPressure::Normal,
             missing_in_db: HashSet::new(),
             wanted_this_frame: Vec::new(),
             frame_upload_start: None,
@@ -500,7 +506,7 @@ impl TextureCache {
                         self.ready_order.push_back(id);
                     }
                     self.ready_bytes += bytes;
-                    while self.ready_bytes > READY_RGBA_CAP_BYTES {
+                    while self.ready_bytes > self.ready_cap_bytes() {
                         let Some(front) = self.ready_order.pop_front() else {
                             break;
                         };
@@ -530,7 +536,7 @@ impl TextureCache {
             self.decoded_order.push_back(id);
         }
         self.decoded_bytes += bytes;
-        while self.decoded_bytes > DECODED_RGBA_CAP_BYTES {
+        while self.decoded_bytes > self.decoded_cap_bytes() {
             let Some(front) = self.decoded_order.pop_front() else {
                 break;
             };
@@ -542,9 +548,69 @@ impl TextureCache {
         }
     }
 
+    fn ready_cap_bytes(&self) -> usize {
+        match self.pressure {
+            MemPressure::Normal => READY_RGBA_CAP_BYTES,
+            MemPressure::Soft => PRESSURE_SOFT_CAP_BYTES.min(READY_RGBA_CAP_BYTES),
+            MemPressure::Hard => 0,
+        }
+    }
+
+    fn decoded_cap_bytes(&self) -> usize {
+        match self.pressure {
+            MemPressure::Normal => DECODED_RGBA_CAP_BYTES,
+            MemPressure::Soft => PRESSURE_SOFT_CAP_BYTES.min(DECODED_RGBA_CAP_BYTES),
+            MemPressure::Hard => 0,
+        }
+    }
+
+    /// `MemGuard` 的压力档变化时调用：`Soft` 把两池各收缩到 16 MB，
+    /// `Hard` 立即清空（Arc 的最后一引用释放，CPU 侧像素才真正归还）。
+    ///
+    /// 返回本次释放的字节数（诊断 / 测试用）。之后的 `drain_loaded` 与
+    /// `store_decoded_rgba` 也按同一个 cap 执行，不会在高压下又涨回去。
+    pub fn apply_memory_pressure(&mut self, pressure: MemPressure) -> usize {
+        let before = self.ready_bytes + self.decoded_bytes;
+        self.pressure = pressure;
+        match pressure {
+            MemPressure::Normal => {}
+            MemPressure::Soft => {
+                while self.ready_bytes > self.ready_cap_bytes() {
+                    let Some(front) = self.ready_order.pop_front() else {
+                        break;
+                    };
+                    if let Some(old) = self.ready_rgba.remove(&front) {
+                        self.ready_bytes = self
+                            .ready_bytes
+                            .saturating_sub(old.size[0] * old.size[1] * 4);
+                    }
+                }
+                while self.decoded_bytes > self.decoded_cap_bytes() {
+                    let Some(front) = self.decoded_order.pop_front() else {
+                        break;
+                    };
+                    if let Some(old) = self.decoded_rgba.remove(&front) {
+                        self.decoded_bytes = self
+                            .decoded_bytes
+                            .saturating_sub(old.size[0] * old.size[1] * 4);
+                    }
+                }
+            }
+            MemPressure::Hard => {
+                self.ready_rgba.clear();
+                self.ready_order.clear();
+                self.ready_bytes = 0;
+                self.decoded_rgba.clear();
+                self.decoded_order.clear();
+                self.decoded_bytes = 0;
+            }
+        }
+        before.saturating_sub(self.ready_bytes + self.decoded_bytes)
+    }
+
     /// 帧末调用：把本帧视口内缺失 id（高优）+ 预取 id 提交给后台线程。
     pub fn submit_wanted(&mut self, prefetch_ids: &[i64]) {
-        if self.loader.is_none() {
+        if self.loader.is_none() || self.pressure == MemPressure::Hard {
             self.wanted_this_frame.clear();
             return;
         }
@@ -865,6 +931,7 @@ impl TextureCache {
                         photo_id: row.id,
                         path: row.abs_path(),
                         kind: JobKind::Thumb,
+                        target_edge: 0,
                     });
                 }
                 TexState::Pending
@@ -883,6 +950,7 @@ impl TextureCache {
                 photo_id: row.id,
                 path: row.abs_path(),
                 kind: JobKind::Thumb,
+                target_edge: 0,
             });
         }
         TexState::Pending
@@ -989,6 +1057,7 @@ impl TextureCache {
                     photo_id: row.id,
                     path: row.abs_path(),
                     kind: JobKind::Thumb,
+                    target_edge: 0,
                 });
             }
         }
@@ -1143,5 +1212,50 @@ mod tests {
 
         cache.mark_failed(79);
         assert!(!cache.decoded_rgba.contains_key(&79));
+    }
+
+    #[test]
+    fn memory_pressure_shrinks_and_clears_the_rgba_pools() {
+        let mut cache = TextureCache::with_budget(TextureBudget::from_physical_memory(4096));
+        // 512×512 RGBA = 1 MB each。decoded：40 MB；ready：30 MB。
+        let make_img =
+            || Arc::new(egui::ColorImage::new([512, 512], vec![egui::Color32::GRAY; 512 * 512]));
+        for i in 0..40 {
+            cache.store_decoded_rgba(i, make_img());
+        }
+        for i in 100..130 {
+            let img = make_img();
+            let bytes = img.size[0] * img.size[1] * 4;
+            cache.ready_rgba.insert(i, img);
+            cache.ready_order.push_back(i);
+            cache.ready_bytes += bytes;
+        }
+        assert!(cache.decoded_bytes > PRESSURE_SOFT_CAP_BYTES);
+        assert!(cache.ready_bytes > PRESSURE_SOFT_CAP_BYTES);
+
+        let freed_soft = cache.apply_memory_pressure(MemPressure::Soft);
+        assert_eq!(freed_soft, (40 + 30 - 16 - 16) * 1024 * 1024);
+        assert!(cache.decoded_bytes <= PRESSURE_SOFT_CAP_BYTES);
+        assert!(cache.ready_bytes <= PRESSURE_SOFT_CAP_BYTES);
+        assert!(
+            !cache.decoded_rgba.contains_key(&0) && cache.decoded_rgba.contains_key(&39),
+            "Soft 应丢最旧的、留下最新的"
+        );
+        assert!(
+            !cache.ready_rgba.contains_key(&100) && cache.ready_rgba.contains_key(&129),
+            "Soft 应丢 ready 里最旧的"
+        );
+
+        let freed_hard = cache.apply_memory_pressure(MemPressure::Hard);
+        assert!(freed_hard > 0);
+        assert!(cache.decoded_rgba.is_empty() && cache.ready_rgba.is_empty());
+        assert_eq!((cache.decoded_bytes, cache.ready_bytes), (0, 0));
+
+        // Hard 下新解好的像素也不驻留；恢复正常档后才重新收。
+        cache.store_decoded_rgba(999, make_img());
+        assert!(cache.decoded_rgba.is_empty(), "Hard 时 cap=0，新结果不能又攒起来");
+        cache.apply_memory_pressure(MemPressure::Normal);
+        cache.store_decoded_rgba(999, make_img());
+        assert!(cache.decoded_rgba.contains_key(&999));
     }
 }

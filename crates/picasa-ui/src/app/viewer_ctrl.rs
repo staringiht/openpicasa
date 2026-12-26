@@ -378,12 +378,31 @@ impl OpenPicasaApp {
             let (id, w, h, rgba, orig) = self.viewer_prefetch.remove(pos);
             self.viewer_prefetch_pending.remove(&id);
             // 预取缓存只存像素；直方图退回本地算（纹理已 ≤2560，512 预览只需 1–2 ms）。
-            self.upload_viewer_texture(ctx, id, w, h, rgba, orig, None);
+            self.upload_viewer_texture(ctx, id, w, h, rgba, orig, None, true);
         } else {
             let exif = self.exif_for(row.id);
             let direct = self.lib.direct_root.is_some();
+            let preview_edge = self
+                .viewer
+                .as_ref()
+                .map(|v| {
+                    viewer::preview_edge_for_viewer(
+                        ctx.input(|i| i.viewport_rect()),
+                        v,
+                        self.lib.photos.len(),
+                        &self.theme,
+                    )
+                })
+                .unwrap_or(0);
             if let Some(v) = self.viewer.as_mut() {
-                viewer::ensure_loaded(v, &row, &self.service, exif.as_ref(), direct);
+                viewer::ensure_loaded(
+                    v,
+                    &row,
+                    &self.service,
+                    exif.as_ref(),
+                    direct,
+                    preview_edge,
+                );
             }
         }
         // M7-PERF-05：预取左右各 3 张（原来各 1 张）。按 2560 解码后单张
@@ -410,6 +429,7 @@ impl OpenPicasaApp {
                 photo_id: p.id,
                 path: p.abs_path(),
                 kind: picasa_core::thumbs::JobKind::Viewer,
+                target_edge: 0,
             });
         }
     }
@@ -517,6 +537,7 @@ impl OpenPicasaApp {
         rgba: Vec<u8>,
         orig: (u32, u32),
         hist: Option<picasa_imaging::Histogram>,
+        full_quality: bool,
     ) {
         // 换图先清掉上一张的动画（旧帧绝不能画到新图上）。
         if let Some(v) = self.viewer.as_mut() {
@@ -563,6 +584,9 @@ impl OpenPicasaApp {
                 }
             });
             v.loaded_id = Some(photo_id);
+            if full_quality {
+                v.full_loaded_id = Some(photo_id);
+            }
             v.thumbnail_only = false;
             if !v.user_zoomed {
                 v.fit_pending = true;
@@ -735,7 +759,9 @@ impl OpenPicasaApp {
         if let Some(row) = self.lib.photos.get(index) {
             let exif = self.exif_for(row.id);
             let direct = self.lib.direct_root.is_some();
-            viewer::ensure_loaded(&mut v, row, &self.service, exif.as_ref(), direct);
+            // 视口尺寸未知（这里拿不到 Ui）；先做元数据与状态初始化，
+            // 下一帧 draw_viewer 会用真实主图窗格算出 preview_edge 再排预览。
+            viewer::ensure_loaded(&mut v, row, &self.service, exif.as_ref(), direct, 0);
             // 打开时也顺手预取邻居，第一次按方向键就不用等。
             for off in [1isize, -1isize] {
                 let n = index as isize + off;
@@ -756,6 +782,7 @@ impl OpenPicasaApp {
                         photo_id: p.id,
                         path: p.abs_path(),
                         kind: picasa_core::thumbs::JobKind::Viewer,
+                        target_edge: 0,
                     });
                 }
             }
@@ -966,6 +993,18 @@ impl OpenPicasaApp {
             .map(|r| (r.id, self.exif_for(r.id)))
             .unwrap_or((0, None));
         let viewer_direct = self.lib.direct_root.is_some();
+        let preview_edge = self
+            .viewer
+            .as_ref()
+            .map(|v| {
+                viewer::preview_edge_for_viewer(
+                    ui.max_rect(),
+                    v,
+                    self.lib.photos.len(),
+                    &theme,
+                )
+            })
+            .unwrap_or(0);
         if let Some(v) = self.viewer.as_mut() {
             if v.compare && v.compare_available(self.lib.photos.len())
                 && let Some(next) = self.lib.photos.get(v.index + 1)
@@ -974,7 +1013,14 @@ impl OpenPicasaApp {
                 v.compare_exif = summary;
             }
             if let Some(row) = self.lib.photos.get(v.index) {
-                viewer::ensure_loaded(v, row, &self.service, viewer_exif.as_ref(), viewer_direct);
+                viewer::ensure_loaded(
+                    v,
+                    row,
+                    &self.service,
+                    viewer_exif.as_ref(),
+                    viewer_direct,
+                    preview_edge,
+                );
                 // 并排比较（M4 #11 / M5-VW-10）：只在**真的存在下一张**时排队右侧图。
                 // 序列末尾按 C 不画假比较图（viewer::layout 的窗格由同一判定决定）。
                 if v.compare_active(self.lib.photos.len())
@@ -987,20 +1033,31 @@ impl OpenPicasaApp {
                         photo_id: next.id,
                         path: next.abs_path(),
                         kind: JobKind::Viewer,
+                        target_edge: 0,
                     });
                 }
-                // 逐级加载第一级：大图还没到、也还没预览 → 借栅格缓存里的 T0 缩略图顶上。
-                // T0 是 512，解码 + 上传只要几毫秒，比起等 2560 大图（24MP 要 200~400ms）
-                // 能立刻给用户画面。拿不到就维持「正在解码…」，不阻塞。
-                if v.tex.is_none() && v.preview.is_none() {
-                    let db_arc = self.lib.db.clone();
-                    let db = db_arc.lock().expect("db 锁");
-                    let ready_size =
-                        match self.cache.get(ui.ctx(), &db, &self.service, row) {
+                // 逐级加载第一级：只要当前照片的高清纹理还没上屏（包括翻页后
+                // `tex` 仍留着上一张旧纹理的情况），就先把栅格 T0 借来顶上。
+                // 有后台 loader 时 UI 线程不再去锁 Db；T0 解好后下一帧自然就位。
+                if v.loaded_id != Some(row.id) && v.preview.is_none() {
+                    let ready_size = if self.cache.has_loader() {
+                        match self
+                            .cache
+                            .get_opt_db(ui.ctx(), None, &self.service, row)
+                        {
+                            TexState::Ready(_, s) => Some(s),
+                            _ => None,
+                        }
+                    } else {
+                        let db_arc = self.lib.db.clone();
+                        let db = db_arc.lock().expect("db 锁");
+                        let s = match self.cache.get(ui.ctx(), &db, &self.service, row) {
                             TexState::Ready(_, s) => Some(s),
                             _ => None,
                         };
-                    drop(db);
+                        drop(db);
+                        s
+                    };
                     if let Some(s) = ready_size
                         && let Some(tex) = self.cache.texture_handle(row.id)
                     {

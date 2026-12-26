@@ -41,6 +41,10 @@ use super::OpenPicasaApp;
 
 const SIDEBAR_W: f32 = 276.0;
 pub(super) const TOOLBAR_H: f32 = 82.0;
+/// 图库第一行（品牌 / 面包屑 / 搜索）的标题带高度。
+/// 双行工具栏总高是 82，但红绿灯只属于第一行：不能用 41 作中线，否则会压住
+/// 侧栏「添加文件夹」按钮（顶部 y=45）。第一行垂直中心在 y=21。
+pub(super) const TITLEBAR_BAND_H: f32 = 42.0;
 const STATUS_H: f32 = 28.0;
 const INSPECTOR_W: f32 = 300.0;
 const FILTER_H: f32 = 38.0;
@@ -68,6 +72,12 @@ const WINDOW_CONTROLS_CLEARANCE: f32 = if cfg!(target_os = "macos") { 80.0 } els
 /// （红绿灯覆在侧栏顶部留白上）；侧栏隐藏时顶栏铺满全窗，必须再让开原生交通灯。
 fn toolbar_left_pad(sidebar_visible: bool) -> f32 {
     14.0 + if sidebar_visible { 0.0 } else { WINDOW_CONTROLS_CLEARANCE }
+}
+
+/// 侧栏品牌位左缘。macOS 下原生红绿灯占位与顶栏、查看器左簇同源：
+/// 让品牌从红绿灯右侧开始，而不是把应用图标压在红绿灯下面。
+pub(super) fn sidebar_brand_left(sidebar_left: f32) -> f32 {
+    sidebar_left + 13.0 + if cfg!(target_os = "macos") { WINDOW_CONTROLS_CLEARANCE } else { 0.0 }
 }
 
 /// 侧栏折叠后，顶栏左侧「显示侧边栏」按钮的矩形（28×28，垂直居中）。
@@ -325,6 +335,25 @@ mod m8_library_fix_tests {
         }
     }
 
+    /// 用户截图（0.8.2）：红绿灯按整条 82px 顶栏居中后，压到了侧栏 Logo 与
+    /// 「添加文件夹」按钮上。图库只按第一行（y=21）摆放红绿灯；侧栏品牌位在
+    /// macOS 下从红绿灯右侧开始，CTA 则完整位于红绿灯下方。
+    #[test]
+    fn sidebar_brand_and_traffic_lights_share_the_title_row_without_overlap() {
+        let brand_left = sidebar_brand_left(0.0);
+        let expected_shift = if cfg!(target_os = "macos") { WINDOW_CONTROLS_CLEARANCE } else { 0.0 };
+        assert_eq!(brand_left, 13.0 + expected_shift);
+        if cfg!(target_os = "macos") {
+            // 红绿灯约占 x=14..74，品牌图标从 x>=93 起。
+            assert!(brand_left >= 93.0, "侧栏品牌左缘 {brand_left} 仍压到红绿灯");
+            // 红绿灯在标题带内垂直居中（12px 高），下缘约 y=27；CTA 顶在 y=45。
+            let traffic_bottom = super::TITLEBAR_BAND_H / 2.0 + 6.0;
+            assert!(traffic_bottom < 45.0, "红绿灯下缘 {traffic_bottom} 压到 CTA（y=45）");
+        } else {
+            assert_eq!(brand_left, 13.0, "非 macOS 没有内嵌红绿灯，不应额外右移品牌");
+        }
+    }
+
     /// 0.8 原型：侧栏开关固定在顶栏第二行左端，图标按钮；不再画在侧栏里。
     fn hig_prod_src() -> &'static str {
         static CACHE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -559,4 +588,3 @@ mod m8_library_fix_tests {
         assert_eq!(&up[4..], &[10, 11, 12, 13, 14, 15, 16, 17]);
     }
 }
-

@@ -2276,6 +2276,50 @@ pub fn pump_atlas_public(
     pump_atlas_from_db(ctx, atlas, db, service, rows)
 }
 
+/// 鸟瞰图集异步路径：UI 线程只做两件事——
+/// ① 把「当前视口窗里还没进图集」的 id 交给 [`crate::atlas_loader::AtlasLoader`]；
+/// ② 把 worker 已降采样好的 32² 切片按每帧上传预算 `atlas.insert` 进图集。
+///
+/// SQLite 读取与 JPEG 解码都不再由 UI 线程承担；`thumb_state == 0` 的照片仍照旧
+/// 请求 `ThumbService` 生成 T0，等 BLOB 落库后下一帧自然进入候选集。
+pub fn pump_atlas_async(
+    ctx: &egui::Context,
+    atlas: &mut crate::atlas::ThumbAtlas,
+    loader: &mut crate::atlas_loader::AtlasLoader,
+    service: &ThumbService,
+    rows: &[&PhotoRow],
+) -> usize {
+    let mut ids = Vec::new();
+    for row in rows {
+        if atlas.contains(row.id) {
+            continue;
+        }
+        if row.thumb_state == 0 {
+            service.request(ThumbJob {
+                photo_id: row.id,
+                path: row.abs_path(),
+                kind: JobKind::Thumb,
+                target_edge: 0,
+            });
+            continue;
+        }
+        if row.thumb_state != 1 && row.thumb_state != ThumbState::CloudOnly as i64 {
+            continue;
+        }
+        ids.push(row.id);
+    }
+
+    loader.set_wanted(&ids);
+    let ready = loader.take_ready(ATLAS_UPLOADS_PER_FRAME);
+    let mut done = 0;
+    for (id, rgba) in ready {
+        if atlas.insert(ctx, id, &rgba).is_some() {
+            done += 1;
+        }
+    }
+    done
+}
+
 fn pump_atlas_from_db(
     ctx: &egui::Context,
     atlas: &mut crate::atlas::ThumbAtlas,
@@ -2299,6 +2343,7 @@ fn pump_atlas_from_db(
                 photo_id: row.id,
                 path: row.abs_path(),
                 kind: JobKind::Thumb,
+                target_edge: 0,
             });
             continue;
         }

@@ -492,7 +492,10 @@ pub(super) fn sidebar(
         let painter = ui.painter().clone();
         let y0 = full.top();
         let header_cy = y0 + 13.0 + 11.0;
-        let brand_rect = Rect::from_min_size(pos2(top_left, y0 + 13.0), vec2(160.0, 22.0));
+        // macOS 下把品牌放在原生红绿灯右侧（与顶栏面包屑同一安全边界）；
+        // 只有品牌行右移，CTA / 页签仍从 top_left 起。
+        let brand_left = sidebar_brand_left(full.left());
+        let brand_rect = Rect::from_min_size(pos2(brand_left, y0 + 13.0), vec2(160.0, 22.0));
         let brand_resp = ui.interact(brand_rect, egui::Id::new("p8-sb-brand"), Sense::click());
         if brand_resp.hovered() {
             ctx.set_cursor_icon(CursorIcon::PointingHand);
@@ -505,13 +508,13 @@ pub(super) fn sidebar(
         );
         painter.image(
             logo.id(),
-            Rect::from_min_size(pos2(top_left, header_cy - 15.0), vec2(30.0, 30.0)),
+            Rect::from_min_size(pos2(brand_left, header_cy - 15.0), vec2(30.0, 30.0)),
             Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
             Color32::WHITE,
         );
         let word_f = crate::theme::serif(16.5);
         painter.text(
-            pos2(top_left + 38.0, header_cy),
+            pos2(brand_left + 38.0, header_cy),
             Align2::LEFT_CENTER,
             "OpenPicasa",
             word_f,
@@ -1625,4 +1628,3 @@ pub(super) fn p8_view_seg(
     }
     clicked
 }
-

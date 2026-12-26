@@ -17,6 +17,19 @@
 use crate::{Db, DimsStats, PhotoRow, Result};
 use rusqlite::params;
 
+/// 一条待写回的宽高结果（[`Db::set_photo_dims_batch`] 的入参）。
+///
+/// `ok = false` 只把 `dims_status` 置 2（读取失败），不清空已有宽高——
+/// 与单张的 [`Db::set_photo_dims`] 保持同一语义。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PhotoDimsUpdate {
+    pub photo_id: i64,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub orientation: Option<i64>,
+    pub ok: bool,
+}
+
 impl Db {
     pub fn dims_stats(&self) -> Result<DimsStats> {
         let mut st = self.conn.prepare(
@@ -81,23 +94,56 @@ impl Db {
         orientation: Option<i64>,
         ok: bool,
     ) -> Result<()> {
-        if ok {
-            self.conn.execute(
+        self.set_photo_dims_batch(&[PhotoDimsUpdate {
+            photo_id,
+            width,
+            height,
+            orientation,
+            ok,
+        }])
+        .map(|_| ())
+    }
+
+    /// 批量写回宽高 / 方向（**单事务**）。
+    ///
+    /// 宽高回填一次会探测几十张：旧路径每张一次 `Mutex<Db>` 加锁 + 一次独立
+    /// `UPDATE` 提交，WAL 下会反复把 fsync/写锁与前台查询、索引线程撞在一起。
+    /// 这里与 `set_photo_exif_batch` 一样是一次 `BEGIN … COMMIT`，并复用
+    /// 两条 prepared statement（成功 / 终态失败）。
+    ///
+    /// 返回实际被 `UPDATE` 命中的行数（照片不存在时为 0）。
+    pub fn set_photo_dims_batch(&self, items: &[PhotoDimsUpdate]) -> Result<usize> {
+        if items.is_empty() {
+            return Ok(0);
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        let mut n = 0;
+        {
+            let mut ok_st = tx.prepare_cached(
                 "UPDATE photos SET
                      width = ?2,
                      height = ?3,
                      orientation = COALESCE(?4, orientation, 1),
                      dims_status = 1
                  WHERE id = ?1",
-                params![photo_id, width, height, orientation],
             )?;
-        } else {
-            self.conn.execute(
-                "UPDATE photos SET dims_status = 2 WHERE id = ?1",
-                params![photo_id],
-            )?;
+            let mut fail_st =
+                tx.prepare_cached("UPDATE photos SET dims_status = 2 WHERE id = ?1")?;
+            for item in items {
+                n += if item.ok {
+                    ok_st.execute(params![
+                        item.photo_id,
+                        item.width,
+                        item.height,
+                        item.orientation
+                    ])?
+                } else {
+                    fail_st.execute(params![item.photo_id])?
+                };
+            }
         }
-        Ok(())
+        tx.commit()?;
+        Ok(n)
     }
 
     /// 读生成列（诊断页与 M3 瀑布流的口径校验用）。

@@ -55,15 +55,18 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use picasa_db::{Db, PhotoRow, TaskKind, TaskStatus};
+use picasa_db::{Db, PhotoDimsUpdate, PhotoRow, TaskKind, TaskStatus};
 
 use crate::index::IndexBoard;
 
-/// 一批处理多少张就让出一次。16 是「读 16 个文件头 ≈ 几毫秒」与
-/// 「插队请求最多等这么久」的折中——批太大，用户滚到的那张要排在 60 张后面。
-const CHUNK: usize = 16;
+/// 一批最多探测多少张再一次性事务写回。64 张的 `UPDATE` 在同一个事务里只持锁
+/// 几毫秒；探测本身不持数据库锁，插队请求仍可在任意两张之间打断批量。
+const CHUNK: usize = 64;
+/// 即使没攒够 `CHUNK` 张，探测超过这个时长也先把已有结果落库——
+/// 外置盘慢读时不能因为「批一直不满」就让已探测到的宽高迟迟不进库。
+const FLUSH_AFTER: Duration = Duration::from_millis(150);
 /// 批之间歇一下：连续读文件头会让外置盘的排队深度上去，索引线程的 `stat` 跟着变慢。
 const CHUNK_PAUSE: Duration = Duration::from_millis(150);
 /// 索引在跑时的让路轮询间隔。
@@ -124,13 +127,13 @@ impl UrgentQueue {
     }
 }
 
-/// 一张照片的处理结局。
+/// 一张照片的探测结局（**尚未写库**）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Outcome {
-    /// 写入了宽高
-    Done,
-    /// 读得到文件但拿不到宽高 → `dims_status = 2`
-    Failed,
+enum ProbeOutcome {
+    /// 探测成功，待写入宽高
+    Done(PhotoDimsUpdate),
+    /// 读得到文件但拿不到宽高 → `dims_status = 2`，待写入失败状态
+    Failed(PhotoDimsUpdate),
     /// 盘不在 / 暂时打不开 → 不动状态，等下次
     Deferred,
     /// 本会话已经出过结论，跳过
@@ -160,19 +163,20 @@ impl Inner {
         self.db.lock().ok()
     }
 
-    /// 处理一张。所有状态位的变化都收口在这里。
-    fn process(&self, row: &PhotoRow) -> Outcome {
+    /// 探测一张照片的宽高。**不持数据库锁**，不写库——结果交给
+    /// [`Inner::apply_writes`] 批量落库，避免每张一次 `Mutex<Db>` + 独立事务。
+    fn probe(&self, row: &PhotoRow) -> ProbeOutcome {
         // `attempted` 只在两次极短的临界区里拿，**不跨文件 I/O**：
         // 持锁读文件是那种平时看不出来、出问题（盘卡住）就整个服务僵住的写法。
         if self.is_settled(row.id) {
-            return Outcome::Skipped;
+            return ProbeOutcome::Skipped;
         }
 
         // 目录都不在（盘被拔了 / 没挂载）：**连锁都不用加**，直接推迟。
         // 这一条挡在 `probe_dims` 之前，是为了让「盘不在」这种情况不产生 61 次失败的 open。
         if !Path::new(&row.folder_path).is_dir() {
             self.deferred.fetch_add(1, Ordering::Relaxed);
-            return Outcome::Deferred;
+            return ProbeOutcome::Deferred;
         }
 
         let path = row.abs_path();
@@ -181,50 +185,66 @@ impl Inner {
         // 推迟，不写任何终态——等云客户端把文件拉下来，下一轮自然会读到宽高。
         if !picasa_imaging::has_local_content(&path) {
             self.deferred.fetch_add(1, Ordering::Relaxed);
-            return Outcome::Deferred;
+            return ProbeOutcome::Deferred;
         }
         match picasa_imaging::probe_dims(&path) {
-            Ok(d) => {
-                let written = self.lock_db().map(|db| {
-                    db.set_photo_dims(
-                        row.id,
-                        Some(d.width as i64),
-                        Some(d.height as i64),
-                        Some(d.orientation as i64),
-                        true,
-                    )
-                });
-                match written {
-                    Some(Ok(())) => {
-                        self.remember(row.id);
-                        self.done.fetch_add(1, Ordering::Relaxed);
-                        tracing::trace!(photo_id = row.id, w = d.width, h = d.height, "宽高已回填");
-                        Outcome::Done
-                    }
-                    Some(Err(e)) => {
-                        tracing::warn!(photo_id = row.id, error = %e, "宽高写库失败");
-                        Outcome::Deferred
-                    }
-                    None => Outcome::Deferred,
-                }
-            }
+            Ok(d) => ProbeOutcome::Done(PhotoDimsUpdate {
+                photo_id: row.id,
+                width: Some(d.width as i64),
+                height: Some(d.height as i64),
+                orientation: Some(d.orientation as i64),
+                ok: true,
+            }),
             Err(e) if e.is_retryable() => {
                 // 与「目录不在」同一类：不写状态位，等盘回来。
                 self.deferred.fetch_add(1, Ordering::Relaxed);
                 tracing::debug!(photo_id = row.id, error = %e, "宽高暂时读不到，下次再试");
-                Outcome::Deferred
+                ProbeOutcome::Deferred
             }
             Err(e) => {
-                if let Some(db) = self.lock_db() {
-                    let _ = db.set_photo_dims(row.id, None, None, None, false);
-                } else {
-                    return Outcome::Deferred;
-                }
-                self.remember(row.id);
-                self.failed.fetch_add(1, Ordering::Relaxed);
                 tracing::debug!(photo_id = row.id, path = %path.display(), error = %e, "宽高读取失败（终态）");
-                Outcome::Failed
+                ProbeOutcome::Failed(PhotoDimsUpdate {
+                    photo_id: row.id,
+                    width: None,
+                    height: None,
+                    orientation: None,
+                    ok: false,
+                })
             }
+        }
+    }
+
+    /// 把这一批探测结果**单事务**写回，并在成功后更新内存计数与 `attempted`。
+    ///
+    /// 返回成功落库的条数（0 表示这一批没有推进：可能是全都推迟、跳过，或写库失败）。
+    fn apply_writes(&self, items: &[PhotoDimsUpdate]) -> usize {
+        if items.is_empty() {
+            return 0;
+        }
+        let res = self.lock_db().map(|db| db.set_photo_dims_batch(items));
+        match res {
+            Some(Ok(_)) => {
+                for item in items {
+                    self.remember(item.photo_id);
+                    if item.ok {
+                        self.done.fetch_add(1, Ordering::Relaxed);
+                        tracing::trace!(
+                            photo_id = item.photo_id,
+                            w = item.width,
+                            h = item.height,
+                            "宽高已回填"
+                        );
+                    } else {
+                        self.failed.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+                items.len()
+            }
+            Some(Err(e)) => {
+                tracing::warn!(count = items.len(), error = %e, "宽高批量写库失败");
+                0
+            }
+            None => 0,
         }
     }
 
@@ -284,7 +304,10 @@ impl Inner {
         let (status, outcome) = if failed == 0 {
             (TaskStatus::Completed, picasa_db::TaskOutcome::Success)
         } else {
-            (TaskStatus::PartialFailed, picasa_db::TaskOutcome::PartialFailed)
+            (
+                TaskStatus::PartialFailed,
+                picasa_db::TaskOutcome::PartialFailed,
+            )
         };
         if let Some(db) = self.lock_db() {
             let _ = db.finish_task(
@@ -420,8 +443,11 @@ fn worker_loop(rx: Receiver<Vec<i64>>, inner: Arc<Inner>) {
                 .and_then(|db| db.photos_by_ids(&[id]).ok())
                 .and_then(|mut v| v.pop())
             {
-                let outcome = inner.process(&row);
-                if outcome == Outcome::Done || outcome == Outcome::Failed {
+                // 可见优先路径仍是一张一写：单条 `UPDATE` 的事务也是即时提交，
+                // 不等后台批攒满，下一帧就能按新宽高布局。
+                if let ProbeOutcome::Done(item) | ProbeOutcome::Failed(item) = inner.probe(&row)
+                    && inner.apply_writes(&[item]) > 0
+                {
                     inner.ensure_task();
                 }
             }
@@ -473,8 +499,9 @@ fn worker_loop(rx: Receiver<Vec<i64>>, inner: Arc<Inner>) {
             continue;
         }
 
-        let mut progressed = 0usize;
         let mut deferred = 0usize;
+        let mut writes: Vec<PhotoDimsUpdate> = Vec::with_capacity(rows.len());
+        let batch_started = Instant::now();
         for row in &rows {
             if inner.shutdown.load(Ordering::Relaxed) {
                 break;
@@ -486,14 +513,20 @@ fn worker_loop(rx: Receiver<Vec<i64>>, inner: Arc<Inner>) {
             if !urgent.is_empty() {
                 break;
             }
-            match inner.process(row) {
-                Outcome::Done | Outcome::Failed => {
-                    progressed += 1;
-                    inner.ensure_task();
-                }
-                Outcome::Deferred => deferred += 1,
-                Outcome::Skipped => {}
+            match inner.probe(row) {
+                ProbeOutcome::Done(item) | ProbeOutcome::Failed(item) => writes.push(item),
+                ProbeOutcome::Deferred => deferred += 1,
+                ProbeOutcome::Skipped => {}
             }
+            if writes.len() >= CHUNK
+                || (!writes.is_empty() && batch_started.elapsed() >= FLUSH_AFTER)
+            {
+                break;
+            }
+        }
+        let progressed = inner.apply_writes(&writes);
+        if progressed > 0 {
+            inner.ensure_task();
         }
 
         if progressed == 0 {
