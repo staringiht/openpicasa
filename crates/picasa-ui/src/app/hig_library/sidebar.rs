@@ -482,7 +482,7 @@ pub(super) fn sidebar(
         33.0
     };
     let dock_h = 6.0 + tray_card_h + 7.0 + 20.0 + 10.0;
-    let scroll_top = full.top() + 127.0;
+    let (brand_top, cta_y, seg_y, scroll_top) = sidebar_header_layout(full.top());
     let scroll_bottom = full.bottom() - dock_h;
     let top_w = (full.width() - 26.0).max(40.0);
     let top_left = full.left() + 13.0;
@@ -490,12 +490,10 @@ pub(super) fn sidebar(
     // ================= 顶部（brand + CTA + 三页签） =================
     {
         let painter = ui.painter().clone();
-        let y0 = full.top();
-        let header_cy = y0 + 13.0 + 11.0;
-        // macOS 下把品牌放在原生红绿灯右侧（与顶栏面包屑同一安全边界）；
-        // 只有品牌行右移，CTA / 页签仍从 top_left 起。
+        let header_cy = brand_top + 15.0;
+        // macOS 下品牌另起一排放在原生红绿灯下方；CTA / 页签顺延，仍从 top_left 起。
         let brand_left = sidebar_brand_left(full.left());
-        let brand_rect = Rect::from_min_size(pos2(brand_left, y0 + 13.0), vec2(160.0, 22.0));
+        let brand_rect = Rect::from_min_size(pos2(brand_left, brand_top), vec2(160.0, 30.0));
         let brand_resp = ui.interact(brand_rect, egui::Id::new("p8-sb-brand"), Sense::click());
         if brand_resp.hovered() {
             ctx.set_cursor_icon(CursorIcon::PointingHand);
@@ -508,7 +506,7 @@ pub(super) fn sidebar(
         );
         painter.image(
             logo.id(),
-            Rect::from_min_size(pos2(brand_left, header_cy - 15.0), vec2(30.0, 30.0)),
+            Rect::from_min_size(pos2(brand_left, brand_top), vec2(30.0, 30.0)),
             Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
             Color32::WHITE,
         );
@@ -524,7 +522,6 @@ pub(super) fn sidebar(
             acts.push(SidebarAction::ShowView(View::All));
         }
 
-        let cta_y = y0 + 13.0 + 22.0 + 10.0;
         let cta_rect = Rect::from_min_size(pos2(top_left, cta_y), vec2(top_w, 34.0));
         let cta_resp = ui.interact(cta_rect, egui::Id::new("p8-sb-add"), Sense::click());
         let cta_hover = cta_resp.hovered();
@@ -567,7 +564,6 @@ pub(super) fn sidebar(
             acts.push(SidebarAction::NewFolder);
         }
 
-        let seg_y = cta_y + 34.0 + 10.0;
         let seg_rect = Rect::from_min_size(pos2(top_left, seg_y), vec2(top_w, 29.0));
         painter.rect_filled(seg_rect, 9.0, pal.p_track());
         let labels = ["全部", "文件夹", "整理"];

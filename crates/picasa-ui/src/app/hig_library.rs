@@ -74,10 +74,25 @@ fn toolbar_left_pad(sidebar_visible: bool) -> f32 {
     14.0 + if sidebar_visible { 0.0 } else { WINDOW_CONTROLS_CLEARANCE }
 }
 
-/// 侧栏品牌位左缘。macOS 下原生红绿灯占位与顶栏、查看器左簇同源：
-/// 让品牌从红绿灯右侧开始，而不是把应用图标压在红绿灯下面。
+/// 侧栏品牌位左缘。品牌另起一排位于红绿灯下方，与 CTA / 页签同一左对齐线。
 pub(super) fn sidebar_brand_left(sidebar_left: f32) -> f32 {
-    sidebar_left + 13.0 + if cfg!(target_os = "macos") { WINDOW_CONTROLS_CLEARANCE } else { 0.0 }
+    sidebar_left + 13.0
+}
+
+/// 侧栏顶部四段布局：`(品牌行 top, CTA top, 三页签 top, 可滚动区 top)`。
+/// macOS 下原生红绿灯占第一行标题带（0..42），Logo 与「OpenPicasa」文字
+/// 另起一排放在红绿灯下方；其他平台没有内嵌红绿灯，沿用原位置。
+pub(super) fn sidebar_header_layout(sidebar_top: f32) -> (f32, f32, f32, f32) {
+    let brand_top = sidebar_top
+        + if cfg!(target_os = "macos") {
+            TITLEBAR_BAND_H + 2.0
+        } else {
+            9.0
+        };
+    let cta_y = brand_top + 30.0 + 6.0;
+    let seg_y = cta_y + 34.0 + 10.0;
+    let scroll_top = seg_y + 29.0 + 9.0;
+    (brand_top, cta_y, seg_y, scroll_top)
 }
 
 /// 侧栏折叠后，顶栏左侧「显示侧边栏」按钮的矩形（28×28，垂直居中）。
@@ -335,23 +350,28 @@ mod m8_library_fix_tests {
         }
     }
 
-    /// 用户截图（0.8.2）：红绿灯按整条 82px 顶栏居中后，压到了侧栏 Logo 与
-    /// 「添加文件夹」按钮上。图库只按第一行（y=21）摆放红绿灯；侧栏品牌位在
-    /// macOS 下从红绿灯右侧开始，CTA 则完整位于红绿灯下方。
+    /// 用户要求：macOS 下把 Logo 与「OpenPicasa」文字放到三个红绿灯按钮下方
+    /// 另起一排，不与之同行。品牌与 CTA / 页签保持左对齐。
     #[test]
-    fn sidebar_brand_and_traffic_lights_share_the_title_row_without_overlap() {
+    fn sidebar_brand_is_below_macos_traffic_lights() {
         let brand_left = sidebar_brand_left(0.0);
-        let expected_shift = if cfg!(target_os = "macos") { WINDOW_CONTROLS_CLEARANCE } else { 0.0 };
-        assert_eq!(brand_left, 13.0 + expected_shift);
+        assert_eq!(brand_left, 13.0, "侧栏品牌应与 CTA / 页签左对齐");
+        let (brand_top, cta_y, seg_y, scroll_top) = sidebar_header_layout(0.0);
         if cfg!(target_os = "macos") {
-            // 红绿灯约占 x=14..74，品牌图标从 x>=93 起。
-            assert!(brand_left >= 93.0, "侧栏品牌左缘 {brand_left} 仍压到红绿灯");
-            // 红绿灯在标题带内垂直居中（12px 高），下缘约 y=27；CTA 顶在 y=45。
+            // 红绿灯在第一行标题带内垂直居中（12px 高），下缘约 y=27；
+            // 品牌行另起一排，顶缘必须在红绿灯下方且互不重叠。
             let traffic_bottom = super::TITLEBAR_BAND_H / 2.0 + 6.0;
-            assert!(traffic_bottom < 45.0, "红绿灯下缘 {traffic_bottom} 压到 CTA（y=45）");
+            assert!(
+                brand_top > traffic_bottom,
+                "品牌行顶缘 {brand_top} 仍与红绿灯下缘 {traffic_bottom} 重叠"
+            );
+            assert!(brand_top >= super::TITLEBAR_BAND_H);
         } else {
-            assert_eq!(brand_left, 13.0, "非 macOS 没有内嵌红绿灯，不应额外右移品牌");
+            assert_eq!(brand_top, 9.0, "非 macOS 没有内嵌红绿灯，不应额外下移品牌");
         }
+        assert_eq!(cta_y, brand_top + 36.0);
+        assert_eq!(seg_y, cta_y + 44.0);
+        assert!(scroll_top > seg_y + 29.0, "可滚动区不应与三页签重叠");
     }
 
     /// 0.8 原型：侧栏开关固定在顶栏第二行左端，图标按钮；不再画在侧栏里。

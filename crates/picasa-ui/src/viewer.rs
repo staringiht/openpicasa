@@ -120,16 +120,30 @@ impl Bg {
     }
 
     /// 查看器整屏底色（原型 `.viewer-overlay` / `.bg-black` / `.bg-light`）。
-    /// 亮/暗系统主题不改变 Lightbox 的底色档位，档位由背景开关单独决定。
-    fn color(self, _theme: &Theme) -> Color32 {
+    /// 前两档跟随明暗外观设置：亮色外观对应浅灰 / 米白展厅，
+    /// 暗色外观对应深灰 / 深炭暗房；「纯黑」档始终纯黑。
+    fn color(self, theme: &Theme) -> Color32 {
         match self {
-            Bg::Black => Color32::from_rgb(0x12, 0x13, 0x16),
-            Bg::White => Color32::from_rgb(0xEE, 0xED, 0xE8),
+            Bg::Black => {
+                if theme.dark {
+                    Color32::from_rgb(0x12, 0x13, 0x16)
+                } else {
+                    theme.viewer_bg
+                }
+            }
+            Bg::White => {
+                if theme.dark {
+                    Color32::from_rgb(0x2c, 0x2c, 0x2e)
+                } else {
+                    Color32::from_rgb(0xEE, 0xED, 0xE8)
+                }
+            }
             Bg::Grey => Color32::BLACK,
         }
     }
 
     /// 当前档位是否走 `.viewer-overlay.bg-light`（浅灰底 + 深色字 + 白卡）。
+    #[cfg(test)]
     fn is_light(self) -> bool {
         self == Bg::White
     }
@@ -202,8 +216,8 @@ pub fn layout_ex(
     show_filmstrip: bool,
     clean_mode: bool,
 ) -> StageLayout {
-    let _ = (dark, show_caption, show_filmstrip);
-    // 全屏 Lightbox：顶栏 50 高；无底栏 / 说明条 / 胶片条（都收成 0 高）。
+    let _ = (dark, show_caption);
+    // 全屏 Lightbox：顶栏 50 高；无底栏 / 独立说明条，底部胶片条按开关显示。
     let top_h = if clean_mode { 0.0 } else { TOP_H };
     let top = Rect::from_min_size(rect.min, vec2(rect.width(), top_h));
     let status = Rect::from_min_size(
@@ -224,15 +238,26 @@ pub fn layout_ex(
     });
     let stage_right = info_panel.map(|p| p.left()).unwrap_or(body.right());
     let stage = Rect::from_min_max(body.min, pos2(stage_right, body.bottom()));
-    // 新版 Lightbox 无独立说明条 / 胶片条；保留零高矩形给旧 API 调用方。
+    // 胶片条占据舞台底部；说明条合并进主图/检查器，保留零高矩形给旧 API 调用方。
     let caption = Rect::from_min_size(pos2(stage.left(), stage.bottom()), Vec2::ZERO);
-    let filmstrip = Rect::from_min_size(pos2(stage.left(), stage.bottom()), Vec2::ZERO);
+    let film_h = if clean_mode || !show_filmstrip {
+        0.0
+    } else {
+        FILM_H.min((stage.height() * 0.4).max(0.0))
+    };
+    let filmstrip = Rect::from_min_size(
+        pos2(stage.left(), stage.bottom() - film_h),
+        vec2(stage.width(), film_h),
+    );
     // 原型 `.viewer-stage { padding: 28px 68px; display:flex; align-items:center; justify-content:center }`。
     let pad_x = 68.0_f32.min(stage.width() * 0.25);
     let pad_y = 28.0_f32.min(stage.height() * 0.25);
     let canvas = Rect::from_min_max(
         pos2(stage.left() + pad_x, stage.top() + pad_y),
-        pos2((stage.right() - pad_x).max(stage.left() + pad_x), (stage.bottom() - pad_y).max(stage.top() + pad_y)),
+        pos2(
+            (stage.right() - pad_x).max(stage.left() + pad_x),
+            (filmstrip.top() - pad_y).max(stage.top() + pad_y),
+        ),
     );
     let card = canvas;
     let main_pane = if compare {
@@ -1109,7 +1134,9 @@ pub fn show(
     } else {
         viewer.bg.color(theme)
     };
-    let light = !viewer.slideshow && viewer.bg.is_light();
+    // 明暗随外观设置自动切换：默认底色已按 theme 解析，这里按实际舞台亮度
+    // 选择 chrome 明暗（用户显式选「纯黑 / 浅灰」时也能保证文字始终可读）。
+    let light = !viewer.slideshow && is_bright(bg);
     painter.rect_filled(rect, 0.0, bg);
 
     let Some(row) = photos.get(viewer.index) else {
@@ -1404,6 +1431,18 @@ pub fn show(
         main_painter.text(bar.center(), Align2::CENTER_CENTER, text, font, theme.warn);
     }
 
+    // m9：中缝「⇄ 同步缩放」胶囊矩形先算好；交互注册放在画布/右窗格拖动之后，
+    // 否则同层重叠的画布交互会抢走点击，导致开关点不动。
+    let sync_pill = (chrome_visible && lay.compare_pane.is_some()).then(|| {
+        let font = crate::hig::medium(11.5);
+        let tw = painter
+            .layout_no_wrap("同步缩放".to_string(), font, lightbox_pal(light).p_text())
+            .size()
+            .x;
+        let pw = 12.0 + 14.0 + 6.0 + tw + 8.0 + 30.0 + 10.0;
+        let ph = 30.0_f32;
+        Rect::from_center_size(lay.canvas.center(), vec2(pw, ph))
+    });
     // ---- 并排比较（VW-10）：只有第二张真的存在才画右窗格 ----
     if let Some(right) = lay.compare_pane {
         let right_ink = stage_ink(bg);
@@ -1447,7 +1486,7 @@ pub fn show(
                 "当前（左）",
                 row,
                 right_ink,
-                theme.selected,
+                lightbox_pal(light).blue(),
             );
             if let Some(next) = photos.get(viewer.index + 1) {
                 compare_label(
@@ -1473,68 +1512,6 @@ pub fn show(
             ],
             Stroke::new(1.0, seam),
         );
-        // m9：中缝的「⇄ 同步缩放」胶囊开关（替换旧的圆形同步锁）。
-        if chrome_visible {
-            let on = viewer.compare_sync;
-            let pal = crate::hig::Pal::new(theme);
-            let font = crate::hig::medium(11.5);
-            let tw = painter
-                .layout_no_wrap("同步缩放".to_string(), font.clone(), theme.text_primary)
-                .size()
-                .x;
-            let pw = 12.0 + 14.0 + 6.0 + tw + 8.0 + 30.0 + 10.0;
-            let ph = 30.0_f32;
-            let pc = lay.canvas.center();
-            let pill = Rect::from_center_size(pc, vec2(pw, ph));
-            let resp = ui.interact(pill, ui.scope_id().with("cmp-sync"), Sense::click());
-            let hov = resp.hovered();
-            painter.rect_filled(pill, ph / 2.0, pal.bg_elevated());
-            painter.rect_stroke(
-                pill,
-                ph / 2.0,
-                Stroke::new(1.0, if hov { pal.line() } else { pal.line_soft() }),
-                egui::StrokeKind::Inside,
-            );
-            let ink = if on {
-                theme.accent_ink
-            } else {
-                theme.text_secondary
-            };
-            let mut ix = pill.left() + 12.0;
-            let cy = pc.y;
-            let a = Stroke::new(1.5, ink);
-            // ⇄ 双箭头（图标库没有换向图标，自绘）
-            painter.line_segment([pos2(ix, cy - 2.5), pos2(ix + 11.0, cy - 2.5)], a);
-            painter.line_segment([pos2(ix + 11.0, cy - 2.5), pos2(ix + 8.0, cy - 5.0)], a);
-            painter.line_segment([pos2(ix + 11.0, cy - 2.5), pos2(ix + 8.0, cy + 0.0)], a);
-            painter.line_segment([pos2(ix, cy + 2.5), pos2(ix + 11.0, cy + 2.5)], a);
-            painter.line_segment([pos2(ix, cy + 2.5), pos2(ix + 3.0, cy + 0.0)], a);
-            painter.line_segment([pos2(ix, cy + 2.5), pos2(ix + 3.0, cy + 5.0)], a);
-            ix += 14.0 + 6.0;
-            painter.text(pos2(ix, cy), Align2::LEFT_CENTER, "同步缩放", font, ink);
-            ix += tw + 8.0;
-            // 开关 30×17
-            let sw = Rect::from_min_size(pos2(ix, cy - 8.5), vec2(30.0, 17.0));
-            if on {
-                painter.rect_filled(sw, 8.5, theme.selected);
-                painter.circle_filled(pos2(sw.right() - 8.5, cy), 6.5, Color32::WHITE);
-            } else {
-                painter.rect_filled(sw, 8.5, pal.fill());
-                painter.circle_filled(pos2(sw.left() + 8.5, cy), 6.5, Color32::WHITE);
-            }
-            if resp.clicked() {
-                // 解锁这一下先继承主图视野，再由 app 层翻 `compare_sync`。
-                if viewer.compare_sync {
-                    viewer.unlock_compare(fit);
-                }
-                action = Some(ViewerAction::ToggleCompareSync);
-            }
-            resp.on_hover_text(if on {
-                "右图跟随左图缩放/平移（点击改为各自缩放）"
-            } else {
-                "右图各自缩放：滚轮放大、拖动平移（点击改回跟随）"
-            });
-        }
     }
 
     // ---- 拖动平移 ----
@@ -1569,6 +1546,70 @@ pub fn show(
     if canvas_resp.dragged() && viewer.zoom > fit * 1.01 && !over_compare && !cmp_dragging {
         viewer.pan += canvas_resp.drag_delta();
         ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+    }
+
+    let sync_resp = sync_pill.map(|pill| {
+        ui.interact(pill, ui.scope_id().with("cmp-sync"), Sense::click())
+    });
+
+    // m9：中缝的「⇄ 同步缩放」胶囊开关（替换旧的圆形同步锁）。
+    if let (Some(pill), Some(resp)) = (sync_pill, sync_resp) {
+        let on = viewer.compare_sync;
+        let pal = lightbox_pal(light);
+        let font = crate::hig::medium(11.5);
+        let tw = painter
+            .layout_no_wrap("同步缩放".to_string(), font.clone(), pal.p_text())
+            .size()
+            .x;
+        let ph = 30.0_f32;
+        let pc = lay.canvas.center();
+        let hov = resp.hovered();
+        painter.rect_filled(pill, ph / 2.0, pal.bg_elevated());
+        painter.rect_stroke(
+            pill,
+            ph / 2.0,
+            Stroke::new(1.0, if hov { pal.line() } else { pal.line_soft() }),
+            egui::StrokeKind::Inside,
+        );
+        let ink = if on {
+            pal.blue()
+        } else {
+            pal.p_text2()
+        };
+        let mut ix = pill.left() + 12.0;
+        let cy = pc.y;
+        let a = Stroke::new(1.5, ink);
+        // ⇄ 双箭头（图标库没有换向图标，自绘）
+        painter.line_segment([pos2(ix, cy - 2.5), pos2(ix + 11.0, cy - 2.5)], a);
+        painter.line_segment([pos2(ix + 11.0, cy - 2.5), pos2(ix + 8.0, cy - 5.0)], a);
+        painter.line_segment([pos2(ix + 11.0, cy - 2.5), pos2(ix + 8.0, cy + 0.0)], a);
+        painter.line_segment([pos2(ix, cy + 2.5), pos2(ix + 11.0, cy + 2.5)], a);
+        painter.line_segment([pos2(ix, cy + 2.5), pos2(ix + 3.0, cy + 0.0)], a);
+        painter.line_segment([pos2(ix, cy + 2.5), pos2(ix + 3.0, cy + 5.0)], a);
+        ix += 14.0 + 6.0;
+        painter.text(pos2(ix, cy), Align2::LEFT_CENTER, "同步缩放", font, ink);
+        ix += tw + 8.0;
+        // 开关 30×17
+        let sw = Rect::from_min_size(pos2(ix, cy - 8.5), vec2(30.0, 17.0));
+        if on {
+            painter.rect_filled(sw, 8.5, theme.selected);
+            painter.circle_filled(pos2(sw.right() - 8.5, cy), 6.5, Color32::WHITE);
+        } else {
+            painter.rect_filled(sw, 8.5, pal.fill());
+            painter.circle_filled(pos2(sw.left() + 8.5, cy), 6.5, Color32::WHITE);
+        }
+        if resp.clicked() {
+            // 解锁这一下先继承主图视野，再由 app 层翻 `compare_sync`。
+            if viewer.compare_sync {
+                viewer.unlock_compare(fit);
+            }
+            action = Some(ViewerAction::ToggleCompareSync);
+        }
+        resp.on_hover_text(if on {
+            "右图跟随左图缩放/平移（点击改为各自缩放）"
+        } else {
+            "右图各自缩放：滚轮放大、拖动平移（点击改回跟随）"
+        });
     }
 
     // ---- 左右翻页热区（端点不画箭头） ----
@@ -1616,7 +1657,6 @@ pub fn show(
     }
 
     // ---- chrome：全屏 Lightbox（顶栏 / 舞台左右翻页圆钮 / 右侧 284px 检查器）----
-    let _ = film_thumbs;
     if chrome_visible {
         if let Some(panel) = lay.info_panel {
             draw_lightbox_inspector(&painter, panel, viewer, row, light);
@@ -1638,6 +1678,16 @@ pub fn show(
             &lay,
             viewer.index,
             photos.len(),
+            &mut action,
+        );
+        draw_lightbox_filmstrip(
+            &painter,
+            ui,
+            &lay,
+            viewer,
+            photos.len(),
+            film_thumbs,
+            light,
             &mut action,
         );
     }
@@ -1793,6 +1843,86 @@ fn lightbox_pal(light: bool) -> crate::hig::Pal {
     crate::hig::Pal { dark: !light }
 }
 
+/// 底部胶片条：沿袭 0.7.x 的 68 高 / 64×46 缩略格 / 当前项蓝色描边，
+/// 点击任意格通过 `ViewerAction::JumpTo` 切换照片；明暗跟随当前 Lightbox 外观。
+#[allow(clippy::too_many_arguments)]
+fn draw_lightbox_filmstrip(
+    painter: &egui::Painter,
+    ui: &Ui,
+    lay: &StageLayout,
+    viewer: &Viewer,
+    count: usize,
+    film_thumbs: &[FilmThumb],
+    light: bool,
+    action: &mut Option<ViewerAction>,
+) {
+    let strip = lay.filmstrip;
+    if strip.height() <= 0.0 {
+        return;
+    }
+    let pal = lightbox_pal(light);
+    let strip_bg = if light {
+        pal.bg_elevated()
+    } else {
+        Color32::from_rgb(0x0d, 0x0d, 0x0f)
+    };
+    painter.rect_filled(strip, 0.0, strip_bg);
+    painter.line_segment(
+        [strip.left_top(), strip.right_top()],
+        Stroke::new(1.0, pal.separator()),
+    );
+    for slot in filmstrip_slots(strip, count, viewer.index) {
+        let is_current = slot.index == viewer.index;
+        let resp = ui.interact(
+            slot.rect,
+            ui.scope_id().with(("lightbox-film", slot.index)),
+            Sense::click(),
+        );
+        let tex = film_thumbs
+            .iter()
+            .find(|t| t.index == slot.index)
+            .and_then(|t| t.tex);
+        match tex {
+            Some((id, size)) => {
+                let s = (slot.rect.width() / size.x.max(1.0))
+                    .min(slot.rect.height() / size.y.max(1.0));
+                let r = Rect::from_center_size(slot.rect.center(), size * s);
+                let tint = Color32::from_white_alpha(if is_current { 255 } else { 133 });
+                painter.image(
+                    id,
+                    r,
+                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                    tint,
+                );
+            }
+            None => {
+                painter.rect_filled(slot.rect, 6.0, pal.fill_primary());
+            }
+        }
+        if is_current {
+            painter.rect_stroke(
+                slot.rect,
+                6.0,
+                Stroke::new(2.0, pal.blue()),
+                egui::StrokeKind::Inside,
+            );
+        } else if resp.hovered() {
+            painter.rect_stroke(
+                slot.rect,
+                6.0,
+                Stroke::new(1.0, pal.separator_opaque()),
+                egui::StrokeKind::Inside,
+            );
+        }
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if resp.clicked() {
+            *action = Some(ViewerAction::JumpTo(slot.index));
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn ov_button(
     painter: &egui::Painter,
@@ -1866,85 +1996,103 @@ fn draw_lightbox_bar(
     let btn_font = crate::hig::medium(11.5);
     let btn_y = cy - 15.0;
 
-    // ---- 右端组：星标 / 缩放 / 背景 / 检查器（自右向左排，显示顺序从左到右）----
+    // ---- 右端组：星标 / 缩放 / 并排比较 / 背景 / 检查器 ----
+    // 窄窗（<760）只保留核心三项，给左端返回与文件名让位，避免按钮压住红绿灯或文件名。
+    #[derive(Clone, Copy)]
+    enum BarBtn {
+        Star,
+        Zoom,
+        Compare,
+        Bg,
+        Inspector,
+    }
     let star_label = if row.starred { "★ 已星标" } else { "☆ 星标" };
     let zoom_label = if viewer.user_zoomed { "适应窗口" } else { "1:1 放大" };
+    let compare_available = viewer.index + 1 < total;
+    let compare_label = if viewer.compare && compare_available {
+        "退出比较"
+    } else {
+        "并排比较"
+    };
     let bg_label = viewer.bg.label();
     let insp_label = if viewer.info_open { "隐藏信息" } else { "显示信息" };
-    let labels: [&str; 4] = [star_label, zoom_label, bg_label, insp_label];
+    let mut entries = vec![
+        (BarBtn::Star, star_label, true),
+        (BarBtn::Zoom, zoom_label, true),
+        (BarBtn::Compare, compare_label, compare_available),
+    ];
+    if top.width() >= 760.0 {
+        entries.push((BarBtn::Bg, bg_label, true));
+        entries.push((BarBtn::Inspector, insp_label, true));
+    }
     let gap = 6.0_f32;
-    let widths: [f32; 4] =
-        labels.map(|l| crate::hig::text_width(painter, l, btn_font.clone()) + 20.0);
-    let total_w = widths.iter().sum::<f32>() + gap * 3.0;
+    let widths: Vec<f32> = entries
+        .iter()
+        .map(|(_, l, _)| crate::hig::text_width(painter, l, btn_font.clone()) + 20.0)
+        .collect();
+    let total_w = widths.iter().sum::<f32>() + gap * (widths.len() as f32 - 1.0).max(0.0);
     let right_x = (top.right() - pad - total_w).max(top.left() + pad);
     let mut rx = right_x;
-    let mut rects = [Rect::ZERO; 4];
-    for (i, w) in widths.iter().enumerate() {
-        rects[i] = Rect::from_min_size(pos2(rx, btn_y), vec2(*w, 30.0));
+    for ((kind, label, enabled), w) in entries.iter().zip(widths.iter()) {
+        let rect = Rect::from_min_size(pos2(rx, btn_y), vec2(*w, 30.0));
         rx += *w + gap;
-    }
-    let star_resp = ov_button(
-        painter,
-        ui,
-        rects[0],
-        labels[0],
-        btn_font.clone(),
-        ink,
-        light,
-        row.starred,
-        ui.scope_id().with("ov-star"),
-    );
-    if star_resp.clicked() {
-        *action = Some(ViewerAction::ToggleFavorite);
-    }
-    let zoom_resp = ov_button(
-        painter,
-        ui,
-        rects[1],
-        labels[1],
-        btn_font.clone(),
-        ink,
-        light,
-        false,
-        ui.scope_id().with("ov-zoom"),
-    );
-    if zoom_resp.clicked() {
-        if viewer.user_zoomed {
-            viewer.request_fit();
-        } else {
-            viewer.zoom = (fit * 1.22).clamp(ZOOM_MIN, ZOOM_MAX);
-            viewer.fit_pending = false;
-            viewer.user_zoomed = true;
-            viewer.pan = Vec2::ZERO;
+        if !enabled {
+            painter.rect_filled(
+                rect,
+                8.0,
+                if light { ov_black(0.06) } else { ov_white(0.04) },
+            );
+            painter.rect_stroke(
+                rect,
+                8.0,
+                Stroke::new(1.0, if light { ov_black(0.10) } else { ov_white(0.10) }),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                *label,
+                btn_font.clone(),
+                fade(ink, 0.45),
+            );
+            continue;
         }
-    }
-    let bg_resp = ov_button(
-        painter,
-        ui,
-        rects[2],
-        labels[2],
-        btn_font.clone(),
-        ink,
-        light,
-        false,
-        ui.scope_id().with("ov-bg"),
-    );
-    if bg_resp.clicked() {
-        *action = Some(ViewerAction::ToggleBg);
-    }
-    let insp_resp = ov_button(
-        painter,
-        ui,
-        rects[3],
-        labels[3],
-        btn_font.clone(),
-        ink,
-        light,
-        false,
-        ui.scope_id().with("ov-inspector"),
-    );
-    if insp_resp.clicked() {
-        *action = Some(ViewerAction::ToggleInfo);
+        let id = match kind {
+            BarBtn::Star => ui.scope_id().with("ov-star"),
+            BarBtn::Zoom => ui.scope_id().with("ov-zoom"),
+            BarBtn::Compare => ui.scope_id().with("ov-compare"),
+            BarBtn::Bg => ui.scope_id().with("ov-bg"),
+            BarBtn::Inspector => ui.scope_id().with("ov-inspector"),
+        };
+        let resp = ov_button(
+            painter,
+            ui,
+            rect,
+            *label,
+            btn_font.clone(),
+            ink,
+            light,
+            matches!(kind, BarBtn::Star) && row.starred,
+            id,
+        );
+        if resp.clicked() {
+            match kind {
+                BarBtn::Star => *action = Some(ViewerAction::ToggleFavorite),
+                BarBtn::Zoom => {
+                    if viewer.user_zoomed {
+                        viewer.request_fit();
+                    } else {
+                        viewer.zoom = (fit * 1.22).clamp(ZOOM_MIN, ZOOM_MAX);
+                        viewer.fit_pending = false;
+                        viewer.user_zoomed = true;
+                        viewer.pan = Vec2::ZERO;
+                    }
+                }
+                BarBtn::Compare => *action = Some(ViewerAction::ToggleCompare),
+                BarBtn::Bg => *action = Some(ViewerAction::ToggleBg),
+                BarBtn::Inspector => *action = Some(ViewerAction::ToggleInfo),
+            }
+        }
     }
 
     // ---- 左端组：返回图库 / 文件名 / 第 i / n 张 ----
@@ -2830,12 +2978,15 @@ mod lightbox_tests {
         // 无底栏 / 独立说明条 / 胶片条：高度都收成 0。
         assert_eq!(lay.status.height(), 0.0);
         assert_eq!(lay.caption.height(), 0.0);
-        assert_eq!(lay.filmstrip.height(), 0.0);
+        assert_eq!(lay.filmstrip.height(), FILM_H);
+        assert_eq!(lay.filmstrip.top(), lay.stage.bottom() - FILM_H);
+        assert_eq!(lay.filmstrip.left(), lay.stage.left());
+        assert_eq!(lay.filmstrip.right(), lay.stage.right());
         // .viewer-stage padding: 28px 68px。
         assert!((lay.canvas.left() - (lay.stage.left() + 68.0)).abs() < 1e-4);
         assert!((lay.canvas.right() - (lay.stage.right() - 68.0)).abs() < 1e-4);
         assert!((lay.canvas.top() - (lay.stage.top() + 28.0)).abs() < 1e-4);
-        assert!((lay.canvas.bottom() - (lay.stage.bottom() - 28.0)).abs() < 1e-4);
+        assert!((lay.canvas.bottom() - (lay.filmstrip.top() - 28.0)).abs() < 1e-4);
         assert_eq!(lay.main_pane, lay.canvas);
         assert!(lay.compare_pane.is_none());
     }
@@ -2896,11 +3047,13 @@ mod lightbox_tests {
     // ---- 背景三态（原型 dark / black / light）------------------------------
 
     #[test]
-    fn background_cycle_matches_prototype_dark_black_light() {
+    fn background_cycle_follows_appearance_for_default_and_keeps_explicit_tones() {
         let mut v = Viewer::new(0);
         assert_eq!(v.bg, Bg::Black);
         assert_eq!(Bg::Black.label(), "背景：深灰");
-        assert_eq!(Bg::Black.color(&Theme::light()), Color32::from_rgb(0x12, 0x13, 0x16));
+        // 默认档位随明暗外观切换：亮色外观 → 浅灰展厅，暗色外观 → 深灰暗房。
+        assert_eq!(Bg::Black.color(&Theme::light()), Theme::light().viewer_bg);
+        assert_eq!(Bg::Black.color(&Theme::dark()), Color32::from_rgb(0x12, 0x13, 0x16));
         assert!(!Bg::Black.is_light());
         v.toggle_bg();
         assert_eq!(v.bg, Bg::Grey);
@@ -2909,7 +3062,8 @@ mod lightbox_tests {
         v.toggle_bg();
         assert_eq!(v.bg, Bg::White);
         assert_eq!(Bg::White.label(), "背景：浅灰");
-        assert_eq!(Bg::White.color(&Theme::dark()), Color32::from_rgb(0xEE, 0xED, 0xE8));
+        assert_eq!(Bg::White.color(&Theme::light()), Color32::from_rgb(0xEE, 0xED, 0xE8));
+        assert_eq!(Bg::White.color(&Theme::dark()), Color32::from_rgb(0x2c, 0x2c, 0x2e));
         assert!(Bg::White.is_light());
         v.toggle_bg();
         assert_eq!(v.bg, Bg::Black);
@@ -2920,6 +3074,85 @@ mod lightbox_tests {
         assert_eq!(Bg::from_code(0), Bg::Black);
         assert_eq!(Bg::from_code(1), Bg::White);
         assert_eq!(Bg::from_code(2), Bg::Grey);
+    }
+
+    #[test]
+    fn filmstrip_reserved_unless_clean_mode_or_toggled_off() {
+        let full = layout(stage_rect(), true, false, false);
+        assert_eq!(full.filmstrip.height(), FILM_H);
+        assert!(full.filmstrip.bottom() <= full.stage.bottom() + 0.5);
+        assert!(full.canvas.bottom() + 28.0 <= full.filmstrip.top() + 0.5);
+        let no_film = layout_ex(stage_rect(), true, false, false, false, false, false);
+        assert_eq!(no_film.filmstrip.height(), 0.0);
+        assert!(no_film.canvas.bottom() > full.canvas.bottom());
+        let clean = layout_ex(stage_rect(), true, false, false, true, true, true);
+        assert_eq!(clean.filmstrip.height(), 0.0);
+        assert_eq!(clean.top.height(), 0.0);
+    }
+
+    #[test]
+    fn filmstrip_click_emits_jump_to_switch_photo() {
+        let rows = photos(8);
+        let mut v = Viewer::new(0);
+        let lay = layout(stage_rect(), true, false, false);
+        let slots = filmstrip_slots(lay.filmstrip, rows.len(), v.index);
+        let target = slots.iter().find(|s| s.index == 4).expect("当前项附近可见");
+        let action = click_at(&mut v, &rows, Appearance::Light, target.rect.center());
+        assert_eq!(action, Some(ViewerAction::JumpTo(4)));
+        assert_eq!(v.index, 0, "点击只发跳转意图，由 app 层统一翻页");
+    }
+
+    #[test]
+    fn viewer_stage_and_chrome_follow_appearance_setting() {
+        fn first_fill(out: &egui::FullOutput) -> Option<Color32> {
+            for c in &out.shapes {
+                if let egui::Shape::Rect(r) = &c.shape {
+                    return Some(r.fill);
+                }
+            }
+            None
+        }
+        let ctx_dark = egui::Context::default();
+        crate::theme::apply(&ctx_dark, Appearance::Dark);
+        let dark_theme = Theme::for_appearance(Appearance::Dark);
+        let out_dark = ctx_dark.run_ui(
+            egui::RawInput {
+                screen_rect: Some(stage_rect()),
+                ..Default::default()
+            },
+            |ui| {
+                let mut v = Viewer::new(0);
+                let _ = show(ui, &mut v, &photos(2), &dark_theme, true, &[]);
+            },
+        );
+        let dark_bg = first_fill(&out_dark).expect("暗色舞台底色");
+        out_dark.drop_without_applying_deltas();
+
+        let ctx_light = egui::Context::default();
+        crate::theme::apply(&ctx_light, Appearance::Light);
+        let light_theme = Theme::for_appearance(Appearance::Light);
+        let out_light = ctx_light.run_ui(
+            egui::RawInput {
+                screen_rect: Some(stage_rect()),
+                ..Default::default()
+            },
+            |ui| {
+                let mut v = Viewer::new(0);
+                let _ = show(ui, &mut v, &photos(2), &light_theme, true, &[]);
+            },
+        );
+        let light_bg = first_fill(&out_light).expect("亮色舞台底色");
+        out_light.drop_without_applying_deltas();
+        assert_eq!(dark_bg, Color32::from_rgb(0x12, 0x13, 0x16));
+        assert_eq!(light_bg, light_theme.viewer_bg);
+        assert!(is_bright(light_bg) && !is_bright(dark_bg));
+        // 已保存「浅灰」档位时，明暗外观切换同样要把查看器整体切到暗/亮。
+        let mut v_white = Viewer::new(0);
+        v_white.bg = Bg::White;
+        let dark_white = Bg::White.color(&dark_theme);
+        let light_white = Bg::White.color(&light_theme);
+        assert!(!is_bright(dark_white) && is_bright(light_white));
+        assert_eq!(v_white.bg.color(&Theme::dark()), dark_white);
     }
 
     // ---- 顶栏文案与交互 -----------------------------------------------------
@@ -2951,6 +3184,16 @@ mod lightbox_tests {
         assert!(has_text(&ts1, "★ 已星标"));
         assert!(has_text(&ts1, "2 / 3"));
 
+        // 并排比较入口：有下一张时可切换，最后一张时按钮置灰。
+        assert!(has_text(&ts, "并排比较"));
+        let mut v2 = Viewer::new(0);
+        v2.compare = true;
+        let (_a, ts2) = run_stage(&mut v2, &rows, Appearance::Light);
+        assert!(has_text(&ts2, "退出比较"));
+        let mut v_last = Viewer::new(2);
+        let (_a, ts_last) = run_stage(&mut v_last, &rows, Appearance::Light);
+        assert!(has_text(&ts_last, "并排比较"));
+
         // 关闭检查器、切背景、手动缩放后的按钮文案。
         v.toggle_info();
         v.toggle_bg();
@@ -2960,6 +3203,84 @@ mod lightbox_tests {
         for needle in ["显示信息", "背景：纯黑", "适应窗口"] {
             assert!(has_text(&ts2, needle), "缺「{needle}」：{all2}");
         }
+    }
+
+    #[test]
+    fn topbar_compare_button_emits_toggle_compare() {
+        fn label_center(out: &egui::FullOutput, needle: &str) -> Option<Pos2> {
+            fn walk(shape: &egui::Shape, needle: &str) -> Option<Pos2> {
+                match shape {
+                    egui::Shape::Vec(v) => v.iter().find_map(|s| walk(s, needle)),
+                    egui::Shape::Text(t) if t.galley.job.text == needle => Some(t.pos),
+                    _ => None,
+                }
+            }
+            out.shapes.iter().find_map(|c| walk(&c.shape, needle))
+        }
+        let rows = photos(3);
+        let mut v = Viewer::new(0);
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, Appearance::Light);
+        let theme = Theme::for_appearance(Appearance::Light);
+        let rect = stage_rect();
+        let out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                max_texture_side: Some(2048),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = show(ui, &mut v, &rows, &theme, true, &[]);
+            },
+        );
+        let pos = label_center(&out, "并排比较").expect("顶栏比较按钮");
+        out.drop_without_applying_deltas();
+        assert_eq!(
+            click_at(&mut v, &rows, Appearance::Light, pos),
+            Some(ViewerAction::ToggleCompare)
+        );
+        // 最后一张没有下一张可比，按钮不响应点击。
+        let mut v_last = Viewer::new(2);
+        assert_eq!(click_at(&mut v_last, &rows, Appearance::Light, pos), None);
+    }
+
+    #[test]
+    fn compare_sync_pill_emits_toggle_compare_sync() {
+        fn label_center(out: &egui::FullOutput, needle: &str) -> Option<Pos2> {
+            fn walk(shape: &egui::Shape, needle: &str) -> Option<Pos2> {
+                match shape {
+                    egui::Shape::Vec(v) => v.iter().find_map(|s| walk(s, needle)),
+                    egui::Shape::Text(t) if t.galley.job.text == needle => Some(t.pos),
+                    _ => None,
+                }
+            }
+            out.shapes.iter().find_map(|c| walk(&c.shape, needle))
+        }
+        let rows = photos(3);
+        let mut v = Viewer::new(0);
+        v.compare = true;
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, Appearance::Light);
+        let theme = Theme::for_appearance(Appearance::Light);
+        let rect = stage_rect();
+        let out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                max_texture_side: Some(2048),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = show(ui, &mut v, &rows, &theme, true, &[]);
+            },
+        );
+        // 「同步缩放」文本在胶囊偏左，向右 40px 即胶囊中心/开关区域。
+        let label_pos = label_center(&out, "同步缩放").expect("中缝同步缩放胶囊");
+        let pill_pos = label_pos + vec2(40.0, 0.0);
+        out.drop_without_applying_deltas();
+        assert_eq!(
+            click_at(&mut v, &rows, Appearance::Light, pill_pos),
+            Some(ViewerAction::ToggleCompareSync)
+        );
     }
 
     #[test]
